@@ -17,6 +17,7 @@
     "reporting",
     "notifications",
     "support",
+    "customers",
     "_template"
   ],
   "global": ["identity"]

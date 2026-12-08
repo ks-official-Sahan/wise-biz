@@ -46,6 +46,8 @@ const storageSecret = secret(20);
 const authSecret = secret();
 const inviteSecret = secret();
 const pinPepper = secret();
+// 32 raw bytes: the customer PII master key is an AES-256 key, not a password.
+const customerKek = randomBytes(32).toString("base64url");
 const realtimeSecret = secret();
 
 const PG = "postgres:5432/wise_biz";
@@ -94,6 +96,7 @@ const files: Record<string, Record<string, string>> = {
     AUTH_SECRET: authSecret,
     INVITE_SECRET: inviteSecret,
     PIN_PEPPER: pinPepper,
+    CUSTOMER_KEK: customerKek,
     REALTIME_TICKET_SECRET: realtimeSecret,
     AUTH_URL: publicUrl,
     AUTH_RP_ID: authRpId,

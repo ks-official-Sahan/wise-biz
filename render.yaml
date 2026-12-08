@@ -33,6 +33,7 @@ services:
       - { key: AUTH_RP_ID, sync: false }
       - { key: INVITE_SECRET, sync: false }
       - { key: PIN_PEPPER, sync: false }
+      - { key: CUSTOMER_KEK, sync: false }
       - { key: MAIL_FROM, sync: false }
       - { key: REDIS_URL, sync: false }
       - { key: DATABASE_URL, sync: false }

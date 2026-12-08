@@ -2,6 +2,7 @@ import {
   authEnv,
   chainerEnv,
   consoleEnv,
+  customerEnv,
   databaseEnv,
   demoSeedEnv,
   httpEnv,
@@ -38,6 +39,7 @@ export const ALL_ENV_FRAGMENTS = {
   invite: inviteEnv,
   pin: pinEnv,
   console: consoleEnv,
+  customer: customerEnv,
   webauthn: webauthnEnv,
   demoSeed: demoSeedEnv,
 } as const satisfies Record<string, EnvShape>;

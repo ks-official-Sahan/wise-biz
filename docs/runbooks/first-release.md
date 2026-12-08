@@ -231,6 +231,10 @@ generate() { gcloud secrets describe "wb-$ENV-$1" >/dev/null 2>&1 \
 generate AUTH_SECRET
 generate INVITE_SECRET
 generate PIN_PEPPER
+# CUSTOMER_KEK is an AES-256 key: exactly 32 random bytes as base64url (43 characters), never a password.
+gcloud secrets describe "wb-$ENV-CUSTOMER_KEK" >/dev/null 2>&1 \
+  && echo "wb-$ENV-CUSTOMER_KEK exists, left as it is" \
+  || openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n' | gcloud secrets create "wb-$ENV-CUSTOMER_KEK" --data-file=-
 generate REALTIME_TICKET_SECRET
 put CONSOLE_URL        "https://app.example.com"
 put AUTH_URL           "https://app.example.com"
@@ -265,12 +269,12 @@ put TRUST_PROXY_HOPS        "1"
 ```
 
 Required per service (from the code; run `node scripts/service-env.mts <api|workers|realtime> --required` to see the current list):
-- **api**: `AUTH_SECRET AUTH_URL CONSOLE_URL DATABASE_IDENTITY_URL DATABASE_URL INVITE_SECRET MAIL_FROM PIN_PEPPER REDIS_URL STORAGE_ACCESS_KEY_ID STORAGE_BUCKET STORAGE_SECRET_ACCESS_KEY`
+- **api**: `AUTH_SECRET AUTH_URL CONSOLE_URL CUSTOMER_KEK DATABASE_IDENTITY_URL DATABASE_URL INVITE_SECRET MAIL_FROM PIN_PEPPER REDIS_URL STORAGE_ACCESS_KEY_ID STORAGE_BUCKET STORAGE_SECRET_ACCESS_KEY`
 - **workers**: `CONSOLE_URL DATABASE_CHAINER_URL DATABASE_WORKER_URL INVITE_SECRET MAIL_FROM STORAGE_ACCESS_KEY_ID STORAGE_BUCKET STORAGE_SECRET_ACCESS_KEY`
 - **realtime**: `REDIS_URL`
 - **migrate job**: `DATABASE_MIGRATOR_URL`
 
-Also set the optional ones you want: `EMAIL_PROVIDER`, `EMAIL_PROVIDER_ORDER`, `MAIL_CC_EMAILS`, `MAIL_BCC_EMAILS`, `MAIL_COPY_MODE`, at least one provider (`RESEND_API_KEY`, `BREVO_API_KEY`, or the three `BREVO_EMAIL_HOST*` values), `DATABASE_READ_URL`, `AUTH_RP_ID`, `CORS_ORIGINS`, `TRUST_PROXY_HOPS`, `CLOUDFLARE_ANALYTICS_TOKEN`, `R2_PERIOD_ANCHOR_DAY`, `R2_LIMIT_*`, `REALTIME_TICKET_SECRET`, `REALTIME_URL`, `SENTRY_DSN` (part 8), `OTEL_EXPORTER_OTLP_ENDPOINT`. `TRUST_PROXY_HOPS` is how many proxies sit in front of the API; on Cloud Run behind the console proxy start at `1` and check in the first request log that the client address is a real client, not a Google address, before trusting rate limits. `INVITE_SECRET`, `AUTH_SECRET` and `PIN_PEPPER` must be at least 32 characters and must never change without following `docs/runbooks/rotate-secrets.md` (changing `PIN_PEPPER` invalidates every PIN).
+Also set the optional ones you want: `EMAIL_PROVIDER`, `EMAIL_PROVIDER_ORDER`, `MAIL_CC_EMAILS`, `MAIL_BCC_EMAILS`, `MAIL_COPY_MODE`, at least one provider (`RESEND_API_KEY`, `BREVO_API_KEY`, or the three `BREVO_EMAIL_HOST*` values), `DATABASE_READ_URL`, `AUTH_RP_ID`, `CORS_ORIGINS`, `TRUST_PROXY_HOPS`, `CLOUDFLARE_ANALYTICS_TOKEN`, `R2_PERIOD_ANCHOR_DAY`, `R2_LIMIT_*`, `REALTIME_TICKET_SECRET`, `REALTIME_URL`, `SENTRY_DSN` (part 8), `OTEL_EXPORTER_OTLP_ENDPOINT`. `TRUST_PROXY_HOPS` is how many proxies sit in front of the API; on Cloud Run behind the console proxy start at `1` and check in the first request log that the client address is a real client, not a Google address, before trusting rate limits. `INVITE_SECRET`, `AUTH_SECRET` and `PIN_PEPPER` must be at least 32 characters and must never change without following `docs/runbooks/rotate-secrets.md` (changing `PIN_PEPPER` invalidates every PIN). `CUSTOMER_KEK` must never change or be lost: it wraps every tenant's customer data key, and without it customer phone, email, notes and addresses cannot be read.
 
 Check: `gcloud secrets list --format='value(name)' | grep wb-staging-` lists them all.
 

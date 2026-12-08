@@ -129,6 +129,15 @@ export const pinEnv = {
   PIN_PEPPER: z.string().min(32),
 };
 
+/**
+ * Master key for customer PII (customers): wraps each tenant's data and lookup keys (envelope encryption, P2-05a).
+ * 32 random bytes as base64url (43 characters). Never log it. Losing it makes every stored phone, email, note and
+ * address unreadable; rotating it needs a re-wrap of the tenant keys (KMS can replace it behind the same port).
+ */
+export const customerEnv = {
+  CUSTOMER_KEK: z.string().regex(/^[A-Za-z0-9_-]{43}$/, "32 bytes as base64url (43 characters)"),
+};
+
 /** Public console base URL; email links (verify, invite) point here. */
 export const consoleEnv = {
   CONSOLE_URL: z.url(),

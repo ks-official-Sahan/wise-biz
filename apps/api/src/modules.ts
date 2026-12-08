@@ -1,5 +1,6 @@
 import { createAuditModule } from "@wise-biz/module-audit";
 import { createCatalogModule } from "@wise-biz/module-catalog";
+import { createCustomersModule, envKeyWrapper } from "@wise-biz/module-customers";
 import { createDevicesModule } from "@wise-biz/module-devices";
 import { batchSalePrices, createInventoryModule } from "@wise-biz/module-inventory";
 import { notificationsModule } from "@wise-biz/module-notifications";
@@ -20,6 +21,7 @@ import { procurementRefs, procurementStock } from "./procurement-ports.ts";
 import { createSyncPorts } from "./sync-ports.ts";
 
 import type { NonceStore } from "@wise-biz/http-signatures";
+import type { CustomersDeps } from "@wise-biz/module-customers";
 import type { BranchExists, IsActiveMember } from "@wise-biz/module-devices";
 import type { LocationExists } from "@wise-biz/module-inventory";
 import type { WbModule } from "@wise-biz/module-kit";
@@ -40,6 +42,8 @@ export function createModules(
   devices: { nonces: NonceStore; pinPepper: string },
   /** Object storage (imports, media). */
   store: ObjectStore,
+  /** CUSTOMER_KEK decoded: the 32-byte master key that wraps every tenant's customer data keys. */
+  customers: { kek: Uint8Array },
   /** Realtime stream tickets (apps/realtime); omitted when the service is not configured. */
   realtime?: RealtimeOptions,
   /** Sync push metrics sink (apply latency, batch size, rejections). */
@@ -76,6 +80,8 @@ export function createModules(
       refs: { branchExists },
       plans: () => Promise.resolve("free"),
     }),
+    // Customer profiles with PII under per-tenant envelope encryption (P2-05a).
+    createCustomersModule({ keyWrapper: envKeyWrapper(customers.kek), refs: { tenantCountry } }),
     templateModule,
   ];
 }
@@ -111,6 +117,15 @@ const isActiveMember: IsActiveMember = async (tx, tenantId, userId) => {
   return r.rowCount === 1;
 };
 
+/** Phone numbers default to the tenant's country calling code (tenancy owns the tenant row; same bridge as above). */
+const tenantCountry: CustomersDeps["refs"]["tenantCountry"] = async (tx, tenantId) => {
+  const r = await tx.query<{ country: string | null }>(
+    "select country from tenancy.tenants where tenant_id = $1",
+    [tenantId],
+  );
+  return r.rows[0]?.country ?? null;
+};
+
 const unwiredNonces: NonceStore = {
   claim: () => Promise.reject(new Error("device nonces are not wired")),
 };
@@ -121,6 +136,8 @@ export const docModules: readonly WbModule[] = createModules(
   {},
   { nonces: unwiredNonces, pinPepper: "docs-only-pepper-never-used-for-real-pins" },
   createMemoryStore(),
+  // Docs only: an all-zero key that never encrypts real customer data.
+  { kek: new Uint8Array(32) },
   // So the OpenAPI document lists the stream-ticket route; the secret never signs a real ticket.
   { secret: "docs-only-secret-never-used-for-real-tickets", url: "https://realtime.example.test" },
 );

@@ -7,6 +7,7 @@ export {
   authEnv,
   chainerEnv,
   consoleEnv,
+  customerEnv,
   databaseEnv,
   demoSeedEnv,
   httpEnv,

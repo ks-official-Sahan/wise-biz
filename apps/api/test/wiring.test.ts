@@ -56,6 +56,7 @@ beforeAll(async () => {
     MAIL_FROM: "no-reply@wise-biz.local",
     INVITE_SECRET: "wiring-invite-secret-".padEnd(40, "x"),
     PIN_PEPPER: "wiring-pin-pepper-".padEnd(40, "x"),
+    CUSTOMER_KEK: "wiring-customer-kek-".padEnd(43, "x"),
     STORAGE_BUCKET: "test-bucket",
     STORAGE_ACCESS_KEY_ID: "test-access",
     STORAGE_SECRET_ACCESS_KEY: "test-secret-not-real",

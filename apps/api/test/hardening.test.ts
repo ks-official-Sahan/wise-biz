@@ -92,6 +92,8 @@ describe("logger redaction", () => {
     ["nested token", { body: { token: secret } }],
     ["nested two levels", { a: { b: { refreshToken: secret } } }],
     ["password", { user: { password: secret } }],
+    ["customer phone", { body: { phone: secret } }],
+    ["customer email", { body: { email: secret } }],
   ])("redacts %s", (_n, obj) => {
     const out = log(obj);
     expect(out).not.toContain(secret);

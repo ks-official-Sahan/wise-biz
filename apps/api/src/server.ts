@@ -4,6 +4,7 @@ import {
   assertProductionEnv,
   authEnv,
   consoleEnv,
+  customerEnv,
   databaseEnv,
   defineEnv,
   httpEnv,
@@ -51,6 +52,7 @@ export const API_ENV = {
   ...realtimeEnv,
   ...storageEnv,
   ...consoleEnv,
+  ...customerEnv,
   ...webauthnEnv,
 };
 
@@ -186,6 +188,7 @@ export async function startServer(
         { inviteSecret: env.INVITE_SECRET },
         { nonces: deviceNonces(kernelRedis), pinPepper: env.PIN_PEPPER },
         guard.store,
+        { kek: Buffer.from(env.CUSTOMER_KEK, "base64url") },
         env.REALTIME_TICKET_SECRET !== undefined && env.REALTIME_URL !== undefined
           ? { secret: env.REALTIME_TICKET_SECRET, url: env.REALTIME_URL }
           : undefined,

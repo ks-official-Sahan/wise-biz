@@ -18,6 +18,9 @@ const SECRET_KEYS = [
   "apiKey",
   "session",
   "otp",
+  // Customer PII (P2-05a): request bodies and errors must never carry plaintext contact data into logs.
+  "phone",
+  "email",
 ];
 // fast-redact wildcards match exactly one level, so cover the common nestings explicitly.
 const PREFIXES = ["", "*.", "*.*.", "*.*.*.", "req.headers.", "res.headers.", "headers."];

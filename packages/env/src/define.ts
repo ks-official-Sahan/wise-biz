@@ -102,7 +102,10 @@ export function assertProductionEnv(source: EnvSource = process.env): void {
     const isPepper = key === "PIN_PEPPER";
     if ((key.endsWith("_SECRET") || isPepper) && value.length < MIN_SECRET) {
       problems.set(key, `too short (min ${String(MIN_SECRET)})`);
-    } else if ((/_SECRET|_KEY$|_PASSWORD$/.test(key) || isPepper) && DEV_PLACEHOLDER.test(value)) {
+    } else if (
+      (/_SECRET|_KEY$|_KEK$|_PASSWORD$/.test(key) || isPepper) &&
+      DEV_PLACEHOLDER.test(value)
+    ) {
       problems.set(key, "dev placeholder from .env.example is not allowed in production");
     }
   }

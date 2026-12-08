@@ -85,6 +85,7 @@ describe("migrations and lint", () => {
       "reporting",
       "notifications",
       "support",
+      "customers",
       "template",
     ]);
     expect(globals).toEqual(["identity"]);

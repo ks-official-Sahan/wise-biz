@@ -86,6 +86,7 @@ describe("registry + migrations", () => {
       "reporting",
       "notifications",
       "support",
+      "customers",
       "template",
     ]);
     expect(globals).toEqual(["identity"]);

@@ -15,7 +15,8 @@
     },
     "test": {
       "dependsOn": ["^build"],
-      "outputs": ["coverage/**"]
+      "outputs": ["coverage/**"],
+      "passThroughEnv": ["WB_TESTCONTAINERS_PRIVILEGED"]
     },
     "//#depcruise": {
       "inputs": [

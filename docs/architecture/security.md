@@ -135,6 +135,18 @@ Platform emergency access to a tenant (support incident, legal):
 - Data export and delete per customer (GDPR-style; Sri Lanka PDPA 2022 compliant workflow).
 - Backups encrypted; restore drills quarterly.
 
+### Customer PII (P2-05a)
+
+- **Key custody.** One master key, `CUSTOMER_KEK` (32 bytes, base64url, env only, rejected in production when it is the `.env.example` placeholder). It wraps random per-tenant keys stored in Postgres: `customers.tenant_keys` (one HMAC lookup key) and `customers.tenant_deks` (versioned AES-256-GCM data keys). Wrapping uses AES-256-GCM with AAD `customers/dek|<tenant>|<version>` / `customers/lookup|<tenant>`, so a wrapped key cannot be moved to another tenant or version. The `KeyWrapper` port (`kekId` stored per row) lets a KMS replace the env key later without a schema change. **Losing or changing `CUSTOMER_KEK` makes every encrypted customer field unreadable**; it is not rotatable yet (re-wrap job is a follow-up).
+- **Fields.** Phone, email and notes are stored only as ciphertext (`0x01 | u32 dek version | iv12 | ct | tag16`, AAD `<tenant>|<record>|<field>`, so a ciphertext copied to another row, field or tenant fails to open). Phone (E.164 by tenant country) and email (trimmed, lower-cased) are also stored as `HMAC-SHA256(tenant lookup key, normalized)` for exact-match lookup and per-tenant uniqueness.
+- **Rotation.** `rotate` adds DEK version max+1; new writes use it, old rows keep decrypting with their stored version.
+- **Key cache.** Unwrapped keys live in a bounded in-process LRU (1000 entries). Key rows are created and read only in their own committed transaction, never inside a command transaction, so a rolled-back command cannot leave a cached key whose wrapped copy was never stored.
+- **Trade-off: display name is plaintext.** `display_name` and a generated `name_key = lower(display_name)` stay plaintext so staff can prefix-search by name at the till. Name search is `name_key ^@ lower($q)` on a `COLLATE "C"` column: the planner derives leakproof `>=`/`<` bounds from `^@`, so the single btree `customers_name_idx (tenant_id, name_key, id)` serves prefix search and the keyset-ordered list under RLS with no Sort (`lower()`/`LIKE` are not leakproof and cannot be index conditions).
+- **Input.** Every text field rejects NUL with 422 (Postgres text cannot hold it). Phones normalize to E.164 by tenant country: `(0)` trunk marker and punctuation stripped, `00` read as `+`, a number already carrying the tenant code is detected by national-number length; no tenant country means only `+`/`00` numbers are accepted.
+- **Encrypted fields also include** the address `label`, sealed inside the address `data_enc`. Keys are warmed in their own transaction before the command transaction opens, so a command holds one pool connection. Consent `recorded_at` uses `clock_timestamp()` so several changes in one transaction keep their order.
+- **No plaintext outside the row.** Create and patch return a PII-free summary, so the idempotency store never holds plaintext; export runs with idempotency off. Events and audit rows carry ids only. The API logger redacts `phone` and `email` keys.
+- **Erase.** Deletes addresses and nulls name, hashes, ciphertexts and notes in one transaction (`erased_at` set, event `customers.customer.erased`). Consent history stays as the legal record of what was agreed, keyed by customer id only.
+
 ## Monitoring
 
 - Security events to `audit` topic → SIEM (P2): failed PINs, device revocations, permission changes, glass-break, MCP destructive calls, anomalous refunds/voids per operator.

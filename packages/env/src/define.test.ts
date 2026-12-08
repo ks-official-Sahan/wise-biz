@@ -116,6 +116,21 @@ describe("defineEnv", () => {
 describe("assertProductionEnv", () => {
   const ok = { NODE_ENV: "production", AUTH_SECRET: "x".repeat(32), EMAIL_PROVIDER: "smtp" };
 
+  it("refuses the .env.example customer master key in production and never echoes it", () => {
+    const placeholder = "dev-only-change-me-customer-kek-0123456789A";
+    expect(() => {
+      assertProductionEnv({ ...ok, CUSTOMER_KEK: placeholder });
+    }).toThrow(/CUSTOMER_KEK/);
+    expect(() => {
+      assertProductionEnv({ ...ok, CUSTOMER_KEK: "Zq3".repeat(14) + "A" });
+    }).not.toThrow();
+    try {
+      assertProductionEnv({ ...ok, CUSTOMER_KEK: placeholder });
+    } catch (error) {
+      expect(String(error)).not.toContain(placeholder);
+    }
+  });
+
   it("holds the PIN pepper to the same bar as a secret: not short, not the .env.example placeholder", () => {
     const placeholder = "dev-only-change-me-pin-pepper-0123456789ab";
     expect(() => {

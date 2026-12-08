@@ -85,6 +85,31 @@ describe("newBusiness (pure)", () => {
     expect(DEFAULT_ROLE_GRANTS.owner).toEqual([]);
   });
 
+  it("customers: manager reads, writes, exports and erases; supervisor and cashier read and write; accountant reads", () => {
+    expect(DEFAULT_ROLE_GRANTS.manager).toEqual(
+      expect.arrayContaining([
+        "customers:read",
+        "customers:write",
+        "customers:export",
+        "customers:erase",
+      ]),
+    );
+    for (const role of ["supervisor", "cashier"] as const) {
+      expect(DEFAULT_ROLE_GRANTS[role]).toEqual(
+        expect.arrayContaining(["customers:read", "customers:write"]),
+      );
+      expect(DEFAULT_ROLE_GRANTS[role]).not.toContain("customers:export");
+      expect(DEFAULT_ROLE_GRANTS[role]).not.toContain("customers:erase");
+    }
+    expect(DEFAULT_ROLE_GRANTS.accountant.filter((p) => p.startsWith("customers:"))).toEqual([
+      "customers:read",
+    ]);
+    expect(DEFAULT_ROLE_GRANTS.inventory_clerk.filter((p) => p.startsWith("customers:"))).toEqual(
+      [],
+    );
+    expect(DEFAULT_ROLE_GRANTS.owner).toEqual([]);
+  });
+
   it("trims names and keeps a valid cutoff", () => {
     const r = newBusiness(
       input({ name: "  Shop ", businessDayCutoff: "04:30" }, "  Acme  "),

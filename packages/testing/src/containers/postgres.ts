@@ -121,7 +121,11 @@ async function buildBase(harness: PgHarness): Promise<void> {
 }
 
 export async function startPostgres(): Promise<PgHarness> {
-  const container = await new PostgreSqlContainer(POSTGRES_IMAGE)
+  const builder = new PostgreSqlContainer(POSTGRES_IMAGE);
+  // Opt-in for old Docker engines (< 20.10.10) whose default seccomp profile blocks clone3, which the trixie glibc
+  // needs ("postgres -V: Operation not permitted"). Local test containers only; CI never sets it.
+  if (process.env.WB_TESTCONTAINERS_PRIVILEGED === "1") builder.withPrivilegedMode();
+  const container = await builder
     .withUsername(CREDENTIALS.admin.user)
     .withPassword(CREDENTIALS.admin.password)
     .withDatabase("postgres")
