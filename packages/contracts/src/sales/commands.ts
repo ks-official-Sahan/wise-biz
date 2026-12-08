@@ -38,6 +38,7 @@ export const TENDER_KINDS = [
   "bank_transfer",
   "voucher",
   "store_credit",
+  "loyalty",
   "other",
 ] as const;
 

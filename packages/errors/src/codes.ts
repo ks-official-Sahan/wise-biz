@@ -25,6 +25,12 @@ export const ERROR_CODES = Object.freeze({
     slug: "idempotency/in-progress",
   },
   STOCK_INSUFFICIENT: { status: 409, title: "Insufficient stock", slug: "stock/insufficient" },
+  /** An online loyalty redemption asks for more points than the customer can spend now (balance, debt or expired points). */
+  INSUFFICIENT_POINTS: {
+    status: 409,
+    title: "Insufficient points",
+    slug: "loyalty/insufficient-points",
+  },
   /** A sync batch skips device sequence numbers: the device resends from `details.expectedSeq`. */
   SEQUENCE_GAP: { status: 409, title: "Sequence gap", slug: "sync/sequence-gap" },
   /** A command breaks the device's signed hash chain: the device is quarantined (tamper or corruption). */

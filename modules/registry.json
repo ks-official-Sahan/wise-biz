@@ -18,6 +18,7 @@
     "notifications",
     "support",
     "customers",
+    "loyalty",
     "_template"
   ],
   "global": ["identity"]

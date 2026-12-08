@@ -264,6 +264,7 @@ const TENDER_LABEL: Readonly<Record<string, string>> = {
   voucher: "Voucher",
   gift_card: "Gift card",
   store_credit: "Store credit",
+  loyalty: "Loyalty points",
 };
 export const tenderLabel = (kind: string): string => TENDER_LABEL[kind] ?? kind.replace(/_/g, " ");
 

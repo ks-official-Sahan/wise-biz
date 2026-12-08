@@ -1527,6 +1527,10 @@
         "required": ["fromUnitId", "toUnitId", "factor"],
         "type": "object"
       },
+      "Currency": {
+        "pattern": "^[A-Z]{3}$",
+        "type": "string"
+      },
       "Cursor": {
         "maxLength": 512,
         "minLength": 1,
@@ -2396,6 +2400,579 @@
           "createdAt",
           "finishedAt"
         ],
+        "type": "object"
+      },
+      "LoyaltyAccount": {
+        "additionalProperties": false,
+        "properties": {
+          "balance": {
+            "type": "integer"
+          },
+          "customerId": {
+            "$ref": "#/components/schemas/Uuid7"
+          },
+          "lifetimeEarned": {
+            "type": "integer"
+          },
+          "status": {
+            "enum": ["active", "closed"],
+            "type": "string"
+          },
+          "tierId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Uuid7"
+              },
+              {
+                "type": ["string", "null"]
+              }
+            ]
+          },
+          "version": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["customerId", "status", "balance", "lifetimeEarned", "tierId", "version"],
+        "type": "object"
+      },
+      "LoyaltyAdjustRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "customerId": {
+            "$ref": "#/components/schemas/Uuid7"
+          },
+          "id": {
+            "$ref": "#/components/schemas/Uuid7"
+          },
+          "points": {
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          },
+          "reason": {
+            "maxLength": 500,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": ["id", "customerId", "points", "reason"],
+        "type": "object"
+      },
+      "LoyaltyAdjustResponse": {
+        "properties": {
+          "adjustmentId": {
+            "$ref": "#/components/schemas/Uuid7"
+          },
+          "balanceAfter": {
+            "type": "integer"
+          },
+          "points": {
+            "type": "integer"
+          }
+        },
+        "required": ["adjustmentId", "points", "balanceAfter"],
+        "type": "object"
+      },
+      "LoyaltyCreateReward": {
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "default": true,
+            "type": "boolean"
+          },
+          "costPoints": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "currency": {
+            "$ref": "#/components/schemas/Currency"
+          },
+          "id": {
+            "$ref": "#/components/schemas/Uuid7"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          },
+          "valueMinor": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": ["name", "costPoints", "valueMinor", "currency"],
+        "type": "object"
+      },
+      "LoyaltyCreateTier": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Uuid7"
+          },
+          "minLifetimePoints": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "multiplierBps": {
+            "maximum": 100000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "name": {
+            "maxLength": 100,
+            "minLength": 1,
+            "type": "string"
+          },
+          "rank": {
+            "maximum": 2147483647,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["name", "rank", "minLifetimePoints", "multiplierBps"],
+        "type": "object"
+      },
+      "LoyaltyLedgerEntry": {
+        "additionalProperties": false,
+        "properties": {
+          "entryKind": {
+            "enum": [
+              "earn",
+              "redeem",
+              "reverse_earn",
+              "reverse_redeem",
+              "expire",
+              "adjust",
+              "erase"
+            ],
+            "type": "string"
+          },
+          "expiresAt": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              {
+                "type": ["string", "null"]
+              }
+            ]
+          },
+          "id": {
+            "$ref": "#/components/schemas/Uuid7"
+          },
+          "occurredAt": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "points": {
+            "type": "integer"
+          },
+          "sourceId": {
+            "$ref": "#/components/schemas/Uuid7"
+          },
+          "sourceType": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "entryKind",
+          "points",
+          "sourceType",
+          "sourceId",
+          "occurredAt",
+          "expiresAt"
+        ],
+        "type": "object"
+      },
+      "LoyaltyLedgerPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/LoyaltyLedgerEntry"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "$ref": "#/components/schemas/Cursor"
+          }
+        },
+        "required": ["items", "nextCursor"],
+        "type": "object"
+      },
+      "LoyaltyPatchReward": {
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "costPoints": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "currency": {
+            "$ref": "#/components/schemas/Currency"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          },
+          "valueMinor": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "LoyaltyPatchTier": {
+        "additionalProperties": false,
+        "properties": {
+          "minLifetimePoints": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "multiplierBps": {
+            "maximum": 100000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "name": {
+            "maxLength": 100,
+            "minLength": 1,
+            "type": "string"
+          },
+          "rank": {
+            "maximum": 2147483647,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "LoyaltyRedeemRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "customerId": {
+            "$ref": "#/components/schemas/Uuid7"
+          },
+          "id": {
+            "$ref": "#/components/schemas/Uuid7"
+          },
+          "points": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "rewardId": {
+            "$ref": "#/components/schemas/Uuid7"
+          },
+          "saleId": {
+            "$ref": "#/components/schemas/Uuid7"
+          }
+        },
+        "required": ["id", "customerId", "saleId"],
+        "type": "object"
+      },
+      "LoyaltyRedeemResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "balanceAfter": {
+            "type": "integer"
+          },
+          "points": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "redemptionId": {
+            "$ref": "#/components/schemas/Uuid7"
+          },
+          "valueMinor": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["redemptionId", "points", "valueMinor", "balanceAfter"],
+        "type": "object"
+      },
+      "LoyaltyRedemption": {
+        "additionalProperties": false,
+        "properties": {
+          "customerId": {
+            "$ref": "#/components/schemas/Uuid7"
+          },
+          "flags": {
+            "items": {
+              "enum": [
+                "over_cap",
+                "insufficient_balance",
+                "account_closed",
+                "tender_mismatch",
+                "currency_mismatch"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "id": {
+            "$ref": "#/components/schemas/Uuid7"
+          },
+          "mode": {
+            "enum": ["online", "settled_post_hoc"],
+            "type": "string"
+          },
+          "points": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "resolvedAt": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              {
+                "type": ["string", "null"]
+              }
+            ]
+          },
+          "saleId": {
+            "$ref": "#/components/schemas/Uuid7"
+          },
+          "valueMinor": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "saleId",
+          "customerId",
+          "points",
+          "valueMinor",
+          "mode",
+          "flags",
+          "resolvedAt"
+        ],
+        "type": "object"
+      },
+      "LoyaltyRedemptionPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/LoyaltyRedemption"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "$ref": "#/components/schemas/Cursor"
+          }
+        },
+        "required": ["items", "nextCursor"],
+        "type": "object"
+      },
+      "LoyaltyReward": {
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "costPoints": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "currency": {
+            "$ref": "#/components/schemas/Currency"
+          },
+          "id": {
+            "$ref": "#/components/schemas/Uuid7"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          },
+          "valueMinor": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "version": {
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": ["id", "name", "costPoints", "valueMinor", "currency", "active", "version"],
+        "type": "object"
+      },
+      "LoyaltyRewardList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/LoyaltyReward"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["items"],
+        "type": "object"
+      },
+      "LoyaltySettingsInput": {
+        "additionalProperties": false,
+        "properties": {
+          "currency": {
+            "$ref": "#/components/schemas/Currency"
+          },
+          "earnMinorPerPoint": {
+            "maximum": 2147483647,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "expiryMonths": {
+            "maximum": 120,
+            "minimum": 1,
+            "type": ["integer", "null"]
+          },
+          "offlineCapBps": {
+            "maximum": 10000,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "offlineCapMaxMinor": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": ["integer", "null"]
+          },
+          "pendingTtlMinutes": {
+            "maximum": 43200,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "pointValueMinor": {
+            "maximum": 2147483647,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "enabled",
+          "currency",
+          "earnMinorPerPoint",
+          "pointValueMinor",
+          "expiryMonths",
+          "offlineCapBps",
+          "offlineCapMaxMinor",
+          "pendingTtlMinutes"
+        ],
+        "type": "object"
+      },
+      "LoyaltySettingsView": {
+        "additionalProperties": false,
+        "properties": {
+          "currency": {
+            "$ref": "#/components/schemas/Currency"
+          },
+          "earnMinorPerPoint": {
+            "maximum": 2147483647,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "expiryMonths": {
+            "maximum": 120,
+            "minimum": 1,
+            "type": ["integer", "null"]
+          },
+          "offlineCapBps": {
+            "maximum": 10000,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "offlineCapMaxMinor": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": ["integer", "null"]
+          },
+          "pendingTtlMinutes": {
+            "maximum": 43200,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "pointValueMinor": {
+            "maximum": 2147483647,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "version": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "enabled",
+          "currency",
+          "earnMinorPerPoint",
+          "pointValueMinor",
+          "expiryMonths",
+          "offlineCapBps",
+          "offlineCapMaxMinor",
+          "pendingTtlMinutes",
+          "version"
+        ],
+        "type": "object"
+      },
+      "LoyaltyTier": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Uuid7"
+          },
+          "minLifetimePoints": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "multiplierBps": {
+            "maximum": 100000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "name": {
+            "maxLength": 100,
+            "minLength": 1,
+            "type": "string"
+          },
+          "rank": {
+            "maximum": 2147483647,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["id", "name", "rank", "minLifetimePoints", "multiplierBps"],
+        "type": "object"
+      },
+      "LoyaltyTierList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/LoyaltyTier"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["items"],
         "type": "object"
       },
       "MarkdownSuggest": {
@@ -11639,6 +12216,411 @@
         },
         "summary": "Set (or remove with minQty null) up to 1000 thresholds of a location",
         "tags": ["inventory"]
+      }
+    },
+    "/v1/loyalty/accounts/{customerId}": {
+      "get": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "customerId",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid7"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoyaltyAccount"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Points balance and tier (no account yet: zeros)",
+        "tags": ["loyalty"]
+      }
+    },
+    "/v1/loyalty/accounts/{customerId}/ledger": {
+      "get": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "customerId",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid7"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoyaltyLedgerPage"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Points statement, newest first, keyset-paged",
+        "tags": ["loyalty"]
+      }
+    },
+    "/v1/loyalty/adjustments": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoyaltyAdjustRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoyaltyAdjustResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoyaltyAdjustResponse"
+                }
+              }
+            },
+            "description": "Created"
+          }
+        },
+        "summary": "Manual points correction (reason required, audited; the id is the idempotency identity)",
+        "tags": ["loyalty"]
+      }
+    },
+    "/v1/loyalty/redemptions": {
+      "get": {
+        "parameters": [
+          {
+            "in": "query",
+            "name": "flagged",
+            "required": true,
+            "schema": {
+              "enum": ["true"],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoyaltyRedemptionPage"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Flagged, unresolved redemptions for review (flagged=true), newest first",
+        "tags": ["loyalty"]
+      },
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoyaltyRedeemRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoyaltyRedeemResponse"
+                }
+              }
+            },
+            "description": "Replay of an earlier redemption"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoyaltyRedeemResponse"
+                }
+              }
+            },
+            "description": "Redeemed"
+          }
+        },
+        "summary": "Redeem points against a sale (online hard gate; the client id is the idempotency key)",
+        "tags": ["loyalty"]
+      }
+    },
+    "/v1/loyalty/rewards": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoyaltyRewardList"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Rewards catalog",
+        "tags": ["loyalty"]
+      },
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoyaltyCreateReward"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoyaltyReward"
+                }
+              }
+            },
+            "description": "Created"
+          }
+        },
+        "summary": "Create a reward",
+        "tags": ["loyalty"]
+      }
+    },
+    "/v1/loyalty/rewards/{id}": {
+      "patch": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid7"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoyaltyPatchReward"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoyaltyReward"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Change or deactivate a reward. If-Match: current version",
+        "tags": ["loyalty"]
+      }
+    },
+    "/v1/loyalty/settings": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoyaltySettingsView"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Program settings; version 0 = never configured. ETag is the version",
+        "tags": ["loyalty"]
+      },
+      "put": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoyaltySettingsInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoyaltySettingsView"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Replace settings. If-Match: current version (0 on first configuration)",
+        "tags": ["loyalty"]
+      }
+    },
+    "/v1/loyalty/tiers": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoyaltyTierList"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Tiers by rank",
+        "tags": ["loyalty"]
+      },
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoyaltyCreateTier"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoyaltyTier"
+                }
+              }
+            },
+            "description": "Created"
+          }
+        },
+        "summary": "Create a tier",
+        "tags": ["loyalty"]
+      }
+    },
+    "/v1/loyalty/tiers/{id}": {
+      "patch": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid7"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoyaltyPatchTier"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoyaltyTier"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Change a tier (accounts move tier at their next earn or reversal)",
+        "tags": ["loyalty"]
       }
     },
     "/v1/notifications": {

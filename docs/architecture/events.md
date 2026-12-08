@@ -41,6 +41,7 @@ Schemas: zod in `@wise-biz/contracts/events`, exported as JSON Schema + AsyncAPI
 | `catalog` | `tenantId` | 24 | search, sync feed, storefront cache, integrations |
 | `pricing` | `tenantId` | 12 | sync feed, storefront cache |
 | `customers` | `tenantId:customerId` | 24 | loyalty, search, CRM analytics |
+| `loyalty` | `tenantId:customerId` | 24 | POS sync (05c), reporting, notifications |
 | `payments` | `tenantId` | 24 | sales (online orders), reporting, reconciliation |
 | `orders` | `tenantId:orderId` | 24 | inventory, notifications, storefront |
 | `devices` | `tenantId` | 12 | notifications, security monitoring |
@@ -60,7 +61,23 @@ Key choice keeps per-branch or per-entity ordering. Increase partitions before h
 
 ## Core event list (P1)
 
-`identity.user.created`, `tenancy.branch.created`, `devices.device.enrolled`, `devices.device.approved`, `devices.device.revoked`, `devices.heartbeat.missed`, `reporting.export.ready`, `reporting.digest.ready`, `catalog.variant.upserted`, `catalog.variant.archived`, `pricing.price_list.upserted`, `pricing.price.changed`, `pricing.tax_region.upserted`, `pricing.fee.upserted`, `pricing.promotion.published`, `pricing.promotion.archived`, `pricing.fx_rate.recorded`, `inventory.movement.recorded`, `inventory.balance.low`, `inventory.balance.negative`, `inventory.batch.received`, `inventory.batch.updated`, `inventory.batch.expiring`, `sales.sale.completed`, `sales.sale.voided`, `sales.return.completed`, `sales.shift.opened`, `sales.shift.closed`, `sales.override.approved`, `payments.intent.succeeded`, `payments.refund.succeeded`, `customers.customer.created`, `customers.customer.updated`, `customers.customer.erased`, `customers.consent.recorded`, `customers.group.upserted`, `theming.theme.published`.
+`identity.user.created`, `tenancy.branch.created`, `devices.device.enrolled`, `devices.device.approved`, `devices.device.revoked`, `devices.heartbeat.missed`, `reporting.export.ready`, `reporting.digest.ready`, `catalog.variant.upserted`, `catalog.variant.archived`, `pricing.price_list.upserted`, `pricing.price.changed`, `pricing.tax_region.upserted`, `pricing.fee.upserted`, `pricing.promotion.published`, `pricing.promotion.archived`, `pricing.fx_rate.recorded`, `inventory.movement.recorded`, `inventory.balance.low`, `inventory.balance.negative`, `inventory.batch.received`, `inventory.batch.updated`, `inventory.batch.expiring`, `sales.sale.completed`, `sales.sale.voided`, `sales.return.completed`, `sales.shift.opened`, `sales.shift.closed`, `sales.override.approved`, `payments.intent.succeeded`, `payments.refund.succeeded`, `customers.customer.created`, `customers.customer.updated`, `customers.customer.erased`, `customers.consent.recorded`, `customers.group.upserted`, `theming.theme.published`, and the loyalty events below.
+
+### Loyalty events (P2-05b, topic `loyalty`, all `@v1`)
+
+Fat payloads of ids and integers only (no PII, no free text). Every one carries `balanceAfter` and `accountVersion` so a consumer (POS sync, 05c) never calls back. Objects are strict: an extra key is a contract break. Contracts live in `@wise-biz/contracts` (`packages/contracts/src/loyalty/events.ts`).
+
+| Event | When |
+|---|---|
+| `loyalty.points.earned` | A completed sale with a customer earned points (spend rate times the tier multiplier) |
+| `loyalty.points.redeemed` | An online redemption, or a sale's loyalty tender settled after the fact (`mode`, `flags`) |
+| `loyalty.points.reversed` | A void or return took earned points back, or a voided or abandoned redemption was restored |
+| `loyalty.points.expired` | The expiry sweep wrote an `expire` row |
+| `loyalty.points.adjusted` | A manager adjustment (`POST /v1/loyalty/adjustments`); the reason is in the audit row only |
+| `loyalty.tier.changed` | `lifetime_earned` crossed a tier threshold, up or down |
+| `loyalty.redemption.flagged` | A post-hoc settlement was recorded with `over_cap`, `insufficient_balance`, `account_closed` or `tender_mismatch` |
+
+Consumed by loyalty (consumer `loyalty.earn`): `sales.sale.completed`, `sales.sale.voided`, `sales.return.completed`, `customers.customer.erased`.
 
 ## Realtime fan-out
 

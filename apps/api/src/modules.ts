@@ -3,6 +3,7 @@ import { createCatalogModule } from "@wise-biz/module-catalog";
 import { createCustomersModule, envKeyWrapper } from "@wise-biz/module-customers";
 import { createDevicesModule } from "@wise-biz/module-devices";
 import { batchSalePrices, createInventoryModule } from "@wise-biz/module-inventory";
+import { createLoyaltyModule } from "@wise-biz/module-loyalty";
 import { notificationsModule } from "@wise-biz/module-notifications";
 import { createPricingModule } from "@wise-biz/module-pricing";
 import { createProcurementModule } from "@wise-biz/module-procurement";
@@ -82,6 +83,8 @@ export function createModules(
     }),
     // Customer profiles with PII under per-tenant envelope encryption (P2-05a).
     createCustomersModule({ keyWrapper: envKeyWrapper(customers.kek), refs: { tenantCountry } }),
+    // Points ledger, tiers, rewards and redemptions; earning runs in apps/workers (P2-05b).
+    createLoyaltyModule(),
     templateModule,
   ];
 }

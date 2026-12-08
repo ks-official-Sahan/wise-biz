@@ -32,6 +32,7 @@ import {
   runDriftCheck,
   runExpiringBatches,
 } from "@wise-biz/module-inventory";
+import { runAbandonSweep, runExpirySweep } from "@wise-biz/module-loyalty";
 import { createExpoPush, runDeliveries } from "@wise-biz/module-notifications";
 import { runDailyDigests, runExports } from "@wise-biz/module-reporting";
 import { captureQuotaBlocked } from "@wise-biz/observability";
@@ -209,6 +210,8 @@ export function startWorker(
     inventoryJob("reporting-exports", 30_000, () =>
       runExports({ pool, store, ids: { uuidv7 }, now: () => new Date() }),
     ),
+    inventoryJob("loyalty-abandon-holds", 5 * 60_000, () => runAbandonSweep(inventoryDeps)),
+    inventoryJob("loyalty-expiry", HOUR_MS, () => runExpirySweep(inventoryDeps)),
     inventoryJob("devices-missed-heartbeats", 5 * 60_000, () =>
       runMissedHeartbeats(inventoryDeps, env.DEVICE_SILENT_MINUTES),
     ),

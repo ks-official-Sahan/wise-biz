@@ -13,6 +13,7 @@
             "IDEMPOTENCY_MISMATCH",
             "IDEMPOTENCY_IN_PROGRESS",
             "STOCK_INSUFFICIENT",
+            "INSUFFICIENT_POINTS",
             "SEQUENCE_GAP",
             "CHAIN_BROKEN",
             "PRICE_MISMATCH",

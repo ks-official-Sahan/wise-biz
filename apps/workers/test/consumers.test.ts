@@ -38,6 +38,15 @@ describe("consumer set", () => {
       ["shortlinks.receipt-links", ["sales.sale.completed@v1"]],
       ["reporting.rollups", expect.arrayContaining(["sales.sale.completed@v1"])],
       [
+        "loyalty.earn",
+        [
+          "sales.sale.completed@v1",
+          "sales.sale.voided@v1",
+          "sales.return.completed@v1",
+          "customers.customer.erased@v1",
+        ],
+      ],
+      [
         "notifications.fanout",
         [
           "inventory.balance.low@v1",
