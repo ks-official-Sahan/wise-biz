@@ -38,6 +38,10 @@ export const MyTenantsSchema = z
   .object({ tenants: z.array(MyTenantSchema) })
   .meta({ id: "TenancyMyTenants" });
 
+export const MyPermissionsSchema = z
+  .object({ permissions: z.array(z.string()) })
+  .meta({ id: "TenancyMyPermissions" });
+
 export const SwitchTenantSchema = z.object({ tenantId: Uuid7 }).meta({ id: "TenancySwitchTenant" });
 
 // Response schemas use plain strings for ids: handlers return database text, and the request schemas above already

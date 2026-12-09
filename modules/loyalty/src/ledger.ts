@@ -32,6 +32,8 @@ export interface LedgerEntry {
   readonly actorId?: string | null;
   /** Lifetime moved by this row. Default: points for earn and reverse_earn, else 0. Only merge rows set it. */
   readonly lifetimeDelta?: number;
+  /** Carried lots only (merge_in): the credit the points came from. */
+  readonly originId?: string | null;
 }
 
 export interface AccountState {
@@ -82,16 +84,17 @@ export async function post(
     expires_at: e.expiresAt?.toISOString() ?? null,
     actor_id: e.actorId ?? null,
     lifetime_delta: e.lifetimeDelta ?? null,
+    origin_id: e.originId ?? null,
   }));
   const r = await tx.query<Row>(
     `with input as (
        select * from jsonb_to_recordset($2::jsonb) as m(id uuid, customer_id uuid, entry_kind text, points bigint,
-         source_type text, source_id uuid, source_line int, occurred_at timestamptz, expires_at timestamptz, actor_id uuid, lifetime_delta bigint)
+         source_type text, source_id uuid, source_line int, occurred_at timestamptz, expires_at timestamptz, actor_id uuid, lifetime_delta bigint, origin_id uuid)
      ), ins as (
        insert into loyalty.points_ledger (tenant_id, id, customer_id, entry_kind, points, source_type, source_id,
-         source_line, occurred_at, expires_at, actor_id, lifetime_delta)
+         source_line, occurred_at, expires_at, actor_id, lifetime_delta, origin_id)
        select $1, id, customer_id, entry_kind, points, source_type, source_id, source_line, occurred_at, expires_at, actor_id,
-         lifetime_delta
+         lifetime_delta, origin_id
        from input
        on conflict (tenant_id, source_type, source_id, entry_kind, source_line) do nothing
        returning id, customer_id, entry_kind, points, lifetime_delta

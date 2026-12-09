@@ -22,7 +22,7 @@ import {
   syncTier,
   view,
 } from "./ctx.ts";
-import { earnPoints, reversalTarget, tierFor } from "./domain/index.ts";
+import { carryLots, earnPoints, reversalTarget, tierFor } from "./domain/index.ts";
 import {
   findBySale,
   restoreForReturn,
@@ -31,6 +31,7 @@ import {
 } from "./settlement.ts";
 
 import type { Account, Ctx, Settings } from "./ctx.ts";
+import type { LedgerEntry } from "./ledger.ts";
 import type { TxHandle } from "@wise-biz/db";
 import type { PoolClient } from "pg";
 
@@ -245,7 +246,6 @@ async function applyReversal(
   at: Date,
 ): Promise<void> {
   // The earn sits on the id that was current at the sale; a merge since moved those points, so reverse on the owner.
-  // shortcut: a merged earn's expiry lot is not tracked on the target (liveReversal finds no lot and takes the nominal).
   const rd = type === "void" || loyaltyRefundMinor > 0 ? await findBySale(c, saleId) : null;
   // Resolve under the lock (resolve, lock, re-resolve): a merge that commits between read and lock is seen, so the
   // write never lands on a closed source. The restore functions re-resolve their own owner the same way.
@@ -294,7 +294,7 @@ async function applyReversal(
       emit(c, PointsExpiredV1, customerId, { customerId, points: expire.points, ...view(xa) }, at);
   }
   // earn_reversals keeps the nominal points (the cumulative floor); the ledger takes only what expiry has not.
-  const posted = await liveReversal(c, customerId, saleId, points);
+  const posted = await liveReversal(c, saleId, points);
   if (posted === 0) return;
   const r = await postEntries(c, [
     {
@@ -320,54 +320,69 @@ async function applyReversal(
 }
 
 /**
- * How much of a nominal reversal of this sale's earn to post: the earn's points less the part expiry already took
- * (expire rows consume lapsed credits oldest first (expires_at, then entry id), after what debits spent), less what earlier reversals posted.
+ * How much of a nominal reversal of this sale's earn to post: the earn's points less the part expiry already took, less
+ * what earlier reversals posted. Expire rows consume lapsed credits oldest first (expires_at, then entry id), after what
+ * debits spent. After a merge the earn sits on a past customer and its live part sits in carried lots (origin_id = the
+ * earn row) on the owner: expiry is counted on the original and on every carried lot, each on its own customer's ledger.
  * Taking the expired part again would double-penalise, and reverse_earn also counts in the watermark's C.
  */
-async function liveReversal(
-  c: Ctx,
-  customerId: string,
-  saleId: string,
-  nominal: number,
-): Promise<number> {
+async function liveReversal(c: Ctx, saleId: string, nominal: number): Promise<number> {
+  // Rows: the earn (unique per sale: replay key) and its carried lots (points_ledger_origin_idx). Per row, on its own
+  // customer: credits ahead of it, gross debits, expired, and this sale's reverse_earn rows posted there. posted_all spans customers.
   const r = await c.q.query<{
     points: string;
     before: string;
     c: string;
     x: string;
     posted: string;
+    posted_all: string;
+    earn_points: string | null;
   }>(
-    `select e.points::text,
+    `with earn as (
+       select id, points from loyalty.points_ledger
+       where tenant_id = $1 and source_type = 'sale' and source_id = $2 and entry_kind = 'earn'
+     ), lots as (
+       select e.id, e.customer_id, e.points, e.expires_at from loyalty.points_ledger e
+       where e.tenant_id = $1 and e.expires_at is not null
+         and (e.id in (select id from earn) or e.origin_id in (select id from earn))
+     ), rev as (
+       select l.customer_id, l.points from loyalty.earn_reversals r
+       join loyalty.points_ledger l on l.tenant_id = r.tenant_id and l.source_type = r.source_type
+         and l.source_id = r.source_id and l.entry_kind = 'reverse_earn'
+       where r.tenant_id = $1 and r.sale_id = $2
+     )
+     select e.points::text,
        coalesce(sum(l.points) filter (where l.points > 0 and (l.expires_at, l.id) < (e.expires_at, e.id)), 0)::text as before,
        coalesce(-sum(l.points) filter (where l.entry_kind in ('redeem', 'reverse_earn')
          or (l.entry_kind = 'adjust' and l.points < 0)), 0)::text as c,
        coalesce(-sum(l.points) filter (where l.entry_kind = 'expire'), 0)::text as x,
-       coalesce(-sum(l.points) filter (where l.entry_kind = 'reverse_earn' and exists (
-         select 1 from loyalty.earn_reversals r where r.tenant_id = l.tenant_id and r.sale_id = $3
-           and r.source_type = l.source_type and r.source_id = l.source_id)), 0)::text as posted
-     from loyalty.points_ledger e
-     join loyalty.points_ledger l on l.tenant_id = e.tenant_id and l.customer_id = e.customer_id
-     where e.tenant_id = $1 and e.source_type = 'sale' and e.source_id = $3 and e.entry_kind = 'earn'
-       and e.customer_id = $2 and e.expires_at is not null
-     group by e.points, e.expires_at, e.id`,
-    [c.tenantId, customerId, saleId],
+       (select coalesce(-sum(points), 0) from rev where customer_id = e.customer_id)::text as posted,
+       (select coalesce(-sum(points), 0) from rev)::text as posted_all,
+       (select points from earn)::text as earn_points
+     from lots e
+     join loyalty.points_ledger l on l.tenant_id = $1 and l.customer_id = e.customer_id
+     group by e.id, e.customer_id, e.points, e.expires_at`,
+    [c.tenantId, saleId],
   );
-  const row = r.rows[0];
-  if (row === undefined) return nominal; // the earn never expires
-  const [earn, before, debits, expired, posted] = [
-    row.points,
-    row.before,
-    row.c,
-    row.x,
-    row.posted,
-  ].map(Number) as [number, number, number, number, number];
-  const others = debits - posted;
-  const earlierExpired = Math.min(expired, Math.max(0, before - others));
-  const expiredPart = Math.min(
-    Math.max(0, earn - Math.max(0, others - before)),
-    expired - earlierExpired,
-  );
-  return Math.min(nominal, Math.max(0, earn - expiredPart - posted));
+  if (r.rows.length === 0) return nominal; // the earn never expires
+  let expiredPart = 0;
+  for (const row of r.rows) {
+    const [lot, before, debits, expired, posted] = [
+      row.points,
+      row.before,
+      row.c,
+      row.x,
+      row.posted,
+    ].map(Number) as [number, number, number, number, number];
+    const others = debits - posted;
+    const earlierExpired = Math.min(expired, Math.max(0, before - others));
+    expiredPart += Math.min(
+      Math.max(0, lot - Math.max(0, others - before)),
+      expired - earlierExpired,
+    );
+  }
+  const posted = Number(r.rows[0]?.posted_all ?? 0);
+  return Math.min(nominal, Math.max(0, Number(r.rows[0]?.earn_points ?? 0) - expiredPart - posted));
 }
 
 async function findPosting(c: Ctx, saleId: string): Promise<Posting | null> {
@@ -445,7 +460,8 @@ async function onReturnCompleted(c: Ctx, payload: unknown): Promise<void> {
  * The source's points move to the target: a merge_out on the source (closes it) and a merge_in on the target, same
  * source_type 'merge' and source id (the source customer), so the ledger's replay key makes a redelivery a no-op; the alias
  * row is the first gate. Balance and lifetime move; lapsed points are expired first so they are not carried over.
- * shortcut: moved points lose their expiry dates (merge_in has none); store a per-lot carry-over if tenants expire points.
+ * Open lots (carryLots) each become a merge_in with the lot's expires_at and origin_id (lifetime on line 0 only); a source in
+ * debt moves one merge_in with the debt and no expiry.
  */
 async function onCustomerMerged(c: Ctx, payload: unknown): Promise<void> {
   const { customerId: sourceId, intoId, mergedAt } = CustomerMerged.parse(payload).data;
@@ -471,8 +487,28 @@ async function onCustomerMerged(c: Ctx, payload: unknown): Promise<void> {
   if (target?.status === "closed") return; // erased target: the customers module refuses this merge
   const expire = await pendingExpiry(c.q, c.tenantId, sourceId, at);
   const points = source.balance + (expire?.points ?? 0);
-  const [outId, inId] = [uuidv7(), uuidv7()];
+  const outId = uuidv7();
   const base = { sourceType: "merge", sourceId, occurredAt: at } as const;
+  // Credits and everything that consumed them (every debit, the pending expire included), read before posting.
+  const lots = points > 0 ? await openLots(c, sourceId, -(expire?.points ?? 0)) : [];
+  // Lots must account for every point; a drift would silently drop expiry dates.
+  const lotSum = lots.reduce((n, l) => n + l.points, 0);
+  if (lots.length > 0 && lotSum !== points)
+    throw new Error(`loyalty merge: open lots ${String(lotSum)} != balance ${String(points)}`);
+  const ins: LedgerEntry[] = (
+    lots.length > 0 ? lots : [{ originId: null, points, expiresAt: null }]
+  ).map((l, i) => ({
+    ...base,
+    id: uuidv7(),
+    customerId: targetId,
+    kind: "merge_in",
+    points: l.points,
+    sourceLine: i,
+    expiresAt: l.expiresAt,
+    originId: l.originId,
+    lifetimeDelta: i === 0 ? source.lifetimeEarned : 0,
+  }));
+  const inId = ins[0]?.id ?? outId;
   const posted = await postEntries(c, [
     ...(expire === null ? [] : [expire]),
     {
@@ -483,18 +519,7 @@ async function onCustomerMerged(c: Ctx, payload: unknown): Promise<void> {
       points: -points,
       lifetimeDelta: -source.lifetimeEarned,
     },
-    ...(points === 0 && source.lifetimeEarned === 0
-      ? []
-      : ([
-          {
-            ...base,
-            id: inId,
-            customerId: targetId,
-            kind: "merge_in",
-            points,
-            lifetimeDelta: source.lifetimeEarned,
-          },
-        ] as const)),
+    ...(points === 0 && source.lifetimeEarned === 0 ? [] : ins),
   ]);
   const byId = new Map(posted.accounts.map((a) => [a.customerId, a]));
   const src = byId.get(sourceId);
@@ -532,6 +557,33 @@ async function onCustomerMerged(c: Ctx, payload: unknown): Promise<void> {
   }
   const tgt = byId.get(targetId);
   if (tgt !== undefined) await syncTier(c, tgt, target?.tierId ?? null);
+}
+
+/** Open lots of an account (credits less what was consumed oldest-expiry first), each with its root origin. */
+async function openLots(
+  c: Ctx,
+  customerId: string,
+  pendingExpire: number,
+): Promise<{ originId: string; points: number; expiresAt: Date | null }[]> {
+  const r = await c.q.query<{
+    id: string;
+    points: string;
+    expires_at: Date | null;
+    origin_id: string | null;
+    consumed: string;
+  }>(
+    `select id, points::text, expires_at, origin_id,
+       (select coalesce(-sum(points), 0) from loyalty.points_ledger
+         where tenant_id = $1 and customer_id = $2 and points < 0)::text as consumed
+     from loyalty.points_ledger where tenant_id = $1 and customer_id = $2 and points > 0`,
+    [c.tenantId, customerId],
+  );
+  const origin = new Map(r.rows.map((x) => [x.id, x.origin_id ?? x.id]));
+  const consumed = Number(r.rows[0]?.consumed ?? 0) + pendingExpire;
+  return carryLots(
+    r.rows.map((x) => ({ id: x.id, points: Number(x.points), expiresAt: x.expires_at })),
+    consumed,
+  ).map((l) => ({ ...l, originId: origin.get(l.originId) ?? l.originId }));
 }
 
 // ---- customer.erased ----

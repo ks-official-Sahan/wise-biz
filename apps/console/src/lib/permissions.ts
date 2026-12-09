@@ -1,3 +1,8 @@
+import { useQuery } from "@tanstack/react-query";
+
+import { api } from "./api.ts";
+import { STALE } from "./queries.ts";
+
 /**
  * Permission matrix copy for the roles editor, grouped by module, with what each grant allows in plain words. New
  * modules add their rows here when they ship permissions (the API catalog is the authority; unknown grants still
@@ -263,4 +268,30 @@ export function diffGrants(
     added: [...after].filter((p) => !before.has(p)).sort(),
     removed: [...before].filter((p) => !after.has(p)).sort(),
   };
+}
+
+export const permissionKeys = {
+  mine: (t: string) => [t, "permissions", "me"] as const,
+};
+
+/**
+ * Permissions the caller holds in this tenant, as a hint for hiding controls. One request per tenant, cached for the
+ * page's life. The server authorizes every route itself, so this never grants anything.
+ */
+export function useHeldPermissions(t: string) {
+  return useQuery({
+    queryKey: permissionKeys.mine(t),
+    queryFn: ({ signal }) =>
+      api<{ permissions: string[] }>("GET", "/v1/tenancy/me/permissions", { signal }),
+    staleTime: STALE.reference,
+    select: (d) => new Set(d.permissions),
+  });
+}
+
+/**
+ * Whether a control gated by `permission` should show. While the permissions are unknown (loading or the fetch failed)
+ * it shows: the server answers 404 to a caller without the grant, and the page keeps its inline message.
+ */
+export function mayShow(held: ReadonlySet<string> | undefined, permission: string): boolean {
+  return held === undefined || held.has(permission);
 }

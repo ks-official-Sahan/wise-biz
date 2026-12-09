@@ -17,7 +17,6 @@ import { TENANCY_PERMISSIONS } from "../src/permissions.ts";
 
 import type { ActiveTenantSetter, TenancyRepository } from "../src/ports/tenancy-repository.ts";
 import type { AppEnv, AuthContext, ModuleDeps } from "@wise-biz/module-kit";
-import type { PolicyMatrix } from "@wise-biz/policy";
 import type { Context } from "hono";
 import type pg from "pg";
 
@@ -98,8 +97,6 @@ export function fakeSessions() {
   return { setActiveTenant: vi.fn<ActiveTenantSetter["setActiveTenant"]>(() => Promise.resolve()) };
 }
 
-const EMPTY: PolicyMatrix = matrixFromRows(catalog, []);
-
 /**
  * The tenancy routes behind the same 422/404 mapping apps/api installs. `auth` null = anonymous. The policy matrix is
  * loaded per request from the tenant's grants (the kernel caches it by version; tests always read fresh, so a grant
@@ -110,11 +107,18 @@ export function appFor(
   auth: AuthContext | null,
   sessions = fakeSessions(),
   repo: TenancyRepository = drizzleTenancyRepository,
-  options: { inviteSecret?: string | undefined; now?: (() => number) | undefined } = {
+  options: {
+    inviteSecret?: string | undefined;
+    now?: (() => number) | undefined;
+    /** Full app catalog when a test needs other modules' permissions. Default: tenancy only. */
+    catalog?: readonly string[] | undefined;
+  } = {
     inviteSecret: INVITE_SECRET,
   },
 ): OpenAPIHono<AppEnv> {
   const now = options.now ?? clock.now;
+  const appCatalog = options.catalog === undefined ? catalog : createCatalog(options.catalog);
+  const empty = matrixFromRows(appCatalog, []);
   const app = new OpenAPIHono<AppEnv>({
     defaultHook: (r) => {
       if (!r.success) throw new DomainError("VALIDATION_FAILED", "invalid request");
@@ -131,12 +135,12 @@ export function appFor(
     const matrix =
       tid !== null
         ? matrixFromRows(
-            catalog,
+            appCatalog,
             await withTenantTx(pool, { tenantId: tid, requestId: "policy" }, (tx) =>
               repo.loadPolicyRows(tx, tid),
             ),
           )
-        : EMPTY;
+        : empty;
     setPolicy(c, { matrix, now });
     await next();
   });
@@ -144,7 +148,7 @@ export function appFor(
     const p = toProblem(err, "r");
     return c.json(p, p.status as 404);
   });
-  const deps: ModuleDeps = { pool, clock: { now }, ids, catalog };
+  const deps: ModuleDeps = { pool, clock: { now }, ids, catalog: appCatalog };
   mountRoutes(app, deps, sessions, repo, { inviteSecret: options.inviteSecret });
   return app;
 }

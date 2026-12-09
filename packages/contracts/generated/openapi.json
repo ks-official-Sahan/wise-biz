@@ -7272,6 +7272,18 @@
         "required": ["membershipId", "roleIds", "branchIds"],
         "type": "object"
       },
+      "TenancyMyPermissions": {
+        "properties": {
+          "permissions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["permissions"],
+        "type": "object"
+      },
       "TenancyMyTenant": {
         "properties": {
           "membershipId": {
@@ -16498,6 +16510,24 @@
           }
         },
         "summary": "Rename or re-kind a location, or archive / restore it",
+        "tags": ["tenancy"]
+      }
+    },
+    "/v1/tenancy/me/permissions": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenancyMyPermissions"
+                }
+              }
+            },
+            "description": "Permissions"
+          }
+        },
+        "summary": "Catalog permissions the caller holds in the current tenant (UI hint only; every route still authorizes)",
         "tags": ["tenancy"]
       }
     },

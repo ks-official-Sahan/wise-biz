@@ -18,3 +18,33 @@ export function expiryNeed(i: ExpiryInput): number {
     Math.max(i.balance, 0),
   );
 }
+
+export interface CarryCredit {
+  readonly id: string;
+  readonly points: number;
+  readonly expiresAt: Date | null;
+}
+export interface CarryLot {
+  readonly originId: string;
+  readonly points: number;
+  readonly expiresAt: Date | null;
+}
+
+/**
+ * Open lots of a balance: credits sorted (expires_at asc, nulls last, then id), `consumed` (debits plus expired, a
+ * positive number: the watermark's C + X) taken oldest first. Returns the remaining lots; empty lots are dropped.
+ */
+export function carryLots(credits: readonly CarryCredit[], consumed: number): CarryLot[] {
+  const t = (c: CarryCredit) => c.expiresAt?.getTime() ?? Infinity;
+  let left = Math.max(0, consumed);
+  const lots: CarryLot[] = [];
+  for (const c of [...credits].sort(
+    (a, b) => t(a) - t(b) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+  )) {
+    const take = Math.min(left, c.points);
+    left -= take;
+    if (c.points > take)
+      lots.push({ originId: c.id, points: c.points - take, expiresAt: c.expiresAt });
+  }
+  return lots;
+}

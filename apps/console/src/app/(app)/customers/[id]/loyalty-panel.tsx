@@ -26,6 +26,7 @@ import {
   useLoyaltyLedger,
   type AdjustForm,
 } from "@/lib/customers.ts";
+import { mayShow, useHeldPermissions } from "@/lib/permissions.ts";
 import { useAttemptKey } from "@/lib/procurement.ts";
 import { useTenant } from "@/lib/tenant.tsx";
 
@@ -41,6 +42,7 @@ export function LoyaltyPanel({ customerId }: { readonly customerId: string }) {
   const { tenant } = useTenant();
   const t = tenant.tenantId;
   const account = useLoyaltyAccount(t, customerId);
+  const canAdjust = mayShow(useHeldPermissions(t).data, "loyalty:adjust");
   const tiers = useQuery({
     queryKey: [t, "loyalty", "tiers"],
     queryFn: ({ signal }) => api<{ items: Tier[] }>("GET", "/v1/loyalty/tiers", { signal }),
@@ -92,7 +94,9 @@ export function LoyaltyPanel({ customerId }: { readonly customerId: string }) {
             <Ledger customerId={customerId} />
           </>
         )}
-        {account.isPending || (account.isError && !isNotFound(account.error)) ? null : (
+        {account.isPending ||
+        (account.isError && !isNotFound(account.error)) ||
+        !canAdjust ? null : (
           <AdjustForm customerId={customerId} />
         )}
       </Stack>

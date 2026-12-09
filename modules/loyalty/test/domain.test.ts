@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 
 import { expireSourceId, expiryFor } from "../src/ctx.ts";
 import {
+  carryLots,
   earnPoints,
   expiryNeed,
   offlineCap,
@@ -153,5 +154,56 @@ describe("expireSourceId", () => {
     expect(isUuidv7(id)).toBe(true);
     expect(expireSourceId("0190a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b", 141)).not.toBe(id);
     expect(Uuid7.safeParse(id).success).toBe(true);
+  });
+});
+
+describe("carryLots", () => {
+  const d = (s: string) => new Date(`${s}T00:00:00Z`);
+  it("takes consumed oldest-expiry first, nulls last, ties by id; drops empty lots", () => {
+    const credits = [
+      { id: "c", points: 50, expiresAt: null },
+      { id: "b", points: 30, expiresAt: d("2027-02-01") },
+      { id: "a", points: 20, expiresAt: d("2027-02-01") },
+      { id: "z", points: 40, expiresAt: d("2027-01-01") },
+    ];
+    expect(carryLots(credits, 0)).toEqual([
+      { originId: "z", points: 40, expiresAt: d("2027-01-01") },
+      { originId: "a", points: 20, expiresAt: d("2027-02-01") },
+      { originId: "b", points: 30, expiresAt: d("2027-02-01") },
+      { originId: "c", points: 50, expiresAt: null },
+    ]);
+    // 40 (z) + 20 (a) + 5 of b consumed
+    expect(carryLots(credits, 65)).toEqual([
+      { originId: "b", points: 25, expiresAt: d("2027-02-01") },
+      { originId: "c", points: 50, expiresAt: null },
+    ]);
+    expect(carryLots(credits, 90)).toEqual([{ originId: "c", points: 50, expiresAt: null }]);
+  });
+  it("returns nothing when consumed reaches or passes the total", () => {
+    const credits = [{ id: "a", points: 10, expiresAt: null }];
+    expect(carryLots(credits, 10)).toEqual([]);
+    expect(carryLots(credits, 99)).toEqual([]);
+    expect(carryLots([], 5)).toEqual([]);
+  });
+  it("sum of lots is max(0, total - consumed)", () => {
+    fc.assert(
+      fc.property(
+        fc.array(
+          fc.tuple(fc.integer({ min: 1, max: 500 }), fc.option(fc.integer({ min: 0, max: 5 }))),
+          { maxLength: 8 },
+        ),
+        fc.integer({ min: 0, max: 3000 }),
+        (cs, consumed) => {
+          const credits = cs.map(([points, e], i) => ({
+            id: String(i).padStart(3, "0"),
+            points,
+            expiresAt: e === null ? null : new Date(2027, 0, 1 + e),
+          }));
+          const total = credits.reduce((s, c) => s + c.points, 0);
+          const sum = carryLots(credits, consumed).reduce((s, l) => s + l.points, 0);
+          expect(sum).toBe(Math.max(0, total - consumed));
+        },
+      ),
+    );
   });
 });

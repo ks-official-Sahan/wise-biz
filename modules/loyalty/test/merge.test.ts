@@ -12,7 +12,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { createLoyaltyConsumer } from "../src/consumer.ts";
 import { lockCustomers } from "../src/ctx.ts";
-import { createLoyaltyModule, post } from "../src/index.ts";
+import { createLoyaltyModule, post, runExpirySweep } from "../src/index.ts";
 
 import type { AppEnv } from "@wise-biz/module-kit";
 import type { TestDatabase } from "@wise-biz/testing/containers";
@@ -130,13 +130,19 @@ const envelope = (tenantId: string, type: string, data: unknown) => ({
 });
 function saleEvent(
   t: string,
-  o: { saleId?: string; customerId: string | null; tender?: number; line?: number },
+  o: {
+    saleId?: string;
+    customerId: string | null;
+    tender?: number;
+    line?: number;
+    at?: string;
+  },
 ) {
   return envelope(t, "sales.sale.completed", {
     saleId: o.saleId ?? uuidv7(),
     customerId: o.customerId,
     currency: "LKR",
-    completedAt: "2026-03-01T09:59:00.000Z",
+    completedAt: o.at ?? "2026-03-01T09:59:00.000Z",
     lines: [{ line: 0, totalMinor: o.line ?? 1000, taxMinor: 0, discountMinor: 0 }],
     tenders:
       o.tender === undefined
@@ -528,5 +534,195 @@ describe("customers.customer.merged", () => {
       customerId: src,
       balance: 0,
     });
+  });
+});
+
+describe("merge keeps expiry (ADR 0029 decision 1)", () => {
+  const lot = (t: string, customerId: string, points: number, expiresAt: Date | null) =>
+    withTenantTx(worker, { tenantId: t, requestId: "seed" }, (tx) =>
+      post(tx, t, [
+        {
+          id: uuidv7(),
+          customerId,
+          kind: "earn",
+          points,
+          sourceType: "seed",
+          sourceId: uuidv7(),
+          occurredAt: new Date("2026-01-01T00:00:00Z"),
+          expiresAt,
+        },
+      ]),
+    );
+  const expiring = async (months: number) => {
+    const t = await tenant(1000);
+    await admin.query("update loyalty.settings set expiry_months = $2 where tenant_id = $1", [
+      t,
+      months,
+    ]);
+    return t;
+  };
+  const sweepAt = (iso: string) => runExpirySweep({ pool: worker, now: () => new Date(iso) });
+  const mergeIns = async (t: string, customerId: string) =>
+    (
+      await admin.query<{
+        points: string;
+        expires_at: Date | null;
+        source_line: number;
+        origin_id: string | null;
+      }>(
+        `select points::text, expires_at, source_line, origin_id from loyalty.points_ledger
+         where tenant_id = $1 and customer_id = $2 and entry_kind = 'merge_in' order by source_line`,
+        [t, customerId],
+      )
+    ).rows;
+  const voidAt = (t: string, saleId: string, iso: string) =>
+    deliver(t, {
+      ...envelope(t, "sales.sale.voided", { saleId, voidId: uuidv7(), occurredAt: iso }),
+    });
+
+  it("posts one merge_in per open lot with its expiry; the sweep later expires the early lot on the target", async () => {
+    const t = await expiring(12);
+    const [a, b] = [uuidv7(), uuidv7()];
+    await lot(t, a, 40, new Date("2027-01-01T00:00:00Z"));
+    await lot(t, a, 60, new Date("2027-03-01T00:00:00Z"));
+    await lot(t, b, 25, null);
+    const e = mergeEvent(t, a, b);
+    await deliver(t, e);
+    const rows = await mergeIns(t, b);
+    expect(rows.map((r) => [r.points, r.expires_at?.toISOString(), r.source_line])).toEqual([
+      ["40", "2027-01-01T00:00:00.000Z", 0],
+      ["60", "2027-03-01T00:00:00.000Z", 1],
+    ]);
+    expect(await snap(t, a)).toMatchObject({ balance: 0, status: "closed", lifetime: 0 });
+    expect(await snap(t, b)).toMatchObject({ balance: 125, lifetime: 125 });
+    await sweepAt("2027-01-15T00:00:00Z");
+    expect(await snap(t, b)).toMatchObject({ balance: 85 });
+    await sweepAt("2027-03-02T00:00:00Z");
+    expect(await snap(t, b)).toMatchObject({ balance: 25 });
+    // redelivery is a no-op
+    await deliver(t, e);
+    expect(await mergeIns(t, b)).toHaveLength(2);
+    expect(await snap(t, b)).toMatchObject({ balance: 25 });
+  });
+
+  it("spent points come off the oldest lot first, and a lot already merged keeps its origin through a second merge", async () => {
+    const t = await expiring(12);
+    const [a, b, c] = [uuidv7(), uuidv7(), uuidv7()];
+    await lot(t, a, 40, new Date("2027-01-01T00:00:00Z"));
+    await lot(t, a, 60, new Date("2027-03-01T00:00:00Z"));
+    await withTenantTx(worker, { tenantId: t, requestId: "x" }, (tx) =>
+      post(tx, t, [
+        {
+          id: uuidv7(),
+          customerId: a,
+          kind: "redeem",
+          points: -50,
+          sourceType: "sale",
+          sourceId: uuidv7(),
+          occurredAt: new Date("2026-02-01T00:00:00Z"),
+        },
+      ]),
+    );
+    await deliver(t, mergeEvent(t, a, b));
+    const first = await mergeIns(t, b);
+    expect(first.map((r) => [r.points, r.expires_at?.toISOString()])).toEqual([
+      ["50", "2027-03-01T00:00:00.000Z"],
+    ]);
+    await deliver(t, mergeEvent(t, b, c));
+    const second = await mergeIns(t, c);
+    expect(second.map((r) => [r.points, r.expires_at?.toISOString()])).toEqual([
+      ["50", "2027-03-01T00:00:00.000Z"],
+    ]);
+    expect(first[0]?.origin_id).not.toBeNull();
+    expect(second[0]?.origin_id).toBe(first[0]?.origin_id);
+    expect(await snap(t, c)).toMatchObject({ balance: 50 });
+  });
+
+  it("the carried-lot lookup is served by points_ledger_origin_idx", async () => {
+    const t = await expiring(12);
+    await lot(t, uuidv7(), 5, null);
+    await admin.query("analyze loyalty.points_ledger");
+    const plan = await withTenantTx(pool, { tenantId: t, requestId: "explain" }, async (tx) => {
+      await tx.query("set local enable_seqscan = off");
+      const r = await tx.query<{ "QUERY PLAN": string }>(
+        "explain select id from loyalty.points_ledger where tenant_id = $1 and origin_id = $2",
+        [t, uuidv7()],
+      );
+      return r.rows.map((x) => x["QUERY PLAN"]).join("\n");
+    });
+    expect(plan).toContain("points_ledger_origin_idx");
+  });
+
+  it("a void after the merge reverses exactly the earn", async () => {
+    const t = await expiring(3);
+    const [a, b] = [uuidv7(), uuidv7()];
+    const sale = uuidv7();
+    await credit(t, b, 100);
+    await deliver(
+      t,
+      saleEvent(t, { saleId: sale, customerId: a, line: 50_000, at: "2027-03-01T09:59:00.000Z" }),
+    );
+    expect(await snap(t, a)).toMatchObject({ balance: 50 });
+    await deliver(t, mergeEvent(t, a, b));
+    expect(await snap(t, b)).toMatchObject({ balance: 150 });
+    await voidAt(t, sale, "2027-03-02T00:00:00.000Z");
+    expect(await snap(t, b)).toMatchObject({ balance: 100 });
+    const rev = await admin.query(
+      "select customer_id, points::text from loyalty.points_ledger where tenant_id = $1 and entry_kind = 'reverse_earn'",
+      [t],
+    );
+    expect(rev.rows).toEqual([{ customer_id: b, points: "-50" }]);
+  });
+
+  it("a void after part of the carried lot expired reverses only the live part", async () => {
+    const t = await expiring(3);
+    const [a, b] = [uuidv7(), uuidv7()];
+    const sale = uuidv7();
+    await credit(t, b, 100);
+    await deliver(
+      t,
+      saleEvent(t, { saleId: sale, customerId: a, line: 50_000, at: "2027-03-01T09:59:00.000Z" }),
+    ); // expires 2027-06-01T09:59Z
+    await deliver(t, mergeEvent(t, a, b));
+    await withTenantTx(worker, { tenantId: t, requestId: "x" }, (tx) =>
+      post(tx, t, [
+        {
+          id: uuidv7(),
+          customerId: b,
+          kind: "redeem",
+          points: -20,
+          sourceType: "sale",
+          sourceId: uuidv7(),
+          occurredAt: new Date("2027-04-01T00:00:00Z"),
+        },
+      ]),
+    );
+    await voidAt(t, sale, "2027-06-15T00:00:00.000Z");
+    // 100 + 50 - 20 redeemed - 30 expired (50 lapsed, 20 of it was spent) - 20 live reversal
+    expect(await snap(t, b)).toMatchObject({ balance: 80 });
+    const rev = await admin.query<{ points: string }>(
+      "select points::text from loyalty.points_ledger where tenant_id = $1 and entry_kind = 'reverse_earn'",
+      [t],
+    );
+    expect(rev.rows).toEqual([{ points: "-20" }]);
+  });
+
+  it("a void after the whole carried lot expired reverses nothing more", async () => {
+    const t = await expiring(3);
+    const [a, b] = [uuidv7(), uuidv7()];
+    const sale = uuidv7();
+    await credit(t, b, 100);
+    await deliver(
+      t,
+      saleEvent(t, { saleId: sale, customerId: a, line: 50_000, at: "2027-03-01T09:59:00.000Z" }),
+    );
+    await deliver(t, mergeEvent(t, a, b));
+    await voidAt(t, sale, "2027-07-01T00:00:00.000Z");
+    expect(await snap(t, b)).toMatchObject({ balance: 100 });
+    const rev = await admin.query(
+      "select 1 from loyalty.points_ledger where tenant_id = $1 and entry_kind = 'reverse_earn'",
+      [t],
+    );
+    expect(rev.rowCount).toBe(0);
   });
 });

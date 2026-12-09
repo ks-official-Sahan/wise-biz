@@ -2,7 +2,13 @@ import { createRoute } from "@hono/zod-openapi";
 import { withUserTx } from "@wise-biz/db";
 import { DomainError } from "@wise-biz/errors";
 import { toUuid7 } from "@wise-biz/ids";
-import { asRouteResponse, requireUser, runCommand } from "@wise-biz/module-kit";
+import {
+  asRouteResponse,
+  permits,
+  requireTenant,
+  requireUser,
+  runCommand,
+} from "@wise-biz/module-kit";
 import { createCatalog } from "@wise-biz/policy";
 
 import { signUpBusinessCommand } from "../../application/business.ts";
@@ -10,6 +16,7 @@ import { switchTenant } from "../../application/switch.ts";
 import { TENANCY_PERMISSIONS } from "../../permissions.ts";
 import { MAX_MEMBERSHIPS_PER_USER } from "../../ports/tenancy-repository.ts";
 import {
+  MyPermissionsSchema,
   MyTenantsSchema,
   SignUpBusinessSchema,
   SwitchTenantSchema,
@@ -21,8 +28,9 @@ import { mountAdminRoutes } from "./admin-routes.ts";
 
 import type { ActiveTenantSetter, TenancyRepository } from "../../ports/tenancy-repository.ts";
 import type { OpenAPIHono } from "@hono/zod-openapi";
-import type { AppEnv, ModuleDeps } from "@wise-biz/module-kit";
-import type { MiddlewareHandler } from "hono";
+import type { AppEnv, AuthorizeResource, ModuleDeps } from "@wise-biz/module-kit";
+import type { Permission, PermissionCatalog } from "@wise-biz/policy";
+import type { Context, MiddlewareHandler } from "hono";
 
 /** Authentication only (no tenant exists yet / is needed). Runs as route middleware, i.e. BEFORE zod validation. */
 const signedIn: MiddlewareHandler<AppEnv> = async (c, next) => {
@@ -59,6 +67,20 @@ const myTenantsRoute = createRoute({
   },
 });
 
+const myPermissionsRoute = createRoute({
+  method: "get",
+  path: "/v1/tenancy/me/permissions",
+  tags: ["tenancy"],
+  summary:
+    "Catalog permissions the caller holds in the current tenant (UI hint only; every route still authorizes)",
+  responses: {
+    200: {
+      description: "Permissions",
+      content: { "application/json": { schema: MyPermissionsSchema } },
+    },
+  },
+});
+
 const switchRoute = createRoute({
   method: "post",
   path: "/v1/tenancy/switch",
@@ -83,14 +105,29 @@ export function mountRoutes(
   repo: TenancyRepository = drizzleTenancyRepository,
   options: TenancyRouteOptions = {},
 ): void {
-  mountTenantRoutes(app, deps, sessions, repo);
+  const catalog = deps.catalog ?? createCatalog(TENANCY_PERMISSIONS);
+  mountTenantRoutes(app, deps, sessions, repo, catalog);
   mountAdminRoutes(app, {
     module: deps,
     repo,
     sessions,
     options,
-    catalog: deps.catalog ?? createCatalog(TENANCY_PERMISSIONS),
+    catalog,
   });
+}
+
+/**
+ * Catalog permissions the caller holds, decided by `permits` (the same `decide` as `authorize`). Tenant-wide callers are
+ * checked without a branch. Branch-scoped callers hold a permission when any branch in their scope grants it, because
+ * `decide` denies a resource with no branch for them. Condition denials (e.g. an amount limit) count as not held.
+ */
+function heldPermissions(c: Context<AppEnv>, catalog: PermissionCatalog): Permission[] {
+  const auth = c.get("auth");
+  const scopes: AuthorizeResource[] =
+    auth.kind === "user" && auth.branchScope !== "all"
+      ? auth.branchScope.map((branchId) => ({ branchId }))
+      : [{}];
+  return catalog.all.filter((p) => scopes.some((resource) => permits(c, p, resource))).sort();
 }
 
 function mountTenantRoutes(
@@ -98,6 +135,7 @@ function mountTenantRoutes(
   deps: ModuleDeps,
   sessions: ActiveTenantSetter,
   repo: TenancyRepository,
+  catalog: PermissionCatalog,
 ): void {
   app.openapi(signUpRoute, async (c) => {
     const { userId, sessionId } = requireUser(c);
@@ -140,6 +178,13 @@ function mountTenantRoutes(
       },
       200,
     );
+  });
+
+  app.openapi(myPermissionsRoute, (c) => {
+    // requireTenant: anonymous 401, no active tenant 404 (same as every tenant-scoped route).
+    requireTenant(c);
+    c.header("Cache-Control", "private, no-store");
+    return c.json({ permissions: heldPermissions(c, catalog) }, 200);
   });
 
   app.openapi(switchRoute, async (c) => {

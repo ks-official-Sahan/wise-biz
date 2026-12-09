@@ -25,6 +25,7 @@ import {
   useFlagged,
   useLoyaltySettings,
 } from "@/lib/loyalty.ts";
+import { mayShow, useHeldPermissions } from "@/lib/permissions.ts";
 import { formatPrice } from "@/lib/pricing.ts";
 import { useReturnFocus } from "@/lib/procurement.ts";
 import { useTenant } from "@/lib/tenant.tsx";
@@ -42,6 +43,7 @@ export function FlaggedPanel() {
   const t = tenant.tenantId;
   const flagged = useFlagged(t);
   const settings = useLoyaltySettings(t);
+  const canResolve = mayShow(useHeldPermissions(t).data, "loyalty:adjust");
   const [resolving, setResolving] = useState<LoyaltyRedemption | null>(null);
   const focus = useReturnFocus();
 
@@ -117,16 +119,18 @@ export function FlaggedPanel() {
                 </td>
                 <td>{r.flags.map(flagText).join(", ")}</td>
                 <td>
-                  <Button
-                    variant="secondary"
-                    aria-label={`Resolve redemption for sale ${r.saleId.slice(-8)}`}
-                    onClick={(e) => {
-                      focus.remember(e.currentTarget);
-                      setResolving(r);
-                    }}
-                  >
-                    Resolve
-                  </Button>
+                  {canResolve ? (
+                    <Button
+                      variant="secondary"
+                      aria-label={`Resolve redemption for sale ${r.saleId.slice(-8)}`}
+                      onClick={(e) => {
+                        focus.remember(e.currentTarget);
+                        setResolving(r);
+                      }}
+                    >
+                      Resolve
+                    </Button>
+                  ) : null}
                 </td>
               </tr>
             ))}
