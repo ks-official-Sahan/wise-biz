@@ -48,30 +48,63 @@ export function page<T>(
   return { items, nextCursor: rows.length > limit && last !== undefined ? cursorOf(last) : null };
 }
 
-export function customersEvent(
-  def: { type: string; version: number; parse(v: unknown): { id: string } },
-  ctx: CommandContext,
+interface EventBase {
+  tenantId: string;
+  now: Date;
+  requestId: string;
+  ids: { uuidv7(): string };
+  actor: { type: "user" | "device"; id: string };
+}
+
+interface EventDef {
+  type: string;
+  version: number;
+  parse(v: unknown): { id: string };
+}
+
+export function buildEvent(
+  def: EventDef,
+  b: EventBase,
   subject: string,
   data: unknown,
 ): OutboxEvent {
   const e = def.parse({
-    id: ctx.ids.uuidv7(),
+    id: b.ids.uuidv7(),
     type: def.type,
     version: def.version,
     source: "api/customers",
-    tenantId: ctx.tenant.tenantId,
+    tenantId: b.tenantId,
     subject,
-    time: ctx.now.toISOString(),
-    correlationId: ctx.requestId,
-    actor: { type: "user", id: ctx.userId },
+    time: b.now.toISOString(),
+    correlationId: b.requestId,
+    actor: b.actor,
     data,
   });
   return {
     id: e.id,
     topic: CUSTOMERS_TOPIC,
-    key: ctx.tenant.tenantId,
+    key: b.tenantId,
     type: def.type,
     version: def.version,
     payload: e,
   };
 }
+
+export const customersEvent = (
+  def: EventDef,
+  ctx: CommandContext,
+  subject: string,
+  data: unknown,
+): OutboxEvent =>
+  buildEvent(
+    def,
+    {
+      tenantId: ctx.tenant.tenantId,
+      now: ctx.now,
+      requestId: ctx.requestId,
+      ids: ctx.ids,
+      actor: { type: "user", id: ctx.userId },
+    },
+    subject,
+    data,
+  );

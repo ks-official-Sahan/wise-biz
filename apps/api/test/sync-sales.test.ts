@@ -107,7 +107,9 @@ function signed(type: string, body: Record<string, unknown>): RawCommand {
   return { type, body: { ...body, meta } };
 }
 const deps = () => ({
-  ...createSyncPorts(createMemoryStore()),
+  ...createSyncPorts(createMemoryStore(), {
+    createFromTerminal: () => Promise.reject(new Error("customers not wired")),
+  }),
   pool,
   clock: { now: () => Date.now() },
   ids: { uuidv7 },

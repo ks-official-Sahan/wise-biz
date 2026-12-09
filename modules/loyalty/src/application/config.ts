@@ -1,4 +1,4 @@
-import { PointsAdjustedV1, PointsExpiredV1 } from "@wise-biz/contracts";
+import { PointsAdjustedV1, PointsExpiredV1, SettingsUpdatedV1 } from "@wise-biz/contracts";
 import { DomainError } from "@wise-biz/errors";
 
 import {
@@ -210,7 +210,29 @@ export async function putSettingsCommand(
         after: { ...b, version: next },
       },
     ],
-    noEvents: true,
+    events: [
+      loyaltyEvent(
+        SettingsUpdatedV1,
+        {
+          tenantId,
+          correlationId: ctx.requestId,
+          source: "api/loyalty",
+          actor: { type: "user", id: ctx.userId },
+          eventId: ctx.ids.uuidv7(),
+        },
+        "settings",
+        {
+          enabled: b.enabled,
+          currency: b.currency,
+          pointValueMinor: b.pointValueMinor,
+          offlineCapBps: b.offlineCapBps,
+          offlineCapMaxMinor: b.offlineCapMaxMinor,
+          pendingTtlMinutes: b.pendingTtlMinutes,
+          version: next,
+        },
+        ctx.now,
+      ),
+    ],
   };
 }
 

@@ -3,6 +3,7 @@ import {
   CloseShiftSchema,
   CompleteReturnSchema,
   CompleteSaleSchema,
+  CreateCustomerCommandSchema,
   OpenDrawerSchema,
   OpenShiftSchema,
   RecordOverrideSchema,
@@ -22,6 +23,7 @@ export const COMMAND_SCHEMAS = {
   open_drawer: OpenDrawerSchema,
   cash_movement: CashMovementSchema,
   record_override: RecordOverrideSchema,
+  create_customer: CreateCustomerCommandSchema,
 } as const;
 export type CommandType = keyof typeof COMMAND_SCHEMAS;
 

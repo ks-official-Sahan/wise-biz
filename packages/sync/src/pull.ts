@@ -13,6 +13,7 @@ export type Dataset =
   | "tax"
   | "promotions"
   | "stock_branch"
+  | "loyalty"
   | "customers_recent"
   | "policy_snapshot"
   | "entitlements"

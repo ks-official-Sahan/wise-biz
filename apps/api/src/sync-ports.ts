@@ -12,14 +12,22 @@ import {
 
 import { salesPorts } from "./sales-ports.ts";
 
+import type { createCustomers } from "@wise-biz/module-customers";
 import type { OnSyncMetric, SyncPorts } from "@wise-biz/module-sync";
 import type { ObjectStore } from "@wise-biz/storage";
+
+/** The customers module's terminal entry point (the same instance that serves its routes). */
+export type CustomersTerminal = Pick<ReturnType<typeof createCustomers>, "createFromTerminal">;
 
 /**
  * Sync verifies a terminal's signed commands and hands each to the module that owns it. Wired here so sync never
  * imports sales or devices: the handlers, the device key lookup and the quarantine are the only seams.
  */
-export const createSyncPorts = (store: ObjectStore, onMetric?: OnSyncMetric): SyncPorts => ({
+export const createSyncPorts = (
+  store: ObjectStore,
+  customers: CustomersTerminal,
+  onMetric?: OnSyncMetric,
+): SyncPorts => ({
   ...(onMetric === undefined ? {} : { onMetric }),
   handlers: {
     complete_sale: (tx, t, cmd) => completeSale(tx, salesPorts, t, cmd),
@@ -30,6 +38,7 @@ export const createSyncPorts = (store: ObjectStore, onMetric?: OnSyncMetric): Sy
     open_drawer: (tx, t, cmd) => openDrawer(tx, salesPorts, t, cmd),
     cash_movement: (tx, t, cmd) => cashMovement(tx, salesPorts, t, cmd),
     record_override: (tx, t, cmd) => recordOverride(tx, salesPorts, t, cmd),
+    create_customer: (tx, t, cmd) => customers.createFromTerminal(tx, t, cmd),
   },
   deviceKey: devicePublicKey,
   quarantine: quarantineDevice,

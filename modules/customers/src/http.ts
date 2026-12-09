@@ -1,6 +1,12 @@
 import { createRoute } from "@hono/zod-openapi";
 import { withTenantTx } from "@wise-biz/db";
-import { asRouteResponse, authorize, requireTenant, runCommand } from "@wise-biz/module-kit";
+import {
+  asRouteResponse,
+  authorize,
+  requireTenant,
+  requireTerminal,
+  runCommand,
+} from "@wise-biz/module-kit";
 
 import {
   addAddressCommand,
@@ -46,6 +52,12 @@ const needs =
     await next();
   };
 const read = needs("customers:read");
+/** A signed request is a terminal (must be active); otherwise a signed-in user with customers:read. Before validation. */
+const terminalOrRead: MiddlewareHandler<AppEnv> = async (c, next) => {
+  if (c.get("device") === undefined) authorize(c, "customers:read");
+  else requireTerminal(c);
+  await next();
+};
 const write = needs("customers:write");
 const exp = needs("customers:export");
 const erase = needs("customers:erase");
@@ -89,8 +101,9 @@ const routes = {
     method: "post",
     path: "/v1/customers/lookup",
     tags,
-    summary: "Find a customer by phone or email (POST: PII never in a URL)",
-    middleware: read,
+    summary:
+      "Find a customer by phone or email (POST: PII never in a URL); signed active terminal or customers:read",
+    middleware: terminalOrRead,
     request: body(LookupSchema),
     responses: ok,
   }),
@@ -225,7 +238,17 @@ export function mountRoutes(
   });
   app.openapi(routes.lookup, async (c) => {
     const b = c.req.valid("json");
-    return c.json(await reading(c, (tx, t) => lookupCustomer(tx, t, b, ports, crypto)), 200);
+    // A terminal has no user session: its tenant comes from the verified device (same as catalog's barcode lookup).
+    const device = c.get("device");
+    const tenant =
+      device === undefined
+        ? requireTenant(c)
+        : { tenantId: device.tenantId, requestId: c.get("requestId") };
+    await crypto.warm(tenant.tenantId);
+    const hit = await withTenantTx(deps.pool, tenant, (tx) =>
+      lookupCustomer(tx, tenant.tenantId, b, ports, crypto),
+    );
+    return c.json(hit, 200);
   });
   app.openapi(routes.list, async (c) => {
     const q = c.req.valid("query");

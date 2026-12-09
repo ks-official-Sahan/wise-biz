@@ -1,6 +1,6 @@
 import { createAuditModule } from "@wise-biz/module-audit";
 import { createCatalogModule } from "@wise-biz/module-catalog";
-import { createCustomersModule, envKeyWrapper } from "@wise-biz/module-customers";
+import { createCustomers, envKeyWrapper } from "@wise-biz/module-customers";
 import { createDevicesModule } from "@wise-biz/module-devices";
 import { batchSalePrices, createInventoryModule } from "@wise-biz/module-inventory";
 import { createLoyaltyModule } from "@wise-biz/module-loyalty";
@@ -50,6 +50,11 @@ export function createModules(
   /** Sync push metrics sink (apply latency, batch size, rejections). */
   syncMetric?: OnSyncMetric,
 ): readonly WbModule[] {
+  // Customers is built first: its terminal quick-create (a sync command) shares the module's key cache.
+  const customersModule = createCustomers({
+    keyWrapper: envKeyWrapper(customers.kek),
+    refs: { tenantCountry },
+  });
   return [
     createAuditModule(),
     createTenancyModule(sessions, tenancy),
@@ -65,7 +70,7 @@ export function createModules(
     // Commands arrive through sync (P1-06), which applies them with salesPorts (sales-ports.ts).
     createSalesModule(),
     // Terminals push signed command batches here; each command goes to its owning module through syncPorts.
-    createSyncModule(createSyncPorts(store, syncMetric), {}, realtime),
+    createSyncModule(createSyncPorts(store, customersModule, syncMetric), {}, realtime),
     createSearchModule(),
     // Public digital receipts (/r/:code); the sale-to-link consumer runs in apps/workers.
     shortlinksModule,
@@ -82,7 +87,7 @@ export function createModules(
       plans: () => Promise.resolve("free"),
     }),
     // Customer profiles with PII under per-tenant envelope encryption (P2-05a).
-    createCustomersModule({ keyWrapper: envKeyWrapper(customers.kek), refs: { tenantCountry } }),
+    customersModule.module,
     // Points ledger, tiers, rewards and redemptions; earning runs in apps/workers (P2-05b).
     createLoyaltyModule(),
     templateModule,

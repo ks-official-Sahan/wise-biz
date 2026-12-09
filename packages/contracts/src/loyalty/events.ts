@@ -94,6 +94,21 @@ export const RedemptionFlaggedV1 = defineEvent(
   }),
 );
 
+/** Program settings a terminal needs offline (no earn rate or expiry). Keyed `tenantId:settings`. */
+export const SettingsUpdatedV1 = defineEvent(
+  "loyalty.settings.updated",
+  1,
+  z.strictObject({
+    enabled: z.boolean(),
+    currency: z.string().length(3),
+    pointValueMinor: int.min(1),
+    offlineCapBps: int.min(0).max(10000),
+    offlineCapMaxMinor: int.min(0).nullable(),
+    pendingTtlMinutes: int.min(1),
+    version: int.min(1),
+  }),
+);
+
 export const LOYALTY_EVENTS = [
   PointsEarnedV1,
   PointsRedeemedV1,
@@ -102,4 +117,5 @@ export const LOYALTY_EVENTS = [
   PointsAdjustedV1,
   TierChangedV1,
   RedemptionFlaggedV1,
+  SettingsUpdatedV1,
 ] as const;

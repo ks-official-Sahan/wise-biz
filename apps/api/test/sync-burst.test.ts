@@ -198,11 +198,15 @@ describe("sync burst", () => {
       const metrics: { ms: number[]; stopped: number } = { ms: [], stopped: 0 };
       const window = createSyncMetrics({ info: () => undefined });
       const deps = {
-        ...createSyncPorts(createMemoryStore(), (name, value, labels) => {
-          window.onMetric(name, value, labels);
-          if (name === "sync_apply_ms") metrics.ms.push(value);
-          if (name === "sync_stopped") metrics.stopped++;
-        }),
+        ...createSyncPorts(
+          createMemoryStore(),
+          { createFromTerminal: () => Promise.reject(new Error("customers not wired")) },
+          (name, value, labels) => {
+            window.onMetric(name, value, labels);
+            if (name === "sync_apply_ms") metrics.ms.push(value);
+            if (name === "sync_stopped") metrics.stopped++;
+          },
+        ),
         pool,
         clock: { now: () => Date.now() },
         ids: { uuidv7 },

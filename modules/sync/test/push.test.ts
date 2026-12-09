@@ -54,6 +54,7 @@ const ports: PushPorts = {
     open_drawer: handle("open_drawer"),
     cash_movement: handle("cash_movement"),
     record_override: handle("record_override"),
+    create_customer: handle("create_customer"),
   },
   deviceKey: devicePublicKey,
   quarantine: quarantineDevice,

@@ -1,3 +1,4 @@
+import { appendAudit, appendOutbox } from "@wise-biz/db";
 import { createHlc, HlcDriftError, parseHlc, serializeHlc } from "@wise-biz/ids";
 
 import { currentConsents } from "../domain/consent.ts";
@@ -12,6 +13,7 @@ import {
 } from "../events.ts";
 
 import {
+  buildEvent,
   conflict,
   customersEvent,
   decodeCursor,
@@ -33,6 +35,7 @@ import type {
   LookupSchema,
   PatchCustomerSchema,
 } from "../schemas.ts";
+import type { CreateCustomerCommand } from "@wise-biz/contracts";
 import type { TxHandle } from "@wise-biz/db";
 import type { HlcTimestamp } from "@wise-biz/ids";
 import type { CommandContext, CommandResult } from "@wise-biz/module-kit";
@@ -78,12 +81,8 @@ async function normalized(
 }
 
 /** Client stamp (drift-checked) or a server stamp that sorts after every stamp the row already has. */
-function stampFor(
-  ctx: CommandContext,
-  raw: string | undefined,
-  existing: readonly string[],
-): HlcTimestamp {
-  const hlc = createHlc({ node: "server", now: () => ctx.now.getTime() });
+function stampFor(now: Date, raw: string | undefined, existing: readonly string[]): HlcTimestamp {
+  const hlc = createHlc({ node: "server", now: () => now.getTime() });
   try {
     if (raw !== undefined) {
       const remote = parseHlc(raw);
@@ -114,6 +113,74 @@ const dupMessage = (constraint: string): string =>
 
 type Input<S extends z.ZodType> = z.infer<S>;
 
+interface NewCustomer {
+  tenantId: string;
+  id: string;
+  /** Client stamp (drift-checked) or server stamp. */
+  hlc?: string | undefined;
+  createdBy: string | null;
+  createdByTerminal: string | null;
+  /** A customer that already holds this one's phone or email (terminal quick-create only). */
+  possibleDuplicateOf?: string | undefined;
+  displayName: string;
+  groupId?: string | undefined;
+  phone?: string | undefined;
+  email?: string | undefined;
+  note?: string | undefined;
+}
+
+/** Shared by the HTTP command and the terminal command: normalize, encrypt, insert. Unique violations propagate. */
+async function insertCustomer(
+  tx: TxHandle,
+  now: Date,
+  c: NewCustomer,
+  ports: CustomersDeps,
+  crypto: FieldCrypto,
+): Promise<{ row: SummaryRow; fields: MergeField[] }> {
+  const { tenantId, id } = c;
+  const stamp = serializeHlc(stampFor(now, c.hlc, []));
+  const phone =
+    c.phone === undefined ? undefined : await normalized(tx, tenantId, ports, "phone", c.phone);
+  const email =
+    c.email === undefined ? undefined : await normalized(tx, tenantId, ports, "email", c.email);
+  if (c.groupId !== undefined) await assertGroup(tx, tenantId, c.groupId);
+
+  const [phoneHash, phoneEnc, emailHash, emailEnc, noteEnc] = await Promise.all([
+    phone === undefined ? null : crypto.lookupHash(tenantId, phone),
+    phone === undefined ? null : crypto.encrypt(tenantId, id, "phone", phone),
+    email === undefined ? null : crypto.lookupHash(tenantId, email),
+    email === undefined ? null : crypto.encrypt(tenantId, id, "email", email),
+    c.note === undefined ? null : crypto.encrypt(tenantId, id, "note", c.note),
+  ]);
+  const fields: MergeField[] = MERGE_FIELDS.filter(
+    (f) => f === "displayName" || c[f] !== undefined,
+  );
+  const stamps = Object.fromEntries(fields.map((f) => [f, stamp]));
+  const r = await tx.query<SummaryRow>(
+    `insert into customers.customers (tenant_id, id, display_name, group_id, phone_hash, phone_enc, email_hash,
+       email_enc, note_enc, field_hlc, created_by, created_by_terminal, possible_duplicate_of, created_at, updated_at)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $12, $13, $14, $14)
+     returning ${SUMMARY_COLS}`,
+    [
+      tenantId,
+      id,
+      c.displayName,
+      c.groupId ?? null,
+      phoneHash,
+      phoneEnc,
+      emailHash,
+      emailEnc,
+      noteEnc,
+      JSON.stringify(stamps),
+      c.createdBy,
+      c.createdByTerminal,
+      c.possibleDuplicateOf ?? null,
+      now,
+    ],
+  );
+  return { row: r.rows[0] ?? notFound(), fields };
+}
+
 export async function createCustomerCommand(
   tx: TxHandle,
   ctx: CommandContext,
@@ -121,56 +188,22 @@ export async function createCustomerCommand(
   ports: CustomersDeps,
   crypto: FieldCrypto,
 ): Promise<CommandResult> {
-  const tenantId = ctx.tenant.tenantId;
   const id = b.id ?? ctx.ids.uuidv7();
-  const stamp = serializeHlc(stampFor(ctx, b.hlc, []));
-  const phone =
-    b.phone === undefined ? undefined : await normalized(tx, tenantId, ports, "phone", b.phone);
-  const email =
-    b.email === undefined ? undefined : await normalized(tx, tenantId, ports, "email", b.email);
-  if (b.groupId !== undefined) await assertGroup(tx, tenantId, b.groupId);
-
-  const [phoneHash, phoneEnc, emailHash, emailEnc, noteEnc] = await Promise.all([
-    phone === undefined ? null : crypto.lookupHash(tenantId, phone),
-    phone === undefined ? null : crypto.encrypt(tenantId, id, "phone", phone),
-    email === undefined ? null : crypto.lookupHash(tenantId, email),
-    email === undefined ? null : crypto.encrypt(tenantId, id, "email", email),
-    b.note === undefined ? null : crypto.encrypt(tenantId, id, "note", b.note),
-  ]);
-  const fields: MergeField[] = MERGE_FIELDS.filter(
-    (f) => f === "displayName" || b[f] !== undefined,
-  );
-  const stamps = Object.fromEntries(fields.map((f) => [f, stamp]));
-
-  let row: SummaryRow | undefined;
+  let made: Awaited<ReturnType<typeof insertCustomer>>;
   try {
-    const r = await tx.query<SummaryRow>(
-      `insert into customers.customers (tenant_id, id, display_name, group_id, phone_hash, phone_enc, email_hash,
-         email_enc, note_enc, field_hlc, created_by, created_at, updated_at)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $12, $12)
-       returning ${SUMMARY_COLS}`,
-      [
-        tenantId,
-        id,
-        b.displayName,
-        b.groupId ?? null,
-        phoneHash,
-        phoneEnc,
-        emailHash,
-        emailEnc,
-        noteEnc,
-        JSON.stringify(stamps),
-        ctx.userId,
-        ctx.now,
-      ],
+    made = await insertCustomer(
+      tx,
+      ctx.now,
+      { ...b, tenantId: ctx.tenant.tenantId, id, createdBy: ctx.userId, createdByTerminal: null },
+      ports,
+      crypto,
     );
-    row = r.rows[0];
   } catch (e) {
     const c = uniqueViolation(e);
     if (c !== undefined) throw conflict(dupMessage(c));
     throw e;
   }
-  if (row === undefined) return notFound();
+  const { row, fields } = made;
   return {
     status: 201,
     body: toSummary(row),
@@ -184,6 +217,118 @@ export async function createCustomerCommand(
     ],
     events: [customersEvent(CustomerCreatedV1, ctx, `customer/${id}`, { customerId: id, fields })],
   };
+}
+
+/** What sync knows about the terminal (the same shape as sales' TerminalContext; no module import). */
+export interface TerminalCustomerContext {
+  readonly tenantId: string;
+  readonly terminalId: string;
+  readonly branchId: string;
+  readonly requestId: string;
+  readonly now: Date;
+  readonly ids: { uuidv7(): string };
+}
+
+export interface TerminalCustomerDeps {
+  readonly ports: CustomersDeps;
+  readonly crypto: FieldCrypto;
+}
+
+const byId = (tx: TxHandle, tenantId: string, id: string) =>
+  tx
+    .query<SummaryRow>(
+      `select ${SUMMARY_COLS} from customers.customers where tenant_id = $1 and id = $2`,
+      [tenantId, id],
+    )
+    .then((r) => r.rows[0]);
+
+/**
+ * Quick create from a till (ADR 0027). Idempotent on customerId; a phone or email that already belongs to a customer
+ * answers with that customer. The insert runs in a savepoint so a unique violation does not abort the sync
+ * transaction. Indexes: PK (tenant_id, id); customers_phone_uq / customers_email_uq via lookupSql.
+ */
+export async function createCustomerFromTerminal(
+  tx: TxHandle,
+  deps: TerminalCustomerDeps,
+  t: TerminalCustomerContext,
+  cmd: CreateCustomerCommand,
+): Promise<{ body: ReturnType<typeof toSummary>; replayed: boolean }> {
+  const { tenantId } = t;
+  await deps.crypto.warm(tenantId);
+  const seen = await byId(tx, tenantId, cmd.customerId);
+  if (seen !== undefined) return { body: toSummary(seen), replayed: true };
+
+  const c: NewCustomer = {
+    tenantId,
+    id: cmd.customerId,
+    displayName: cmd.displayName,
+    phone: cmd.phone,
+    email: cmd.email,
+    createdBy: null,
+    createdByTerminal: t.terminalId,
+  };
+  // At most phone and email can clash, so three tries cover every case.
+  let made: Awaited<ReturnType<typeof insertCustomer>> | undefined;
+  while (made === undefined) {
+    await tx.query("savepoint create_customer");
+    try {
+      made = await insertCustomer(tx, t.now, c, deps.ports, deps.crypto);
+      await tx.query("release savepoint create_customer");
+    } catch (e) {
+      const constraint = uniqueViolation(e);
+      if (constraint === undefined) throw e;
+      await tx.query("rollback to savepoint create_customer");
+      const kind: Kind | undefined = constraint.includes("phone")
+        ? "phone"
+        : constraint.includes("email")
+          ? "email"
+          : undefined;
+      const raw = kind === undefined ? undefined : c[kind];
+      if (kind === undefined || raw === undefined) {
+        // the same id raced in: the winner is the answer
+        const row = await byId(tx, tenantId, cmd.customerId);
+        if (row !== undefined) return { body: toSummary(row), replayed: true };
+        throw e;
+      }
+      // Keep the till's id (its queued sales name it); drop the clashing field and remember who holds it.
+      const n = await normalized(tx, tenantId, deps.ports, kind, raw);
+      const holder = await tx.query<{ id: string }>(lookupSql(kind), [
+        tenantId,
+        await deps.crypto.lookupHash(tenantId, n),
+      ]);
+      c[kind] = undefined;
+      c.possibleDuplicateOf ??= holder.rows[0]?.id;
+    }
+  }
+
+  const { row, fields } = made;
+  await appendAudit(tx, [
+    {
+      actorType: "device",
+      actorId: t.terminalId,
+      deviceId: t.terminalId,
+      requestId: t.requestId,
+      action: "customers.customer.created",
+      entity: "customers.customer",
+      entityId: cmd.customerId,
+      after: { fields, possibleDuplicate: c.possibleDuplicateOf !== undefined },
+    },
+  ]);
+  await appendOutbox(tx, [
+    buildEvent(
+      CustomerCreatedV1,
+      {
+        tenantId,
+        now: t.now,
+        requestId: t.requestId,
+        ids: t.ids,
+        actor: { type: "device", id: t.terminalId },
+      },
+      `customer/${cmd.customerId}`,
+      { customerId: cmd.customerId, fields },
+    ),
+  ]);
+  return { body: toSummary(row), replayed: false };
 }
 
 interface LockedRow extends SummaryRow {
@@ -212,7 +357,7 @@ export async function patchCustomerCommand(
   const incoming = MERGE_FIELDS.filter((f) => b[f] !== undefined);
   if (incoming.length === 0) invalid("body", "nothing to change");
   const cur = await lockCustomer(tx, tenantId, id);
-  const stamp = stampFor(ctx, b.hlc, Object.values(cur.field_hlc));
+  const stamp = stampFor(ctx.now, b.hlc, Object.values(cur.field_hlc));
   const { apply, ignored } = mergeFields(cur.field_hlc, incoming, stamp);
 
   const sets: string[] = [];

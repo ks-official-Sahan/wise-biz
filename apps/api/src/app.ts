@@ -172,6 +172,19 @@ export function createApp(opts: CreateAppOptions): OpenAPIHono<AppEnv> {
     ),
   );
   app.use(
+    "/v1/customers/lookup",
+    rateLimit(
+      [
+        {
+          name: "customer-lookup:device",
+          ...LIMITS.customerLookupPerDevice,
+          subject: deviceSubject,
+        },
+      ],
+      limited,
+    ),
+  );
+  app.use(
     "/v1/devices/pin",
     rateLimit(
       [

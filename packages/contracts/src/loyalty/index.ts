@@ -9,6 +9,7 @@ export {
   REDEMPTION_FLAGS,
   RedemptionFlag,
   RedemptionFlaggedV1,
+  SettingsUpdatedV1,
   TierChangedV1,
 } from "./events.ts";
 export {
@@ -23,3 +24,5 @@ export {
   RedeemRequest,
   RedeemResponse,
 } from "./http.ts";
+export { offlineCap } from "./offline-cap.ts";
+export type { OfflineCapInput } from "./offline-cap.ts";

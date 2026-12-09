@@ -219,6 +219,32 @@ describe("settings", () => {
       version: 2,
       earnMinorPerPoint: 50,
     });
+    // each successful write emits one settings event: strict payload, no earn rate or expiry, no extra keys
+    const evs = await admin.query<{ data: Record<string, unknown>; key: string }>(
+      "select payload->'data' as data, key from infra.outbox where tenant_id = $1 and type = 'loyalty.settings.updated' order by id",
+      [t],
+    );
+    expect(evs.rows.map((r) => r.data)).toEqual([
+      {
+        enabled: true,
+        currency: "LKR",
+        pointValueMinor: 1,
+        offlineCapBps: 5000,
+        offlineCapMaxMinor: null,
+        pendingTtlMinutes: 60,
+        version: 1,
+      },
+      {
+        enabled: true,
+        currency: "LKR",
+        pointValueMinor: 1,
+        offlineCapBps: 5000,
+        offlineCapMaxMinor: null,
+        pendingTtlMinutes: 60,
+        version: 2,
+      },
+    ]);
+    expect(evs.rows[0]?.key).toBe(`${t}:settings`);
     // still one tier: the seed runs once
     expect((await mgr(t, "GET", "/tiers")).body.items).toHaveLength(1);
   });

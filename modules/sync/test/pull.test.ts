@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 
 import { OpenAPIHono } from "@hono/zod-openapi";
+import { SettingsUpdatedV1 } from "@wise-biz/contracts";
 import { countQueries, createPool, instrumentPool, migrate, withTenantTx } from "@wise-biz/db";
 import { DomainError, toProblem } from "@wise-biz/errors";
 import { uuidv7 } from "@wise-biz/ids";
@@ -74,6 +75,19 @@ const event = (type: string, data: Record<string, unknown>, tenantId = T) => ({
   data,
 });
 
+/** Settings data built through the contract's own schema, so the test fails when the producer's shape drifts. */
+const settingsData = (over: Record<string, unknown> = {}) =>
+  SettingsUpdatedV1.dataSchema.parse({
+    enabled: true,
+    currency: "USD",
+    pointValueMinor: 2,
+    offlineCapBps: 500,
+    offlineCapMaxMinor: null,
+    pendingTtlMinutes: 60,
+    version: 1,
+    ...over,
+  });
+
 /** What the workers do: a connection with the tenant set, the consumer's handle, one event at a time. */
 async function consume(payload: unknown, tenantId = T, client?: pg.PoolClient) {
   const own = client ?? (await worker.connect());
@@ -103,7 +117,7 @@ async function settled(tenantId: string): Promise<void> {
 const read = <R>(fn: Parameters<typeof withTenantTx<R>>[2], tenantId = T) =>
   withTenantTx(pool, { tenantId, requestId: "req-12345678" }, fn);
 const pull = (
-  dataset: "catalog" | "prices" | "tax" | "promotions" | "stock_branch",
+  dataset: "catalog" | "prices" | "tax" | "promotions" | "stock_branch" | "loyalty",
   cursor?: string,
   limit = 500,
   branch = BRANCH,
@@ -182,6 +196,60 @@ describe("changesOf", () => {
     ).toMatchObject([
       { dataset: "stock_branch", entity: "stock", entityId: `${LOC}:${v}:-`, scopeKey: LOC },
     ]);
+    const cust = uuidv7();
+    const settings = settingsData({ version: 3, pointValueMinor: 2 });
+    const settingsRow = {
+      dataset: "loyalty",
+      scopeKey: "all",
+      entity: "settings",
+      entityId: "settings",
+      op: "upsert",
+      version: 3,
+      payload: {
+        enabled: true,
+        currency: "USD",
+        pointValueMinor: 2,
+        offlineCapBps: 500,
+        offlineCapMaxMinor: null,
+        pendingTtlMinutes: 60,
+        version: 3,
+      },
+    };
+    expect(changesOf(event("loyalty.settings.updated", settings)).rows).toEqual([settingsRow]);
+    // The row carries the allowlisted fields only: an extra key from a producer never reaches the device.
+    expect(
+      changesOf(event("loyalty.settings.updated", { ...settings, internalNote: "x" })).rows,
+    ).toEqual([settingsRow]);
+    for (const type of [
+      "loyalty.points.earned",
+      "loyalty.points.redeemed",
+      "loyalty.points.reversed",
+      "loyalty.points.expired",
+      "loyalty.points.adjusted",
+      "loyalty.tier.changed",
+      "loyalty.redemption.flagged",
+    ])
+      expect(
+        changesOf(
+          event(type, {
+            customerId: cust,
+            balanceAfter: 40,
+            accountVersion: 7,
+            saleId: "s",
+            tier: "gold",
+          }),
+        ).rows,
+      ).toEqual([
+        {
+          dataset: "loyalty",
+          scopeKey: "all",
+          entity: "account",
+          entityId: cust,
+          op: "upsert",
+          version: 7,
+          payload: { customerId: cust, balance: 40, accountVersion: 7 },
+        },
+      ]);
     expect(changesOf(event("identity.user.created", {})).rows).toEqual([]);
     expect(() => changesOf(event("catalog.variant.upserted", {}))).toThrow("lacks");
     expect(() => changesOf({ nope: true })).toThrow();
@@ -189,6 +257,26 @@ describe("changesOf", () => {
 });
 
 describe("pull", () => {
+  it("a device pulls the loyalty settings and account rows tenant-wide", async () => {
+    const tenant = uuidv7();
+    const cust = uuidv7();
+    await consume(event("loyalty.settings.updated", settingsData({ version: 1 }), tenant), tenant);
+    await consume(
+      event(
+        "loyalty.points.earned",
+        { customerId: cust, balanceAfter: 12, accountVersion: 2 },
+        tenant,
+      ),
+      tenant,
+    );
+    await settled(tenant);
+    const r = await pull("loyalty", undefined, 500, BRANCH, tenant);
+    expect(r.changes.map((c) => [c.entity, c.entityId, c.version, c.payload])).toEqual([
+      ["settings", "settings", 1, settingsData({ version: 1 })],
+      ["account", cust, 2, { customerId: cust, balance: 12, accountVersion: 2 }],
+    ]);
+  });
+
   it("pages 2,500 changes with no gaps or repeats, one query per page", async () => {
     const list = uuidv7();
     const variants = Array.from({ length: 2500 }, () => uuidv7());
@@ -488,6 +576,7 @@ describe("realtime hints", () => {
       "all:tax",
       "all:promotions",
       `l:${LOC}:stock_branch`,
+      "all:loyalty",
     ]);
     expect(verifyTicket(SECRET, body.token, 1_000_000)).toMatchObject({
       tid: T,

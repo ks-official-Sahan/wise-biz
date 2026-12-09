@@ -47,6 +47,17 @@ const Balances = z.object({
   variantId: str,
 });
 
+/** Program settings a terminal needs offline. An allowlist: any other key the producer sends is dropped here. */
+const Settings = z.object({
+  enabled: z.boolean(),
+  currency: str,
+  pointValueMinor: z.number().int(),
+  offlineCapBps: z.number().int(),
+  offlineCapMaxMinor: z.number().int().nullable(),
+  pendingTtlMinutes: z.number().int(),
+  version: z.number().int(),
+});
+
 const upsert = (
   dataset: Dataset,
   entity: string,
@@ -128,6 +139,35 @@ export function changesOf(payload: unknown): { tenantId: string; rows: ChangeRow
           ),
         );
       }
+      case "loyalty.settings.updated": {
+        const x = Settings.parse(d);
+        return [upsert("loyalty", "settings", "settings", x, x.version)];
+      }
+      case "loyalty.points.earned":
+      case "loyalty.points.redeemed":
+      case "loyalty.points.reversed":
+      case "loyalty.points.expired":
+      case "loyalty.points.adjusted":
+      case "loyalty.tier.changed":
+      case "loyalty.redemption.flagged": {
+        // shortcut: every account goes to every terminal (scope "all"), upgrade to branch-relevant accounts when performance.md size budget is hit
+        const x = z
+          .object({
+            customerId: str,
+            balanceAfter: z.number().int(),
+            accountVersion: z.number().int(),
+          })
+          .parse(d);
+        return [
+          upsert(
+            "loyalty",
+            "account",
+            x.customerId,
+            { customerId: x.customerId, balance: x.balanceAfter, accountVersion: x.accountVersion },
+            x.accountVersion,
+          ),
+        ];
+      }
       default:
         return [];
     }
@@ -195,6 +235,14 @@ const EVENTS = [
   "pricing.promotion.published@v1",
   "pricing.promotion.archived@v1",
   "inventory.movement.recorded@v1",
+  "loyalty.settings.updated@v1",
+  "loyalty.points.earned@v1",
+  "loyalty.points.redeemed@v1",
+  "loyalty.points.reversed@v1",
+  "loyalty.points.expired@v1",
+  "loyalty.points.adjusted@v1",
+  "loyalty.tier.changed@v1",
+  "loyalty.redemption.flagged@v1",
 ] as const;
 
 /**

@@ -614,3 +614,90 @@ describe("keys", () => {
     expect((await call(a1(), "POST", "", { id, displayName: "Again" })).status).toBe(409);
   });
 });
+
+/** A signed terminal request: no user session, the device carries the tenant (what deviceAuth sets). */
+function deviceApp(
+  tenantId: string,
+  status: "active" | "suspended" | "pending" | "revoked" | null,
+) {
+  const app = new OpenAPIHono<AppEnv>({
+    defaultHook: (res) => {
+      if (!res.success) throw new DomainError("VALIDATION_FAILED", "invalid request");
+    },
+  });
+  app.use("*", async (c, next) => {
+    c.set("requestId", "req-customers-device");
+    c.set("auth", { kind: "anonymous" });
+    c.set(
+      "device",
+      status === null ? undefined : { deviceId: uuidv7(), tenantId, branchId: uuidv7(), status },
+    );
+    c.set("logger", { info: () => undefined } as never);
+    await next();
+  });
+  app.use("*", policyMiddleware(matrix));
+  customers.routes(app, { pool, clock: { now: () => Date.now() }, ids: { uuidv7 } });
+  app.onError((err, c) => {
+    const problem = toProblem(err, "req-customers-device");
+    return c.json(problem, problem.status as 404);
+  });
+  return app;
+}
+
+describe("POST /v1/customers/lookup from a signed terminal", () => {
+  const TD = uuidv7();
+  let found: string;
+  beforeAll(async () => {
+    const made = await call(appFor(TD, "admin"), "POST", "", {
+      displayName: "Device Found",
+      phone: "0770000090",
+      email: "device.found@example.test",
+      note: "secret note",
+    });
+    found = made.body.id as string;
+  });
+
+  it("an active terminal finds a customer by phone; the body is a summary with no PII", async () => {
+    const res = await call(deviceApp(TD, "active"), "POST", "/lookup", { phone: "0770000090" });
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ id: found, displayName: "Device Found" });
+    expect(res.body).not.toHaveProperty("phone");
+    expect(res.body).not.toHaveProperty("email");
+    expect(res.text).not.toContain("0770000090");
+    expect(res.text).not.toContain("+94770000090");
+    expect(res.text).not.toContain("device.found@example.test");
+    expect(res.text).not.toContain("secret note");
+  });
+
+  it("a terminal of another tenant gets 404 for the same phone", async () => {
+    const res = await call(deviceApp(uuidv7(), "active"), "POST", "/lookup", {
+      phone: "0770000090",
+    });
+    expect(res.status).toBe(404);
+  });
+
+  it("a suspended or pending terminal is refused as requireTerminal refuses it", async () => {
+    const suspended = await call(deviceApp(TD, "suspended"), "POST", "/lookup", {
+      phone: "0770000090",
+    });
+    expect(suspended.status).toBe(401);
+    expect(suspended.text).toContain("device/inactive");
+    const pending = await call(deviceApp(TD, "pending"), "POST", "/lookup", {
+      phone: "0770000090",
+    });
+    expect(pending.status).toBe(401);
+    expect(pending.text).toContain("device/inactive");
+  });
+
+  it("a revoked terminal is refused as device revoked", async () => {
+    const res = await call(deviceApp(TD, "revoked"), "POST", "/lookup", { phone: "0770000090" });
+    expect(res.status).toBe(401);
+    expect(res.text).toContain("device/revoked");
+  });
+
+  it("an unsigned anonymous request is still refused with 401", async () => {
+    const res = await call(deviceApp(TD, null), "POST", "/lookup", { phone: "0770000090" });
+    expect(res.status).toBe(401);
+    expect(res.body.status).toBe(401);
+  });
+});

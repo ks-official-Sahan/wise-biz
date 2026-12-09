@@ -35,6 +35,7 @@ export const DATASETS: readonly Dataset[] = [
   "tax",
   "promotions",
   "stock_branch",
+  "loyalty",
 ];
 const HEARTBEAT_MS = 60_000;
 const POLL_MS = 45_000;
