@@ -1,6 +1,6 @@
 import { DomainError } from "@wise-biz/errors";
 
-import { loadAccount } from "../ctx.ts";
+import { loadAccount, resolveCustomer } from "../ctx.ts";
 
 import type { TxHandle } from "@wise-biz/db";
 
@@ -38,7 +38,9 @@ function paged<T extends { sort_key: string; id: string }, O>(
   };
 }
 
-export async function getAccount(tx: TxHandle, tenantId: string, customerId: string) {
+export async function getAccount(tx: TxHandle, tenantId: string, requested: string) {
+  // A merged-away id answers with the target's account (customerId says whose).
+  const customerId = await resolveCustomer(tx, tenantId, requested);
   const a = await loadAccount(tx, tenantId, customerId);
   // No account yet: the customer simply has no points.
   return a === null
@@ -131,7 +133,7 @@ export async function listFlagged(
   const r = await tx.query<{
     id: string;
     sale_id: string;
-    customer_id: string;
+    customer_id: string | null;
     points: string;
     value_minor: string;
     mode: string;

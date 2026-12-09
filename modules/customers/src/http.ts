@@ -13,9 +13,11 @@ import {
   createCustomerCommand,
   eraseCustomerCommand,
   exportCustomerCommand,
+  dismissDuplicateCommand,
   listCustomers,
   loadProfile,
   lookupCustomer,
+  mergeCustomerCommand,
   patchCustomerCommand,
   recordConsentCommand,
   removeAddressCommand,
@@ -32,6 +34,7 @@ import {
   Empty,
   IdParam,
   LookupSchema,
+  MergeSchema,
   PatchCustomerSchema,
   PatchGroupSchema,
 } from "./schemas.ts";
@@ -61,6 +64,7 @@ const terminalOrRead: MiddlewareHandler<AppEnv> = async (c, next) => {
 const write = needs("customers:write");
 const exp = needs("customers:export");
 const erase = needs("customers:erase");
+const mergeP = needs("customers:merge");
 
 const json = <T>(schema: T) => ({ content: { "application/json": { schema } } });
 const body = <T>(schema: T) => ({ body: { required: true, ...json(schema) } });
@@ -168,6 +172,25 @@ const routes = {
     summary: "Remove an address (send {} as the body)",
     middleware: write,
     request: { params: AddressParam, ...body(Empty) },
+    responses: ok,
+  }),
+  merge: createRoute({
+    method: "post",
+    path: "/v1/customers/{id}/merge",
+    tags,
+    summary:
+      "Merge this customer (the source) into another; the source stays as a tombstone (customers:merge)",
+    middleware: mergeP,
+    request: { ...params, ...body(MergeSchema) },
+    responses: ok,
+  }),
+  dismissDuplicate: createRoute({
+    method: "post",
+    path: "/v1/customers/{id}/duplicate/dismiss",
+    tags,
+    summary: "Clear the possible-duplicate flag",
+    middleware: write,
+    request: { ...params, ...body(Empty) },
     responses: ok,
   }),
   export: createRoute({
@@ -286,6 +309,16 @@ export function mountRoutes(
     return cmd(c, "customers:write", Empty, (tx, _b, ctx) =>
       removeAddressCommand(tx, ctx, id, addressId),
     );
+  });
+  app.openapi(routes.merge, (c) => {
+    const { id } = c.req.valid("param");
+    return cmd(c, "customers:merge", MergeSchema, (tx, b, ctx) =>
+      mergeCustomerCommand(tx, ctx, id, b.intoId, crypto),
+    );
+  });
+  app.openapi(routes.dismissDuplicate, (c) => {
+    const { id } = c.req.valid("param");
+    return cmd(c, "customers:write", Empty, (tx, _b, ctx) => dismissDuplicateCommand(tx, ctx, id));
   });
   app.openapi(routes.export, (c) => {
     const { id } = c.req.valid("param");

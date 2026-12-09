@@ -12,8 +12,8 @@ import {
   emit,
   expiryFor,
   loadAccount,
-  lockCustomer,
   lockCustomers,
+  resolveLocked,
   pendingExpiry,
   postEntries,
   view,
@@ -23,15 +23,24 @@ import { offlineCap, postHocPoints } from "./domain/index.ts";
 import type { Ctx, Settings } from "./ctx.ts";
 
 type Flag =
-  "over_cap" | "insufficient_balance" | "account_closed" | "tender_mismatch" | "currency_mismatch";
+  | "over_cap"
+  | "insufficient_balance"
+  | "account_closed"
+  | "tender_mismatch"
+  | "currency_mismatch"
+  | "no_customer";
 export type Outcome = "tendered" | "voided" | "abandoned";
 
 export interface RedemptionRef {
   id: string;
+  /** Whose ledger holds the debit (the customer when the redemption was made). */
   customerId: string;
   saleId: string;
+  /** Who owns those points now: customerId, or the target after a merge. Credits go here. Default customerId. */
+  ownerId?: string;
 }
 export interface Found extends RedemptionRef {
+  ownerId: string;
   points: number;
   valueMinor: number;
   abandoned: boolean;
@@ -41,14 +50,17 @@ export async function findBySale(c: Ctx, saleId: string): Promise<Found | null> 
   const r = await c.q.query<{
     id: string;
     customer_id: string;
+    owner_id: string;
     points: string;
     value_minor: string;
     abandoned: boolean;
   }>(
-    `select r.id, r.customer_id, r.points::text, r.value_minor::text,
+    `select r.id, r.customer_id, coalesce(al.target_id, r.customer_id) as owner_id, r.points::text, r.value_minor::text,
        exists (select 1 from loyalty.redemption_settlements s
                where s.tenant_id = r.tenant_id and s.redemption_id = r.id and s.outcome = 'abandoned') as abandoned
-     from loyalty.redemptions r where r.tenant_id = $1 and r.sale_id = $2`,
+     from loyalty.redemptions r
+       left join loyalty.customer_aliases al on al.tenant_id = r.tenant_id and al.source_id = r.customer_id
+     where r.tenant_id = $1 and r.sale_id = $2 and r.customer_id is not null`,
     [c.tenantId, saleId],
   );
   const x = r.rows[0];
@@ -57,6 +69,7 @@ export async function findBySale(c: Ctx, saleId: string): Promise<Found | null> 
     : {
         id: x.id,
         customerId: x.customer_id,
+        ownerId: x.owner_id,
         saleId,
         points: Number(x.points),
         valueMinor: Number(x.value_minor),
@@ -94,7 +107,7 @@ const addFlags = (c: Ctx, redemptionId: string, flags: readonly Flag[]) =>
 
 function emitFlagged(
   c: Ctx,
-  r: { id: string; customerId: string; saleId: string; points: number },
+  r: { id: string; customerId: string | null; saleId: string; points: number },
   flags: readonly Flag[],
   balanceAfter: number,
   accountVersion: number,
@@ -103,7 +116,7 @@ function emitFlagged(
   emit(
     c,
     RedemptionFlaggedV1,
-    r.customerId,
+    r.customerId ?? r.saleId,
     {
       customerId: r.customerId,
       redemptionId: r.id,
@@ -131,15 +144,37 @@ export async function settleLoyaltyTender(
   settings: Settings,
 ): Promise<number> {
   const points = postHocPoints(valueMinor, settings.pointValueMinor);
-  const customerId = (await findBySale(c, sale.saleId))?.customerId ?? sale.customerId;
-  // shortcut: an anonymous sale with a loyalty tender and no redemption debits nobody and raises no flag; only
-  // sale_postings.redeem_value_minor (customer_id null) records it. Surface it with a nullable-customer flag in 05d.
-  if (customerId === null) return points;
+  const customerId = (await findBySale(c, sale.saleId))?.ownerId ?? sale.customerId;
+  // Anonymous sale, no online redemption: nobody to debit. Record it for the review queue.
+  if (customerId === null) {
+    const flags: Flag[] = [
+      "no_customer",
+      ...(sale.currency === settings.currency ? [] : (["currency_mismatch"] as const)),
+    ];
+    const id = uuidv7();
+    await c.q.query(
+      `insert into loyalty.redemptions
+         (tenant_id, id, sale_id, customer_id, points, value_minor, currency, mode, flags)
+       values ($1, $2, $3, null, $4, $5, $6, 'settled_post_hoc', $7::text[])
+       on conflict (tenant_id, sale_id) do nothing`,
+      [c.tenantId, id, sale.saleId, points, valueMinor, sale.currency, flags],
+    );
+    await markSettled(c, id, "tendered", sale.occurredAt);
+    emitFlagged(
+      c,
+      { id, customerId: null, saleId: sale.saleId, points },
+      flags,
+      0,
+      0,
+      sale.occurredAt,
+    );
+    return points;
+  }
   // Both customers in sorted order, so two sales with crossed roles cannot deadlock on the advisory locks.
   await lockCustomers(c.q, c.tenantId, [customerId, sale.customerId]);
   const rd = await findBySale(c, sale.saleId);
   const at = sale.occurredAt;
-  const customerMismatch = rd !== null && rd.customerId !== sale.customerId;
+  const customerMismatch = rd !== null && rd.ownerId !== sale.customerId;
 
   // Points do not convert across currencies: never debit; a held online redemption is released, and the sale is flagged for review (still recorded by the caller).
   if (sale.currency !== settings.currency) {
@@ -181,8 +216,15 @@ export async function settleLoyaltyTender(
     if (!(await markSettled(c, rd.id, "tendered", at))) return rd.points;
     if (rd.valueMinor !== valueMinor || customerMismatch) {
       await addFlags(c, rd.id, ["tender_mismatch"]);
-      const a = await loadAccount(c.q, c.tenantId, rd.customerId);
-      emitFlagged(c, rd, ["tender_mismatch"], a?.balance ?? 0, a?.version ?? 1, at);
+      const a = await loadAccount(c.q, c.tenantId, rd.ownerId);
+      emitFlagged(
+        c,
+        { ...rd, customerId: rd.ownerId },
+        ["tender_mismatch"],
+        a?.balance ?? 0,
+        a?.version ?? 1,
+        at,
+      );
     }
     return rd.points;
   }
@@ -320,10 +362,11 @@ async function creditBack(
   settings: Settings | null,
   sourceLine = 0,
 ): Promise<void> {
+  const owner = rd.ownerId ?? rd.customerId;
   const posted = await postEntries(c, [
     {
       id: uuidv7(),
-      customerId: rd.customerId,
+      customerId: owner,
       kind: "reverse_redeem",
       points,
       sourceType,
@@ -338,8 +381,8 @@ async function creditBack(
   emit(
     c,
     PointsReversedV1,
-    rd.customerId,
-    { customerId: rd.customerId, kind: "redeem", sourceType, sourceId, points, ...view(a) },
+    owner,
+    { customerId: owner, kind: "redeem", sourceType, sourceId, points, ...view(a) },
     at,
   );
 }
@@ -356,11 +399,13 @@ export async function restoreRedemption(
   at: Date,
   settings: Settings | null,
 ): Promise<void> {
-  await lockCustomer(c.q, c.tenantId, rd.customerId);
+  // Owner resolved under the lock (not trusted from the caller's earlier read): a merge that committed meanwhile is seen.
+  const ownerId = await resolveLocked(c.q, c.tenantId, rd.customerId, [rd.ownerId ?? null]);
   if (!(await markSettled(c, rd.id, outcome, at))) return;
-  if (await isClosed(c, rd.customerId)) return;
+  if (await isClosed(c, ownerId)) return;
   const outstanding = await outstandingOf(c, rd);
-  if (outstanding > 0) await creditBack(c, rd, outcome, rd.id, outstanding, at, settings);
+  if (outstanding > 0)
+    await creditBack(c, { ...rd, ownerId }, outcome, rd.id, outstanding, at, settings);
 }
 
 /**
@@ -378,8 +423,8 @@ export async function restoreForReturn(
   settings: Settings | null,
 ): Promise<void> {
   if (refundMinor <= 0 || rd.valueMinor <= 0) return;
-  await lockCustomer(c.q, c.tenantId, rd.customerId);
-  if (await isClosed(c, rd.customerId)) return;
+  const ownerId = await resolveLocked(c.q, c.tenantId, rd.customerId, [rd.ownerId ?? null]);
+  if (await isClosed(c, ownerId)) return;
   const points = Math.min(
     await outstandingOf(c, rd),
     Math.floor((rd.points * Math.min(refundMinor, rd.valueMinor)) / rd.valueMinor),
@@ -387,5 +432,6 @@ export async function restoreForReturn(
   // Keyed (return, redemption id, line from the return id): outstandingOf sees it, and a redelivery hits the replay key.
   // shortcut: a 31-bit line, so two returns of one redemption collide with odds of 1 in 2^31.
   const line = createHash("sha256").update(returnId).digest().readUInt32BE(0) & 0x7fffffff;
-  if (points > 0) await creditBack(c, rd, "return", rd.id, points, at, settings, line);
+  if (points > 0)
+    await creditBack(c, { ...rd, ownerId }, "return", rd.id, points, at, settings, line);
 }

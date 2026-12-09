@@ -15,10 +15,10 @@ import {
   loadSettings,
   loadTiers,
   lockCustomer,
-  lockCustomers,
   lockSale,
   pendingExpiry,
   postEntries,
+  resolveLocked,
   syncTier,
   view,
 } from "./ctx.ts";
@@ -41,6 +41,7 @@ const EVENTS = [
   "sales.sale.voided@v1",
   "sales.return.completed@v1",
   "customers.customer.erased@v1",
+  "customers.customer.merged@v1",
 ] as const;
 
 export interface LoyaltyConsumer {
@@ -86,6 +87,10 @@ const ReturnCompleted = z.object({
   }),
 });
 const CustomerErased = z.object({ tenantId: uuid, data: z.object({ customerId: uuid }) });
+const CustomerMerged = z.object({
+  tenantId: uuid,
+  data: z.object({ customerId: uuid, intoId: uuid, mergedAt: when }),
+});
 
 /** What is parked while its sale has not landed: just enough to apply the reversal later. */
 const Parked = z.object({ occurredAt: when, refundMinor: int, loyaltyRefundMinor: int.default(0) });
@@ -111,7 +116,13 @@ async function onSaleCompleted(c: Ctx, payload: unknown, settings: Settings | nu
     0,
     d.lines.reduce((s, l) => s + l.totalMinor - l.taxMinor, 0),
   );
-  const customerId = d.customerId ?? null;
+  // A sale for a merged-away id lands on the target (locks both, so a merge in flight is seen).
+  const customerId =
+    d.customerId == null
+      ? null
+      : await resolveLocked(c.q, c.tenantId, d.customerId, [
+          (await findBySale(c, d.saleId))?.ownerId ?? null,
+        ]);
   const redeemValue = d.tenders
     .filter((t) => t.kind === "loyalty")
     .reduce((s, t) => s + t.amountMinor, 0);
@@ -233,14 +244,16 @@ async function applyReversal(
   loyaltyRefundMinor: number,
   at: Date,
 ): Promise<void> {
-  const { customerId } = posting;
+  // The earn sits on the id that was current at the sale; a merge since moved those points, so reverse on the owner.
+  // shortcut: a merged earn's expiry lot is not tracked on the target (liveReversal finds no lot and takes the nominal).
   const rd = type === "void" || loyaltyRefundMinor > 0 ? await findBySale(c, saleId) : null;
-  // Both customers this reversal may touch (redemption's and earn's), locked once up front in sorted order. The
-  // restore functions lock again, which is a no-op within this transaction.
-  await lockCustomers(c.q, c.tenantId, [
-    rd?.customerId ?? null,
-    posting.pointsEarned > 0 ? customerId : null,
-  ]);
+  // Resolve under the lock (resolve, lock, re-resolve): a merge that commits between read and lock is seen, so the
+  // write never lands on a closed source. The restore functions re-resolve their own owner the same way.
+  const customerId =
+    posting.customerId === null
+      ? null
+      : await resolveLocked(c.q, c.tenantId, posting.customerId, [rd?.ownerId ?? null]);
+  if (customerId === null && rd !== null) await resolveLocked(c.q, c.tenantId, rd.customerId);
   if (rd !== null) {
     const settings = await loadSettings(c.q, c.tenantId);
     if (type === "void") await restoreRedemption(c, rd, "voided", at, settings);
@@ -426,6 +439,101 @@ async function onReturnCompleted(c: Ctx, payload: unknown): Promise<void> {
   );
 }
 
+// ---- customer.merged ----
+
+/**
+ * The source's points move to the target: a merge_out on the source (closes it) and a merge_in on the target, same
+ * source_type 'merge' and source id (the source customer), so the ledger's replay key makes a redelivery a no-op; the alias
+ * row is the first gate. Balance and lifetime move; lapsed points are expired first so they are not carried over.
+ * shortcut: moved points lose their expiry dates (merge_in has none); store a per-lot carry-over if tenants expire points.
+ */
+async function onCustomerMerged(c: Ctx, payload: unknown): Promise<void> {
+  const { customerId: sourceId, intoId, mergedAt } = CustomerMerged.parse(payload).data;
+  const at = new Date(mergedAt);
+  // The target may itself have been merged since: resolve to where its points live now. Source, into and target are all
+  // locked in sorted order before any alias write (the order every other writer uses), so no deadlock and no interleave.
+  const targetId = await resolveLocked(c.q, c.tenantId, intoId, [sourceId]);
+  if (targetId === sourceId) return;
+  const gate = await c.q.query(
+    `insert into loyalty.customer_aliases (tenant_id, source_id, target_id, merged_at)
+     values ($1, $2, $3, $4) on conflict do nothing`,
+    [c.tenantId, sourceId, targetId, at.toISOString()],
+  );
+  if (gate.rowCount !== 1) return; // redelivery
+  // Earlier aliases that pointed at the source now point at the target: reads stay one lookup.
+  await c.q.query(
+    "update loyalty.customer_aliases set target_id = $3 where tenant_id = $1 and target_id = $2",
+    [c.tenantId, sourceId, targetId],
+  );
+  const source = await loadAccount(c.q, c.tenantId, sourceId);
+  if (source === null || source.status === "closed") return;
+  const target = await loadAccount(c.q, c.tenantId, targetId);
+  if (target?.status === "closed") return; // erased target: the customers module refuses this merge
+  const expire = await pendingExpiry(c.q, c.tenantId, sourceId, at);
+  const points = source.balance + (expire?.points ?? 0);
+  const [outId, inId] = [uuidv7(), uuidv7()];
+  const base = { sourceType: "merge", sourceId, occurredAt: at } as const;
+  const posted = await postEntries(c, [
+    ...(expire === null ? [] : [expire]),
+    {
+      ...base,
+      id: outId,
+      customerId: sourceId,
+      kind: "merge_out",
+      points: -points,
+      lifetimeDelta: -source.lifetimeEarned,
+    },
+    ...(points === 0 && source.lifetimeEarned === 0
+      ? []
+      : ([
+          {
+            ...base,
+            id: inId,
+            customerId: targetId,
+            kind: "merge_in",
+            points,
+            lifetimeDelta: source.lifetimeEarned,
+          },
+        ] as const)),
+  ]);
+  const byId = new Map(posted.accounts.map((a) => [a.customerId, a]));
+  const src = byId.get(sourceId);
+  if (src !== undefined && expire !== null && posted.inserted.includes(expire.id))
+    emit(
+      c,
+      PointsExpiredV1,
+      sourceId,
+      {
+        customerId: sourceId,
+        points: expire.points,
+        ...view(src),
+        balanceAfter: src.balance + points,
+      },
+      at,
+    );
+  if (points !== 0) {
+    const tgt = byId.get(targetId);
+    if (src !== undefined)
+      emit(
+        c,
+        PointsAdjustedV1,
+        sourceId,
+        { customerId: sourceId, adjustmentId: outId, points: -points, ...view(src) },
+        at,
+      );
+    if (tgt !== undefined)
+      emit(
+        c,
+        PointsAdjustedV1,
+        targetId,
+        { customerId: targetId, adjustmentId: inId, points, ...view(tgt) },
+        at,
+      );
+  }
+  const tgt = byId.get(targetId);
+  if (tgt !== undefined) await syncTier(c, tgt, target?.tierId ?? null);
+}
+
 // ---- customer.erased ----
 
 async function onCustomerErased(c: Ctx, payload: unknown, at: Date): Promise<void> {
@@ -494,6 +602,12 @@ export function createLoyaltyConsumer(): LoyaltyConsumer {
             withTiers,
             event.payload,
           );
+          await appendOutbox(c.q, withTiers.out);
+          return;
+        }
+        case "customers.customer.merged": {
+          const withTiers = { ...c, tiers: await loadTiers(c.q, c.tenantId) };
+          await onCustomerMerged(withTiers, event.payload);
           await appendOutbox(c.q, withTiers.out);
           return;
         }

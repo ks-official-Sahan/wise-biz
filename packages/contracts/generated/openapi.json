@@ -1642,6 +1642,16 @@
         },
         "type": "object"
       },
+      "CustomersMerge": {
+        "properties": {
+          "intoId": {
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "type": "string"
+          }
+        },
+        "required": ["intoId"],
+        "type": "object"
+      },
       "CustomersPatchCustomer": {
         "properties": {
           "displayName": {
@@ -2546,7 +2556,9 @@
               "reverse_redeem",
               "expire",
               "adjust",
-              "erase"
+              "erase",
+              "merge_out",
+              "merge_in"
             ],
             "type": "string"
           },
@@ -2705,7 +2717,14 @@
         "additionalProperties": false,
         "properties": {
           "customerId": {
-            "$ref": "#/components/schemas/Uuid7"
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Uuid7"
+              },
+              {
+                "type": ["string", "null"]
+              }
+            ]
           },
           "flags": {
             "items": {
@@ -2714,7 +2733,8 @@
                 "insufficient_balance",
                 "account_closed",
                 "tender_mismatch",
-                "currency_mismatch"
+                "currency_mismatch",
+                "no_customer"
               ],
               "type": "string"
             },
@@ -2776,6 +2796,16 @@
           }
         },
         "required": ["items", "nextCursor"],
+        "type": "object"
+      },
+      "LoyaltyResolveRedemptionRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "note": {
+            "maxLength": 500,
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "LoyaltyReward": {
@@ -6366,7 +6396,7 @@
             "type": ["string", "null"]
           },
           "dataset": {
-            "enum": ["catalog", "prices", "tax", "promotions", "stock_branch"],
+            "enum": ["catalog", "prices", "tax", "promotions", "stock_branch", "loyalty"],
             "type": "string"
           },
           "entityCount": {
@@ -6419,7 +6449,7 @@
             "type": "array"
           },
           "dataset": {
-            "enum": ["catalog", "prices", "tax", "promotions", "stock_branch"],
+            "enum": ["catalog", "prices", "tax", "promotions", "stock_branch", "loyalty"],
             "type": "string"
           },
           "hasMore": {
@@ -10315,6 +10345,15 @@
           },
           {
             "in": "query",
+            "name": "duplicates",
+            "required": false,
+            "schema": {
+              "enum": ["true", "false"],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
             "name": "after",
             "required": false,
             "schema": {
@@ -10471,7 +10510,7 @@
             "description": "OK"
           }
         },
-        "summary": "Find a customer by phone or email (POST: PII never in a URL)",
+        "summary": "Find a customer by phone or email (POST: PII never in a URL); signed active terminal or customers:read",
         "tags": ["customers"]
       }
     },
@@ -10657,6 +10696,43 @@
         "tags": ["customers"]
       }
     },
+    "/v1/customers/{id}/duplicate/dismiss": {
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CustomersEmpty"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Clear the possible-duplicate flag",
+        "tags": ["customers"]
+      }
+    },
     "/v1/customers/{id}/erase": {
       "post": {
         "parameters": [
@@ -10728,6 +10804,43 @@
           }
         },
         "summary": "Export everything held about a customer (audited)",
+        "tags": ["customers"]
+      }
+    },
+    "/v1/customers/{id}/merge": {
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CustomersMerge"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Merge this customer (the source) into another; the source stays as a tombstone (customers:merge)",
         "tags": ["customers"]
       }
     },
@@ -12412,6 +12525,44 @@
           }
         },
         "summary": "Redeem points against a sale (online hard gate; the client id is the idempotency key)",
+        "tags": ["loyalty"]
+      }
+    },
+    "/v1/loyalty/redemptions/{id}/resolve": {
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid7"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoyaltyResolveRedemptionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoyaltyRedemption"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Close a flagged redemption once (moves no points: correct a balance with an adjustment). 409 if resolved or not flagged",
         "tags": ["loyalty"]
       }
     },
@@ -15754,7 +15905,7 @@
             "name": "dataset",
             "required": true,
             "schema": {
-              "enum": ["catalog", "prices", "tax", "promotions", "stock_branch"],
+              "enum": ["catalog", "prices", "tax", "promotions", "stock_branch", "loyalty"],
               "type": "string"
             }
           }
@@ -15783,7 +15934,7 @@
             "name": "dataset",
             "required": true,
             "schema": {
-              "enum": ["catalog", "prices", "tax", "promotions", "stock_branch"],
+              "enum": ["catalog", "prices", "tax", "promotions", "stock_branch", "loyalty"],
               "type": "string"
             }
           },

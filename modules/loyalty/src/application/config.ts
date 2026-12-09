@@ -5,9 +5,9 @@ import {
   expiryFor,
   loadAccount,
   loadSettings,
-  lockCustomer,
   loyaltyEvent,
   pendingExpiry,
+  resolveLocked,
 } from "../ctx.ts";
 import { post } from "../ledger.ts";
 
@@ -47,8 +47,8 @@ export async function adjustCommand(
   b: z.infer<typeof AdjustRequest>,
 ): Promise<CommandResult> {
   const tenantId = ctx.tenant.tenantId;
-  await lockCustomer(tx, tenantId, b.customerId);
-  const account = await loadAccount(tx, tenantId, b.customerId, true);
+  const customerId = await resolveLocked(tx, tenantId, b.customerId);
+  const account = await loadAccount(tx, tenantId, customerId, true);
   const prior = await tx.query<{ customer_id: string; points: string }>(
     `select customer_id, points::text from loyalty.points_ledger
       where tenant_id = $1 and source_type = 'adjustment' and source_id = $2 and entry_kind = 'adjust' and source_line = 0`,
@@ -56,7 +56,10 @@ export async function adjustCommand(
   );
   const old = prior.rows[0];
   if (old !== undefined) {
-    if (old.customer_id !== b.customerId || Number(old.points) !== b.points) {
+    if (
+      (old.customer_id !== b.customerId && old.customer_id !== customerId) ||
+      Number(old.points) !== b.points
+    ) {
       throw conflict("adjustment id already used with a different request");
     }
     return {
@@ -70,7 +73,7 @@ export async function adjustCommand(
   }
   if (account?.status === "closed") throw conflict("account is closed");
   // A debit must not spend lapsed points: take the pending expiry first, in the same post (see pendingExpiry).
-  const expire = b.points < 0 ? await pendingExpiry(tx, tenantId, b.customerId, ctx.now) : null;
+  const expire = b.points < 0 ? await pendingExpiry(tx, tenantId, customerId, ctx.now) : null;
   if (b.points < 0 && (account?.balance ?? 0) + (expire?.points ?? 0) + b.points < 0) {
     throw new DomainError("INSUFFICIENT_POINTS", "Adjustment would take the balance below zero");
   }
@@ -79,7 +82,7 @@ export async function adjustCommand(
     ...(expire === null ? [] : [expire]),
     {
       id: ctx.ids.uuidv7(),
-      customerId: b.customerId,
+      customerId: customerId,
       kind: "adjust",
       points: b.points,
       sourceType: "adjustment",
@@ -99,7 +102,7 @@ export async function adjustCommand(
         action: "loyalty.points.adjusted",
         entity: "loyalty.adjustment",
         entityId: b.id,
-        after: { customerId: b.customerId, points: b.points },
+        after: { customerId: customerId, points: b.points },
         reason: b.reason,
       },
     ],
@@ -116,9 +119,9 @@ export async function adjustCommand(
                 actor: { type: "user", id: ctx.userId },
                 eventId: ctx.ids.uuidv7(),
               },
-              b.customerId,
+              customerId,
               {
-                customerId: b.customerId,
+                customerId: customerId,
                 points: expire.points,
                 balanceAfter: a.balance - b.points,
                 accountVersion: a.version,
@@ -135,9 +138,9 @@ export async function adjustCommand(
           actor: { type: "user", id: ctx.userId },
           eventId: ctx.ids.uuidv7(),
         },
-        b.customerId,
+        customerId,
         {
-          customerId: b.customerId,
+          customerId: customerId,
           adjustmentId: b.id,
           points: b.points,
           balanceAfter: a.balance,

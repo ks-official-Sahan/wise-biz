@@ -61,6 +61,7 @@ export const DEFAULT_ROLE_GRANTS: Readonly<Record<SystemRole, readonly Permissio
     "customers:write",
     "customers:export",
     "customers:erase",
+    "customers:merge",
     "loyalty:read",
     "loyalty:redeem",
     "loyalty:write",

@@ -61,7 +61,7 @@ Key choice keeps per-branch or per-entity ordering. Increase partitions before h
 
 ## Core event list (P1)
 
-`identity.user.created`, `tenancy.branch.created`, `devices.device.enrolled`, `devices.device.approved`, `devices.device.revoked`, `devices.heartbeat.missed`, `reporting.export.ready`, `reporting.digest.ready`, `catalog.variant.upserted`, `catalog.variant.archived`, `pricing.price_list.upserted`, `pricing.price.changed`, `pricing.tax_region.upserted`, `pricing.fee.upserted`, `pricing.promotion.published`, `pricing.promotion.archived`, `pricing.fx_rate.recorded`, `inventory.movement.recorded`, `inventory.balance.low`, `inventory.balance.negative`, `inventory.batch.received`, `inventory.batch.updated`, `inventory.batch.expiring`, `sales.sale.completed`, `sales.sale.voided`, `sales.return.completed`, `sales.shift.opened`, `sales.shift.closed`, `sales.override.approved`, `payments.intent.succeeded`, `payments.refund.succeeded`, `customers.customer.created`, `customers.customer.updated`, `customers.customer.erased`, `customers.consent.recorded`, `customers.group.upserted`, `theming.theme.published`, and the loyalty events below.
+`identity.user.created`, `tenancy.branch.created`, `devices.device.enrolled`, `devices.device.approved`, `devices.device.revoked`, `devices.heartbeat.missed`, `reporting.export.ready`, `reporting.digest.ready`, `catalog.variant.upserted`, `catalog.variant.archived`, `pricing.price_list.upserted`, `pricing.price.changed`, `pricing.tax_region.upserted`, `pricing.fee.upserted`, `pricing.promotion.published`, `pricing.promotion.archived`, `pricing.fx_rate.recorded`, `inventory.movement.recorded`, `inventory.balance.low`, `inventory.balance.negative`, `inventory.batch.received`, `inventory.batch.updated`, `inventory.batch.expiring`, `sales.sale.completed`, `sales.sale.voided`, `sales.return.completed`, `sales.shift.opened`, `sales.shift.closed`, `sales.override.approved`, `payments.intent.succeeded`, `payments.refund.succeeded`, `customers.customer.created`, `customers.customer.updated`, `customers.customer.merged`, `customers.customer.erased`, `customers.consent.recorded`, `customers.group.upserted`, `theming.theme.published`, and the loyalty events below.
 
 ### Loyalty events (P2-05b, topic `loyalty`, all `@v1`)
 
@@ -75,9 +75,10 @@ Fat payloads of ids and integers only (no PII, no free text). Every one carries 
 | `loyalty.points.expired` | The expiry sweep wrote an `expire` row |
 | `loyalty.points.adjusted` | A manager adjustment (`POST /v1/loyalty/adjustments`); the reason is in the audit row only |
 | `loyalty.tier.changed` | `lifetime_earned` crossed a tier threshold, up or down |
-| `loyalty.redemption.flagged` | A post-hoc settlement was recorded with `over_cap`, `insufficient_balance`, `account_closed` or `tender_mismatch` |
+| `loyalty.redemption.flagged` | A post-hoc settlement was recorded with `over_cap`, `insufficient_balance`, `account_closed`, `tender_mismatch`, `currency_mismatch` or `no_customer` (a loyalty tender on a sale with no customer: `customerId` is null, nobody debited) |
+| `loyalty.redemption.resolved` | A manager closed a flagged redemption (`POST /v1/loyalty/redemptions/{id}/resolve`, `loyalty:adjust`). Moves no points; the note is in the audit row only |
 
-Consumed by loyalty (consumer `loyalty.earn`): `sales.sale.completed`, `sales.sale.voided`, `sales.return.completed`, `customers.customer.erased`.
+Consumed by loyalty (consumer `loyalty.earn`): `sales.sale.completed`, `sales.sale.voided`, `sales.return.completed`, `customers.customer.erased`, `customers.customer.merged` (moves the source's balance and lifetime to the target with `merge_out` / `merge_in` ledger rows and records an alias; the two accounts each get a `loyalty.points.adjusted`).
 
 ## Realtime fan-out
 

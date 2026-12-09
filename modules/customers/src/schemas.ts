@@ -53,9 +53,12 @@ export const LookupSchema = z
 export const CustomerListQuery = z.object({
   q: str().trim().max(100).optional(),
   groupId: uuid.optional(),
+  duplicates: z.enum(["true", "false"]).optional(),
   after: str().max(400).optional(),
   limit: z.coerce.number().int().min(1).max(200).default(50),
 });
+
+export const MergeSchema = z.object({ intoId: uuid }).meta({ id: "CustomersMerge" });
 
 export const ConsentSchema = z
   .object({

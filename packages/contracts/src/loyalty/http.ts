@@ -32,6 +32,8 @@ export const LoyaltyLedgerEntry = z
       "expire",
       "adjust",
       "erase",
+      "merge_out",
+      "merge_in",
     ]),
     points: z.number().int(),
     sourceType: z.string(),
@@ -118,7 +120,8 @@ export const LoyaltyRedemption = z
   .strictObject({
     id: Uuid7,
     saleId: Uuid7,
-    customerId: Uuid7,
+    /** Null for a loyalty tender on a sale with no customer (flag `no_customer`). */
+    customerId: Uuid7.nullable(),
     points,
     valueMinor: minor,
     mode: z.enum(["online", "settled_post_hoc"]),
@@ -126,3 +129,8 @@ export const LoyaltyRedemption = z
     resolvedAt: Timestamp.nullable(),
   })
   .meta({ id: "LoyaltyRedemption" });
+
+/** Closes a flagged redemption. Moves no points: a manager corrects the balance with an adjustment. */
+export const ResolveRedemptionRequest = z
+  .strictObject({ note: z.string().max(500).optional() })
+  .meta({ id: "LoyaltyResolveRedemptionRequest" });

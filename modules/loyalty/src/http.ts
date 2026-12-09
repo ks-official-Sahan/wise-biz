@@ -19,7 +19,7 @@ import {
   listRewards,
   listTiers,
 } from "./application/queries.ts";
-import { redeemCommand } from "./application/redemptions.ts";
+import { redeemCommand, resolveRedemptionCommand } from "./application/redemptions.ts";
 import {
   AdjustRequest,
   AdjustResponse,
@@ -31,11 +31,13 @@ import {
   LedgerQuery,
   LoyaltyAccount,
   LoyaltyLedgerPage,
+  LoyaltyRedemption,
   LoyaltyReward,
   LoyaltyTier,
   PatchReward,
   PatchTier,
   RedemptionPage,
+  ResolveRedemptionRequest,
   RewardList,
   SettingsInput,
   SettingsView,
@@ -104,6 +106,16 @@ const routes = {
     middleware: read,
     request: { query: FlaggedQuery },
     responses: ok(RedemptionPage),
+  }),
+  resolve: createRoute({
+    method: "post",
+    path: "/v1/loyalty/redemptions/{id}/resolve",
+    tags,
+    summary:
+      "Close a flagged redemption once (moves no points: correct a balance with an adjustment). 409 if resolved or not flagged",
+    middleware: needs("loyalty:adjust"),
+    request: { params: IdParam, ...body(ResolveRedemptionRequest) },
+    responses: ok(LoyaltyRedemption),
   }),
   adjust: createRoute({
     method: "post",
@@ -226,6 +238,14 @@ export function mountRoutes(app: OpenAPIHono<AppEnv>, deps: ModuleDeps): void {
   app.openapi(routes.flagged, async (c) => {
     const q = c.req.valid("query");
     return c.json(as(RedemptionPage, await reading(c, (tx, t) => listFlagged(tx, t, q))), 200);
+  });
+  app.openapi(routes.resolve, (c) => {
+    const { id } = c.req.valid("param");
+    return runCommand(c, deps, {
+      permission: "loyalty:adjust",
+      input: ResolveRedemptionRequest,
+      handler: (tx, b, ctx) => resolveRedemptionCommand(tx, ctx, id, b),
+    }).then(asRouteResponse);
   });
   app.openapi(routes.adjust, (c) =>
     runCommand(c, deps, {

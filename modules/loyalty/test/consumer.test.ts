@@ -182,7 +182,7 @@ const pending = async (tenantId: string) =>
   );
 
 describe("the loyalty consumer", () => {
-  it("subscribes to the four events and ignores anything else", async () => {
+  it("subscribes to the five events and ignores anything else", async () => {
     expect(consumer.name).toBe("loyalty.earn");
     expect(consumer.maxAttempts).toBe(8);
     expect(consumer.events).toEqual([
@@ -190,6 +190,7 @@ describe("the loyalty consumer", () => {
       "sales.sale.voided@v1",
       "sales.return.completed@v1",
       "customers.customer.erased@v1",
+      "customers.customer.merged@v1",
     ]);
     const t = await tenant();
     await deliver(t, envelope(t, "something.else", {}));

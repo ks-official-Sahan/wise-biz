@@ -7,12 +7,21 @@ import {
   LoyaltyReward,
   LoyaltySettings,
   LoyaltyTier,
+  ResolveRedemptionRequest,
   Cursor,
   Uuid7,
 } from "@wise-biz/contracts";
 import { z } from "zod";
 
-export { AdjustRequest, LoyaltyAccount, LoyaltyLedgerPage, LoyaltyReward, LoyaltyTier };
+export {
+  AdjustRequest,
+  LoyaltyAccount,
+  LoyaltyLedgerPage,
+  LoyaltyRedemption,
+  LoyaltyReward,
+  LoyaltyTier,
+  ResolveRedemptionRequest,
+};
 
 const limit = z.coerce.number().int().min(1).max(200).default(50);
 

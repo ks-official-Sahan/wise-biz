@@ -24,6 +24,12 @@ export const CustomerErasedV1 = defineEvent(
   1,
   z.object({ customerId: z.string() }),
 );
+/** `customerId` is the merged-away source; its points and aliases move to `intoId`. */
+export const CustomerMergedV1 = defineEvent(
+  "customers.customer.merged",
+  1,
+  z.object({ customerId: z.string(), intoId: z.string(), mergedAt: z.string() }),
+);
 export const ConsentRecordedV1 = defineEvent(
   "customers.consent.recorded",
   1,
@@ -39,6 +45,7 @@ export const CUSTOMERS_EVENTS = [
   CustomerCreatedV1,
   CustomerUpdatedV1,
   CustomerErasedV1,
+  CustomerMergedV1,
   ConsentRecordedV1,
   GroupUpsertedV1,
 ] as const;

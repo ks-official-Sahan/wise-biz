@@ -85,13 +85,14 @@ describe("newBusiness (pure)", () => {
     expect(DEFAULT_ROLE_GRANTS.owner).toEqual([]);
   });
 
-  it("customers: manager reads, writes, exports and erases; supervisor and cashier read and write; accountant reads", () => {
+  it("customers: manager reads, writes, exports, erases and merges; supervisor and cashier read and write; accountant reads", () => {
     expect(DEFAULT_ROLE_GRANTS.manager).toEqual(
       expect.arrayContaining([
         "customers:read",
         "customers:write",
         "customers:export",
         "customers:erase",
+        "customers:merge",
       ]),
     );
     for (const role of ["supervisor", "cashier"] as const) {
@@ -100,6 +101,7 @@ describe("newBusiness (pure)", () => {
       );
       expect(DEFAULT_ROLE_GRANTS[role]).not.toContain("customers:export");
       expect(DEFAULT_ROLE_GRANTS[role]).not.toContain("customers:erase");
+      expect(DEFAULT_ROLE_GRANTS[role]).not.toContain("customers:merge");
     }
     expect(DEFAULT_ROLE_GRANTS.accountant.filter((p) => p.startsWith("customers:"))).toEqual([
       "customers:read",

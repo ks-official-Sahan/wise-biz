@@ -1,7 +1,15 @@
 import { PointsExpiredV1 } from "@wise-biz/contracts";
 import { appendOutbox, withTenantTx } from "@wise-biz/db";
 
-import { emit, expireEntry, loadSettings, lockCustomer, postEntries, view } from "./ctx.ts";
+import {
+  emit,
+  expireEntry,
+  loadSettings,
+  lockCustomer,
+  postEntries,
+  resolveLocked,
+  view,
+} from "./ctx.ts";
 import { expiryInputs } from "./ledger.ts";
 import { restoreRedemption } from "./settlement.ts";
 
@@ -74,7 +82,7 @@ export async function runAbandonSweep(deps: JobDeps): Promise<number> {
             const settings = await loadSettings(tx, tenantId);
             let n = 0;
             for (const r of [...rows].sort((x, y) => x.customer_id.localeCompare(y.customer_id))) {
-              await lockCustomer(tx, tenantId, r.customer_id);
+              const ownerId = await resolveLocked(tx, tenantId, r.customer_id);
               // Re-check under the customer lock: a sale may have settled it since the scan.
               const open = await tx.query<{ sale_id: string }>(
                 `select sale_id from loyalty.redemptions
@@ -85,7 +93,12 @@ export async function runAbandonSweep(deps: JobDeps): Promise<number> {
               if (saleId === undefined) continue;
               await restoreRedemption(
                 c,
-                { id: r.id, customerId: r.customer_id, saleId },
+                {
+                  id: r.id,
+                  customerId: r.customer_id,
+                  ownerId,
+                  saleId,
+                },
                 "abandoned",
                 now,
                 settings,

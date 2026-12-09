@@ -23,6 +23,7 @@ export {
   ConsentRecordedV1,
   CustomerCreatedV1,
   CustomerErasedV1,
+  CustomerMergedV1,
   CustomerUpdatedV1,
   GroupUpsertedV1,
 } from "./events.ts";
@@ -45,7 +46,7 @@ export function createCustomers(deps: CustomersDeps): {
   const module = defineModule({
     name: "customers",
     migrationsDir: join(import.meta.dirname, "..", "migrations"),
-    permissions: definePermissions("customers", ["read", "write", "export", "erase"]),
+    permissions: definePermissions("customers", ["read", "write", "export", "erase", "merge"]),
     events: [...CUSTOMERS_EVENTS],
     routes: (app, mdeps) => {
       crypto = createFieldCrypto(deps.keyWrapper, mdeps.pool);

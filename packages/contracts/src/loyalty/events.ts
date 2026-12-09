@@ -15,6 +15,8 @@ export const REDEMPTION_FLAGS = [
   "account_closed",
   "tender_mismatch",
   "currency_mismatch",
+  /** A loyalty tender on a sale with no customer: nobody was debited. A manager reviews it. */
+  "no_customer",
 ] as const;
 export const RedemptionFlag = z.enum(REDEMPTION_FLAGS);
 export type RedemptionFlag = z.output<typeof RedemptionFlag>;
@@ -85,12 +87,27 @@ export const RedemptionFlaggedV1 = defineEvent(
   "loyalty.redemption.flagged",
   1,
   z.strictObject({
-    customerId: id,
+    /** Null for a loyalty tender on a sale with no customer (flag `no_customer`). */
+    customerId: id.nullable(),
     redemptionId: id,
     saleId: id,
     points: int.min(1),
     flags: z.array(RedemptionFlag).min(1),
-    ...account,
+    /** 0 and accountVersion 0 when there is no account to report (no customer). */
+    balanceAfter: int,
+    accountVersion: int.min(0),
+  }),
+);
+/** A manager closed a flagged redemption in the review queue. Moves no points (adjustments do); the note is audit only. */
+export const RedemptionResolvedV1 = defineEvent(
+  "loyalty.redemption.resolved",
+  1,
+  z.strictObject({
+    redemptionId: id,
+    saleId: id,
+    customerId: id.nullable(),
+    resolvedBy: id,
+    resolvedAt: z.iso.datetime({ offset: true }),
   }),
 );
 
@@ -117,5 +134,6 @@ export const LOYALTY_EVENTS = [
   PointsAdjustedV1,
   TierChangedV1,
   RedemptionFlaggedV1,
+  RedemptionResolvedV1,
   SettingsUpdatedV1,
 ] as const;

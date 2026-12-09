@@ -52,6 +52,39 @@ export async function lockCustomers(
   for (const id of [...new Set(ids)].sort()) if (id !== null) await lockCustomer(q, tenantId, id);
 }
 
+/** The customer a (possibly merged-away) id now belongs to: one primary-key lookup. Chains are collapsed on write. */
+export async function resolveCustomer(
+  q: TxHandle,
+  tenantId: string,
+  customerId: string,
+): Promise<string> {
+  const r = await q.query<{ target_id: string }>(
+    "select target_id from loyalty.customer_aliases where tenant_id = $1 and source_id = $2",
+    [tenantId, customerId],
+  );
+  return r.rows[0]?.target_id ?? customerId;
+}
+
+/**
+ * Resolves the alias, then locks the old id, the new id and `also` in sorted order (the one order every writer uses, so a
+ * caller that will need other customers asks for them here) and resolves again: a merge that committed while we waited
+ * is seen, so a write never lands on a closed source. Returns the id to write to.
+ */
+export async function resolveLocked(
+  q: TxHandle,
+  tenantId: string,
+  customerId: string,
+  also: readonly (string | null)[] = [],
+): Promise<string> {
+  let target = await resolveCustomer(q, tenantId, customerId);
+  for (;;) {
+    await lockCustomers(q, tenantId, [customerId, target, ...also]);
+    const again = await resolveCustomer(q, tenantId, customerId);
+    if (again === target) return target;
+    target = again;
+  }
+}
+
 export async function loadTiers(q: TxHandle, tenantId: string): Promise<Ctx["tiers"]> {
   const r = await q.query<{ id: string; name: string; rank: number; min: string; bps: number }>(
     `select id, name, rank, min_lifetime_points::text as min, multiplier_bps as bps

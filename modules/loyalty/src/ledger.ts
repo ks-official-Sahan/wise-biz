@@ -9,6 +9,8 @@ export const ENTRY_KINDS = [
   "expire",
   "adjust",
   "erase",
+  "merge_out",
+  "merge_in",
 ] as const;
 export type EntryKind = (typeof ENTRY_KINDS)[number];
 
@@ -28,6 +30,8 @@ export interface LedgerEntry {
   /** Only on positive credits. */
   readonly expiresAt?: Date | null;
   readonly actorId?: string | null;
+  /** Lifetime moved by this row. Default: points for earn and reverse_earn, else 0. Only merge rows set it. */
+  readonly lifetimeDelta?: number;
 }
 
 export interface AccountState {
@@ -58,7 +62,7 @@ interface Row {
  * The only writer of loyalty.accounts' projection columns. One statement: insert the ledger rows (replays hit the unique
  * key and are skipped), then upsert each affected account with the sum of the rows that were actually new, in customer
  * order so concurrent transactions lock in the same order. Posting the same entries twice moves the balance once.
- * lifetime_earned moves with earn and reverse_earn only; an erase entry closes the account.
+ * lifetime_earned moves with earn and reverse_earn (and a merge row's lifetimeDelta); an erase or merge_out entry closes the account.
  */
 export async function post(
   tx: TxHandle,
@@ -77,22 +81,24 @@ export async function post(
     occurred_at: e.occurredAt.toISOString(),
     expires_at: e.expiresAt?.toISOString() ?? null,
     actor_id: e.actorId ?? null,
+    lifetime_delta: e.lifetimeDelta ?? null,
   }));
   const r = await tx.query<Row>(
     `with input as (
        select * from jsonb_to_recordset($2::jsonb) as m(id uuid, customer_id uuid, entry_kind text, points bigint,
-         source_type text, source_id uuid, source_line int, occurred_at timestamptz, expires_at timestamptz, actor_id uuid)
+         source_type text, source_id uuid, source_line int, occurred_at timestamptz, expires_at timestamptz, actor_id uuid, lifetime_delta bigint)
      ), ins as (
        insert into loyalty.points_ledger (tenant_id, id, customer_id, entry_kind, points, source_type, source_id,
-         source_line, occurred_at, expires_at, actor_id)
-       select $1, id, customer_id, entry_kind, points, source_type, source_id, source_line, occurred_at, expires_at, actor_id
+         source_line, occurred_at, expires_at, actor_id, lifetime_delta)
+       select $1, id, customer_id, entry_kind, points, source_type, source_id, source_line, occurred_at, expires_at, actor_id,
+         lifetime_delta
        from input
        on conflict (tenant_id, source_type, source_id, entry_kind, source_line) do nothing
-       returning id, customer_id, entry_kind, points
+       returning id, customer_id, entry_kind, points, lifetime_delta
      ), deltas as (
        select customer_id, sum(points) as balance,
-         coalesce(sum(points) filter (where entry_kind in ('earn', 'reverse_earn')), 0) as lifetime,
-         bool_or(entry_kind = 'erase') as closes
+         coalesce(sum(coalesce(lifetime_delta, case when entry_kind in ('earn', 'reverse_earn') then points else 0 end)), 0) as lifetime,
+         bool_or(entry_kind in ('erase', 'merge_out')) as closes
        from ins group by customer_id
      ), up as (
        insert into loyalty.accounts (tenant_id, customer_id, status, balance, lifetime_earned)

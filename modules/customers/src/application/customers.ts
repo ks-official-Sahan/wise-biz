@@ -9,6 +9,7 @@ import {
   ConsentRecordedV1,
   CustomerCreatedV1,
   CustomerErasedV1,
+  CustomerMergedV1,
   CustomerUpdatedV1,
 } from "../events.ts";
 
@@ -41,8 +42,8 @@ import type { HlcTimestamp } from "@wise-biz/ids";
 import type { CommandContext, CommandResult } from "@wise-biz/module-kit";
 import type { z } from "zod";
 
-const SUMMARY_COLS = `id, display_name, group_id, phone_hash is not null as has_phone,
-  email_hash is not null as has_email, created_at, updated_at`;
+const SUMMARY_COLS = `id, coalesce(display_name, '') as display_name, group_id, phone_hash is not null as has_phone,
+  email_hash is not null as has_email, created_at, updated_at, possible_duplicate_of, merged_into`;
 
 interface SummaryRow {
   id: string;
@@ -52,9 +53,11 @@ interface SummaryRow {
   has_email: boolean;
   created_at: Date;
   updated_at: Date;
+  possible_duplicate_of: string | null;
+  merged_into: string | null;
 }
 
-/** No decrypted PII: only presence flags. */
+/** No decrypted PII: only presence flags. Terminal-safe: no duplicate or merge links (ADR 0027). */
 export const toSummary = (r: SummaryRow) => ({
   id: r.id,
   displayName: r.display_name,
@@ -63,6 +66,13 @@ export const toSummary = (r: SummaryRow) => ({
   hasEmail: r.has_email,
   createdAt: r.created_at.toISOString(),
   updatedAt: r.updated_at.toISOString(),
+});
+
+/** Console view: adds the duplicate flag and the merge tombstone link. Never sent to a terminal. */
+export const toAdminSummary = (r: SummaryRow) => ({
+  ...toSummary(r),
+  possibleDuplicateOf: r.possible_duplicate_of,
+  mergedInto: r.merged_into,
 });
 
 type Kind = "phone" | "email";
@@ -339,7 +349,7 @@ interface LockedRow extends SummaryRow {
 async function lockCustomer(tx: TxHandle, tenantId: string, id: string): Promise<LockedRow> {
   const r = await tx.query<LockedRow>(
     `select ${SUMMARY_COLS}, field_hlc from customers.customers
-      where tenant_id = $1 and id = $2 and erased_at is null for update`,
+      where tenant_id = $1 and id = $2 and erased_at is null and merged_at is null for update`,
     [tenantId, id],
   );
   return r.rows[0] ?? notFound();
@@ -442,7 +452,7 @@ export async function patchCustomerCommand(
  */
 export function buildListQuery(tenantId: string, q: Input<typeof CustomerListQuery>) {
   const params: unknown[] = [tenantId];
-  const where = ["tenant_id = $1", "erased_at is null"];
+  const where = ["tenant_id = $1", "erased_at is null", "merged_at is null"];
   const p = (v: unknown) => {
     params.push(v);
     return `$${String(params.length)}`;
@@ -450,6 +460,7 @@ export function buildListQuery(tenantId: string, q: Input<typeof CustomerListQue
   if (q.q !== undefined && q.q !== "") {
     where.push(`name_key ^@ lower(${p(q.q)})`);
   }
+  if (q.duplicates === "true") where.push("possible_duplicate_of is not null");
   if (q.groupId !== undefined) where.push(`group_id = ${p(q.groupId)}`);
   if (q.after !== undefined) {
     const c = decodeCursor(q.after);
@@ -468,12 +479,12 @@ export async function listCustomers(
   const { text, params } = buildListQuery(tenantId, q);
   const r = await tx.query<SummaryRow & { sort_key: string }>(text, params);
   const p = page(r.rows, q.limit, (last) => encodeCursor(last.sort_key, last.id));
-  return { items: p.items.map(toSummary), nextCursor: p.nextCursor };
+  return { items: p.items.map(toAdminSummary), nextCursor: p.nextCursor };
 }
 
 /** Index: customers_phone_uq / customers_email_uq (partial unique on the hash). */
 export const lookupSql = (kind: Kind) =>
-  `select ${SUMMARY_COLS} from customers.customers where tenant_id = $1 and ${kind}_hash = $2 and erased_at is null`;
+  `select ${SUMMARY_COLS} from customers.customers where tenant_id = $1 and ${kind}_hash = $2 and erased_at is null and merged_at is null`;
 
 export async function lookupCustomer(
   tx: TxHandle,
@@ -556,7 +567,7 @@ export async function loadProfile(
   }));
   const out = (r: (typeof records)[number]) => ({ ...r, recordedAt: r.recordedAt.toISOString() });
   return {
-    ...toSummary(row),
+    ...toAdminSummary(row),
     phone,
     email,
     note,
@@ -746,5 +757,160 @@ export async function eraseCustomerCommand(
       },
     ],
     events: [customersEvent(CustomerErasedV1, ctx, `customer/${id}`, { customerId: id })],
+  };
+}
+
+// ---------------------------------------------------------------- duplicates and merge
+
+export async function dismissDuplicateCommand(
+  tx: TxHandle,
+  ctx: CommandContext,
+  id: string,
+): Promise<CommandResult> {
+  const tenantId = ctx.tenant.tenantId;
+  const cur = await lockCustomer(tx, tenantId, id);
+  const flagged = cur.possible_duplicate_of !== null;
+  const r = await tx.query<SummaryRow>(
+    `update customers.customers set possible_duplicate_of = null, updated_at = $3
+      where tenant_id = $1 and id = $2 returning ${SUMMARY_COLS}`,
+    [tenantId, id, flagged ? ctx.now : cur.updated_at],
+  );
+  const changed = flagged ? ["possibleDuplicateOf"] : [];
+  return {
+    status: 200,
+    body: toAdminSummary(r.rows[0] ?? notFound()),
+    audit: [
+      {
+        action: "customers.customer.updated",
+        entity: "customers.customer",
+        entityId: id,
+        after: { changed },
+      },
+    ],
+    ...(flagged
+      ? {
+          events: [
+            customersEvent(CustomerUpdatedV1, ctx, `customer/${id}`, { customerId: id, changed }),
+          ],
+        }
+      : { noEvents: true }),
+  };
+}
+
+interface MergeRow {
+  id: string;
+  phone_hash: Buffer | null;
+  phone_enc: Buffer | null;
+  email_hash: Buffer | null;
+  email_enc: Buffer | null;
+  note_enc: Buffer | null;
+  field_hlc: Record<string, string>;
+  possible_duplicate_of: string | null;
+  erased_at: Date | null;
+  merged_at: Date | null;
+}
+
+/**
+ * Merges `id` (source) into `intoId` (target) in one transaction. The target keeps its own fields; the source's phone,
+ * email and note move over only where the target has none (re-encrypted under the target id: ciphertext is bound to the
+ * row id). Addresses and consent records are re-pointed. The source becomes a PII-free tombstone (name and group cleared).
+ * Indexes: PK (tenant_id, id) for the two-row lock, customers_possible_dup_idx, addresses_customer_idx.
+ */
+export async function mergeCustomerCommand(
+  tx: TxHandle,
+  ctx: CommandContext,
+  id: string,
+  intoId: string,
+  crypto: FieldCrypto,
+): Promise<CommandResult> {
+  const tenantId = ctx.tenant.tenantId;
+  if (id === intoId) invalid("intoId", "cannot merge a customer into itself");
+  // one statement, id order: two concurrent merges of a pair cannot deadlock
+  const locked = await tx.query<MergeRow>(
+    `select id, phone_hash, phone_enc, email_hash, email_enc, note_enc, field_hlc, possible_duplicate_of,
+       erased_at, merged_at
+       from customers.customers where tenant_id = $1 and id in ($2, $3) order by id for update`,
+    [tenantId, id, intoId],
+  );
+  const src = locked.rows.find((r) => r.id === id);
+  const dst = locked.rows.find((r) => r.id === intoId);
+  if (src === undefined || dst === undefined) return notFound();
+  if (
+    src.erased_at !== null ||
+    src.merged_at !== null ||
+    dst.erased_at !== null ||
+    dst.merged_at !== null
+  ) {
+    throw conflict("Customer is already merged or erased");
+  }
+
+  const moved: string[] = [];
+  const sets: string[] = [];
+  const params: unknown[] = [tenantId, intoId];
+  const set = (col: string, v: unknown) => {
+    params.push(v);
+    sets.push(`${col} = $${String(params.length)}`);
+  };
+  for (const f of ["phone", "email", "note"] as const) {
+    const enc = src[`${f}_enc`];
+    if (enc === null || dst[`${f}_enc`] !== null) continue;
+    moved.push(f);
+    const plain = await crypto.decrypt(tenantId, id, f, enc);
+    set(`${f}_enc`, await crypto.encrypt(tenantId, intoId, f, plain));
+    if (f !== "note") set(`${f}_hash`, src[`${f}_hash`]);
+  }
+  // Source first: clearing its hashes frees the partial unique indexes before the target takes them.
+  await tx.query(
+    `update customers.customers set phone_hash = null, phone_enc = null, email_hash = null, email_enc = null,
+       note_enc = null, display_name = null, group_id = null, possible_duplicate_of = null, merged_into = $3, merged_at = $4, updated_at = $4
+      where tenant_id = $1 and id = $2`,
+    [tenantId, id, intoId, ctx.now],
+  );
+  if (moved.length > 0) {
+    const stamp = serializeHlc(stampFor(ctx.now, undefined, Object.values(dst.field_hlc)));
+    const hlc = { ...dst.field_hlc, ...Object.fromEntries(moved.map((f) => [f, stamp])) };
+    set("field_hlc", JSON.stringify(hlc));
+  }
+  set("updated_at", ctx.now);
+  if (dst.possible_duplicate_of === id) sets.push("possible_duplicate_of = null");
+  await tx.query(
+    `update customers.customers set ${sets.join(", ")} where tenant_id = $1 and id = $2`,
+    params,
+  );
+  // Flags on other customers that named the source now name the target.
+  await tx.query(
+    `update customers.customers set possible_duplicate_of = $3
+      where tenant_id = $1 and possible_duplicate_of = $2 and id <> $3`,
+    [tenantId, id, intoId],
+  );
+  // A moved default must not become a second default.
+  const addr = await tx.query(
+    `update customers.addresses set customer_id = $3,
+       is_default = is_default and not exists
+         (select 1 from customers.addresses t where t.tenant_id = $1 and t.customer_id = $3)
+      where tenant_id = $1 and customer_id = $2`,
+    [tenantId, id, intoId],
+  );
+  const addressesMoved = addr.rowCount ?? 0;
+  // Consents follow the person: an opt-out on the source must still bind the target.
+  await tx.query(
+    "update customers.consents set customer_id = $3 where tenant_id = $1 and customer_id = $2",
+    [tenantId, id, intoId],
+  );
+  const mergedAt = ctx.now.toISOString();
+  return {
+    status: 200,
+    body: { customerId: id, intoId, mergedAt, moved, addressesMoved },
+    audit: [
+      {
+        action: "customers.customer.merged",
+        entity: "customers.customer",
+        entityId: id,
+        after: { intoId, moved, addressesMoved },
+      },
+    ],
+    events: [
+      customersEvent(CustomerMergedV1, ctx, `customer/${id}`, { customerId: id, intoId, mergedAt }),
+    ],
   };
 }
