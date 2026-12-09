@@ -220,6 +220,14 @@ describe("quote on the sale", () => {
     expect(store.getState().cart.quoteId).toBe(q.id);
   });
 
+  it("loads a quote once when tapped twice before the first load finishes", async () => {
+    const { model, store } = await setup();
+    const q = quote([{ variantId: ids.tea, qty: 2, unitPriceMinor: 450, name: "Green Tea" }]);
+    const [a, b] = await Promise.all([model.loadQuote(q), model.loadQuote(q)]);
+    expect([a, b]).toEqual([{ type: "loaded", lines: 1 }, { type: "already_loaded" }]);
+    expect(linesOf(store)).toMatchObject([{ variantId: ids.tea, qty: "2" }]);
+  });
+
   it("clears the quote with the cart", async () => {
     const { model, store } = await setup();
     await model.loadQuote(quote([{ variantId: ids.tea, qty: 1, unitPriceMinor: 450, name: "T" }]));

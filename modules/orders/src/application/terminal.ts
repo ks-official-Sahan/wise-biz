@@ -162,6 +162,8 @@ export async function redeemQuoteFromTerminal(
 }
 
 const ACTIVE = ["confirmed", "picking", "packed", "ready"];
+// Must match the predicate of orders_branch_queue_idx (migration 0004).
+const ACTIVE_SQL = ACTIVE.map((s) => `'${s}'`).join(", ");
 /** shortcut: the first 200 open orders of the branch, oldest first; keyset paging when a branch reaches that. */
 const QUEUE_LIMIT = 200;
 
@@ -201,7 +203,10 @@ const toTerminalLine = (l: LineView, names: ReadonlyMap<string, string>): Termin
   totalMinor: l.totalMinor,
 });
 
-/** The branch's open orders for the till's fulfilment screen. Index: orders_status_idx (tenant_id, status, id). */
+/**
+ * The branch's open orders for the till's fulfilment screen. Index: orders_branch_queue_idx (partial on ACTIVE); the
+ * statuses are literals so the planner can match that partial index.
+ */
 export async function terminalQueue(
   tx: TxHandle,
   tenantId: string,
@@ -209,9 +214,9 @@ export async function terminalQueue(
   docs: OrdersDeps["docs"],
 ) {
   const r = await tx.query<OrderRow>(
-    `select ${COLS} from orders.orders where tenant_id = $1 and branch_id = $2 and status = any($3::text[])
+    `select ${COLS} from orders.orders where tenant_id = $1 and branch_id = $2 and status in (${ACTIVE_SQL})
        order by id limit ${String(QUEUE_LIMIT)}`,
-    [tenantId, branchId, ACTIVE],
+    [tenantId, branchId],
   );
   const lines = await namedLines(
     tx,

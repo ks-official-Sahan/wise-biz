@@ -288,3 +288,18 @@ describe("signed terminal reads", () => {
     ).toBe(404);
   });
 });
+
+describe("terminal queue plan", () => {
+  it("can use the partial branch queue index (EXPLAIN, seq scan off to prove the predicate matches)", async () => {
+    const plan = await run(T1, async (tx) => {
+      await tx.query("set local enable_seqscan = off");
+      const r = await tx.query<{ "QUERY PLAN": string }>(
+        `explain select id from orders.orders where tenant_id = $1 and branch_id = $2
+           and status in ('confirmed', 'picking', 'packed', 'ready') order by id limit 200`,
+        [T1, BRANCH],
+      );
+      return r.rows.map((x) => x["QUERY PLAN"]).join("\n");
+    });
+    expect(plan).toContain("orders_branch_queue_idx");
+  });
+});

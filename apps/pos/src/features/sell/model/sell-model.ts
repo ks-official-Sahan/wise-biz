@@ -104,6 +104,7 @@ export function createSellModel(deps: SellModelDeps) {
   let draftTimer: ReturnType<typeof setTimeout> | undefined;
   let disposed = false;
   const isDisposed = () => disposed;
+  let quoteLoading = false;
 
   const permissions = (): Permissions =>
     permissionsOf(store.getState().session.operator?.permissions);
@@ -235,24 +236,36 @@ export function createSellModel(deps: SellModelDeps) {
     async loadQuote(q: QuoteForSale): Promise<QuoteLoad> {
       const c = ctx.current;
       if (c === undefined || disposed) return { type: "not_ready" };
-      if (store.getState().cart.quoteId !== null) return { type: "already_loaded" };
+      // Checked and claimed before the first await, so a double tap cannot load the quote twice.
+      if (store.getState().cart.quoteId !== null || quoteLoading) return { type: "already_loaded" };
       if (q.currency !== c.currency) return { type: "currency" };
       if (q.lines.length === 0) return { type: "empty" };
-      for (const l of q.lines) {
-        if (toQty4(String(l.qty)) === undefined) return { type: "bad_qty", name: l.name };
-        if ((await ctx.variant(l.variantId)) === undefined)
-          return { type: "unknown_variant", name: l.name };
+      quoteLoading = true;
+      const added = new Set<string>();
+      try {
+        for (const l of q.lines) {
+          if (toQty4(String(l.qty)) === undefined) return { type: "bad_qty", name: l.name };
+          if ((await ctx.variant(l.variantId)) === undefined)
+            return { type: "unknown_variant", name: l.name };
+        }
+        for (const l of q.lines) {
+          const r = await addVariant(l.variantId, String(l.qty), {
+            priceOverrideMinor: l.unitPriceMinor,
+            quoteId: q.id,
+          });
+          if (r.type !== "added" || isDisposed()) {
+            // All or nothing: a half-loaded quote would merge into doubled lines on retry.
+            if (r.type === "added") added.add(r.lineId);
+            for (const id of added) store.dispatch(cartSlice.actions.lineRemoved(id));
+            return { type: "not_ready" };
+          }
+          added.add(r.lineId);
+        }
+        store.dispatch(cartSlice.actions.quoteSet(q.id));
+        return { type: "loaded", lines: q.lines.length };
+      } finally {
+        quoteLoading = false;
       }
-      for (const l of q.lines) {
-        const r = await addVariant(l.variantId, String(l.qty), {
-          priceOverrideMinor: l.unitPriceMinor,
-          quoteId: q.id,
-        });
-        if (r.type !== "added") return { type: "not_ready" };
-      }
-      if (isDisposed()) return { type: "not_ready" };
-      store.dispatch(cartSlice.actions.quoteSet(q.id));
-      return { type: "loaded", lines: q.lines.length };
     },
 
     /** The first products by id (until per-terminal quick-key layouts are synced). */

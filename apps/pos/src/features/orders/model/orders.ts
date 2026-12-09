@@ -109,6 +109,21 @@ export function parseQueue(body: unknown): readonly QueueOrder[] | undefined {
   });
 }
 
+/** A read the till waits on gives up after this; a hung link reads as offline, never a stuck sheet. */
+export const READ_TIMEOUT_MS = 10_000;
+
+const timed = (port: GetPort, path: string): Promise<{ body: unknown }> => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      reject(new TransportError("timed out", { status: 0 }));
+    }, READ_TIMEOUT_MS);
+  });
+  return Promise.race([port(path), timeout]).finally(() => {
+    clearTimeout(timer);
+  });
+};
+
 const reasonOf = (e: unknown): QueueReason & QuoteReason => {
   if (e instanceof TransportError) {
     if (e.status === 0) return "offline";
@@ -122,7 +137,7 @@ const reasonOf = (e: unknown): QueueReason & QuoteReason => {
 export async function loadQueue(port: GetPort | undefined): Promise<QueueResult> {
   if (port === undefined) return { ok: false, reason: "offline" };
   try {
-    const { body } = await port("/v1/orders/terminal/queue");
+    const { body } = await timed(port, "/v1/orders/terminal/queue");
     const orders = parseQueue(body);
     return orders === undefined ? { ok: false, reason: "error" } : { ok: true, orders };
   } catch (e) {
@@ -161,7 +176,7 @@ export async function lookupQuote(port: GetPort | undefined, no: string): Promis
   if (!QUOTE_NO.test(n)) return { ok: false, reason: "not_found" };
   if (port === undefined) return { ok: false, reason: "offline" };
   try {
-    const { body } = await port(`/v1/orders/terminal/quotes/by-no/${encodeURIComponent(n)}`);
+    const { body } = await timed(port, `/v1/orders/terminal/quotes/by-no/${encodeURIComponent(n)}`);
     const quote = toQuote(body);
     return quote === undefined ? { ok: false, reason: "error" } : { ok: true, quote };
   } catch (e) {

@@ -1,6 +1,6 @@
 import { money, format as formatMoney } from "@wise-biz/money";
 import { Button, ListRow, Sheet, Text, createStyles } from "@wise-biz/ui";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ScrollView, View } from "react-native";
 
 import { STATUS_LABEL, afterStep, nextAction } from "../model/orders.ts";
@@ -71,8 +71,11 @@ export function OrderQueueSheet(p: OrderQueueSheetProps) {
     fetchQueue();
   };
 
+  // Orders with a step in flight: a fast double tap must not queue the same command twice.
+  const busy = useRef(new Set<string>());
+
   const act = (o: QueueOrder, action: NextAction): Promise<void> => {
-    if (p.operatorId === "" || !p.canFulfil) return Promise.resolve();
+    if (p.operatorId === "" || !p.canFulfil || busy.current.has(o.id)) return Promise.resolve();
     const run =
       action.kind === "advance"
         ? p.orders.advance({ orderId: o.id, operatorId: p.operatorId, to: action.to })
@@ -84,6 +87,7 @@ export function OrderQueueSheet(p: OrderQueueSheetProps) {
             })
           : undefined;
     if (run === undefined) return Promise.resolve();
+    busy.current.add(o.id);
     return run
       .then(() => {
         setError(undefined);
@@ -96,6 +100,9 @@ export function OrderQueueSheet(p: OrderQueueSheetProps) {
       })
       .catch(() => {
         setError("That step did not save. Try again.");
+      })
+      .finally(() => {
+        busy.current.delete(o.id);
       });
   };
 
