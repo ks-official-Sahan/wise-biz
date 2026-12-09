@@ -150,6 +150,32 @@ export const PERMISSION_GROUPS: readonly { module: string; items: readonly Permi
     ],
   },
   {
+    module: "Orders",
+    items: [
+      {
+        permission: "orders:read",
+        label: "View orders",
+        allows: "See quotes, customer orders, layaways and their payments.",
+      },
+      {
+        permission: "orders:write",
+        label: "Edit orders",
+        allows:
+          "Create and send quotes, create orders, confirm them, take deposits and change order settings.",
+      },
+      {
+        permission: "orders:fulfil",
+        label: "Fulfil orders",
+        allows: "Move orders through picking, packing and ready, and complete them.",
+      },
+      {
+        permission: "orders:refund",
+        label: "Refund orders",
+        allows: "Cancel orders that return money to the customer.",
+      },
+    ],
+  },
+  {
     module: "Support",
     items: [
       {

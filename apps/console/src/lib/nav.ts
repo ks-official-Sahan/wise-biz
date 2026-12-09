@@ -12,6 +12,7 @@ export interface NavItem {
     | "/devices"
     | "/stock"
     | "/purchasing"
+    | "/orders"
     | "/transfers"
     | "/support"
     | "/counts"
@@ -78,6 +79,12 @@ export const NAV: readonly NavItem[] = [
     href: "/purchasing",
     label: "Purchasing",
     keywords: ["purchase orders", "po", "suppliers", "buy", "order", "supplier", "goods in"],
+    primary: false,
+  },
+  {
+    href: "/orders",
+    label: "Orders",
+    keywords: ["orders", "quotes", "layaway", "deposits", "pickup", "delivery"],
     primary: false,
   },
   {
