@@ -1,0 +1,200 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  REWARD_FORM_EMPTY,
+  SETTINGS_FORM_EMPTY,
+  bpsToPercent,
+  buildReward,
+  buildSettings,
+  buildTier,
+  flagText,
+  percentToBps,
+  pointsValueText,
+  redemptionTime,
+  rewardForm,
+  settingsForm,
+} from "./loyalty.ts";
+
+describe("percentToBps and bpsToPercent", () => {
+  it("converts whole and fractional percentages to basis points", () => {
+    expect(percentToBps("50")).toBe(5000);
+    expect(percentToBps("12.5")).toBe(1250);
+    expect(percentToBps("0")).toBe(0);
+  });
+
+  it("returns null for more than 100 percent, negatives, extra decimals and non-numbers", () => {
+    expect(percentToBps("100.01")).toBeNull();
+    expect(percentToBps("-1")).toBeNull();
+    expect(percentToBps("1.234")).toBeNull();
+    expect(percentToBps("abc")).toBeNull();
+  });
+
+  it("shows basis points as a plain percentage", () => {
+    expect(bpsToPercent(5000)).toBe("50");
+    expect(bpsToPercent(1250)).toBe("12.5");
+  });
+});
+
+describe("flagText", () => {
+  it("names every flag in plain words, including no_customer", () => {
+    expect(flagText("no_customer")).toBe("No customer on the sale");
+    expect(flagText("over_cap")).toBe("Over the offline cap");
+  });
+
+  it("falls back to the raw flag name for an unknown flag", () => {
+    expect(flagText("future_flag")).toBe("future flag");
+  });
+});
+
+describe("redemptionTime", () => {
+  it("reads the millisecond time from the UUIDv7 prefix", () => {
+    // 0x018f0000_0000 ms = 1_700_...; the id prefix is the time, so no server field is needed.
+    expect(redemptionTime("018f0e4c-0000-7000-8000-000000000001").toISOString()).toBe(
+      new Date(0x018f0e4c_0000).toISOString(),
+    );
+  });
+});
+
+describe("pointsValueText", () => {
+  it("formats points times the point value as money", () => {
+    // 250 points at 1 minor unit each, LKR has 2 decimals: 2.50
+    expect(pointsValueText(250, 1, "LKR")).toContain("2.50");
+  });
+});
+
+describe("buildSettings", () => {
+  const ok = {
+    ...SETTINGS_FORM_EMPTY,
+    currency: "LKR",
+    earnMinorPerPoint: "100",
+    pointValueMinor: "1",
+    offlineCapPercent: "50",
+    pendingTtlMinutes: "1440",
+  };
+
+  it("builds the PUT body with bps and null for blank optional fields", () => {
+    const r = buildSettings(ok);
+    expect(r).toEqual({
+      ok: true,
+      body: {
+        enabled: false,
+        currency: "LKR",
+        earnMinorPerPoint: 100,
+        pointValueMinor: 1,
+        expiryMonths: null,
+        offlineCapBps: 5000,
+        offlineCapMaxMinor: null,
+        pendingTtlMinutes: 1440,
+      },
+    });
+  });
+
+  it("reports each invalid field by its API path", () => {
+    const r = buildSettings({
+      ...ok,
+      earnMinorPerPoint: "0",
+      expiryMonths: "121",
+      currency: "lkr1",
+    });
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect([...r.errors.keys()].sort()).toEqual(["currency", "earnMinorPerPoint", "expiryMonths"]);
+  });
+
+  it("parses the offline cap maximum as money", () => {
+    const r = buildSettings({ ...ok, offlineCapMax: "1,500.00" });
+    expect(r.ok && r.body.offlineCapMaxMinor).toBe(150000);
+  });
+});
+
+describe("buildTier", () => {
+  it("turns the multiplier percentage into bps", () => {
+    expect(
+      buildTier({ name: "Gold", rank: "2", minLifetimePoints: "500", multiplierPercent: "150" }),
+    ).toEqual({
+      ok: true,
+      body: { name: "Gold", rank: 2, minLifetimePoints: 500, multiplierBps: 15000 },
+    });
+  });
+
+  it("requires a name and a non-zero multiplier", () => {
+    const r = buildTier({ name: " ", rank: "0", minLifetimePoints: "0", multiplierPercent: "0" });
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect([...r.errors.keys()].sort()).toEqual(["multiplierPercent", "name"]);
+  });
+});
+
+describe("buildReward", () => {
+  it("parses the value as money and keeps the currency", () => {
+    expect(
+      buildReward(
+        { ...REWARD_FORM_EMPTY, name: "Coffee", costPoints: "100", value: "5.00" },
+        "LKR",
+      ),
+    ).toEqual({
+      ok: true,
+      body: { name: "Coffee", costPoints: 100, valueMinor: 500, currency: "LKR", active: true },
+    });
+  });
+
+  it("rejects a zero cost and a missing value", () => {
+    const r = buildReward(
+      { ...REWARD_FORM_EMPTY, name: "Coffee", costPoints: "0", value: "" },
+      "LKR",
+    );
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect([...r.errors.keys()].sort()).toEqual(["costPoints", "value"]);
+  });
+});
+
+describe("settingsForm", () => {
+  it("prefills the form from a stored program with bps shown as percent", () => {
+    const f = settingsForm({
+      enabled: true,
+      currency: "LKR",
+      earnMinorPerPoint: 100,
+      pointValueMinor: 1,
+      expiryMonths: null,
+      offlineCapBps: 2500,
+      offlineCapMaxMinor: null,
+      pendingTtlMinutes: 60,
+      version: 3,
+    });
+    expect(f.offlineCapPercent).toBe("25");
+    expect(f.expiryMonths).toBe("");
+    expect(f.enabled).toBe(true);
+  });
+});
+
+describe("money text on edit", () => {
+  // Above 2^53 / 100 a float division rounds the last digits; the text must stay exact.
+  it("keeps the offline cap exact when re-shown", () => {
+    const f = settingsForm({
+      enabled: true,
+      currency: "LKR",
+      earnMinorPerPoint: 100,
+      pointValueMinor: 1,
+      expiryMonths: null,
+      offlineCapBps: 2500,
+      offlineCapMaxMinor: 9007199254740901,
+      pendingTtlMinutes: 60,
+      version: 3,
+    });
+    expect(f.offlineCapMax).toBe("90071992547409.01");
+  });
+
+  it("keeps a reward value exact when re-shown", () => {
+    const f = rewardForm({
+      id: "0190f0a0-0000-7000-8000-000000000001",
+      name: "Voucher",
+      costPoints: 10,
+      valueMinor: 9007199254740901,
+      currency: "LKR",
+      active: true,
+      version: 1,
+    });
+    expect(f.value).toBe("90071992547409.01");
+  });
+});

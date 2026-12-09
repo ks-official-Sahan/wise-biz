@@ -18,6 +18,8 @@ export interface NavItem {
     | "/gaps"
     | "/expiry"
     | "/people"
+    | "/customers"
+    | "/loyalty"
     | "/roles"
     | "/audit"
     | "/settings";
@@ -121,6 +123,18 @@ export const NAV: readonly NavItem[] = [
     href: "/pricing",
     label: "Pricing",
     keywords: ["prices", "price list", "tax", "promotions", "discounts", "coupons", "fees"],
+    primary: false,
+  },
+  {
+    href: "/customers",
+    label: "Customers",
+    keywords: ["crm", "loyalty card", "members", "clients", "phone", "duplicates", "merge"],
+    primary: false,
+  },
+  {
+    href: "/loyalty",
+    label: "Loyalty",
+    keywords: ["points", "rewards", "tiers", "redemptions", "flagged"],
     primary: false,
   },
   {

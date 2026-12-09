@@ -576,7 +576,7 @@ export function buildLineQty(
 export function actionErrorText(err: unknown, fallback: string): string {
   if (err instanceof ApiError) {
     if (err.status === 404) return "You may not do this, or it is already gone.";
-    if (err.status === 409)
+    if (err.status === 409 || err.status === 412)
       return "This changed while you were looking. It has been reloaded. Check it and try again.";
     if (err.status === 422) return err.problem.detail ?? "Check the highlighted fields.";
     return err.message;
