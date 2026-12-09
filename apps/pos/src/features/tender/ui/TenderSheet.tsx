@@ -13,9 +13,11 @@ import {
 import { useState } from "react";
 import { ScrollView, View } from "react-native";
 
+import { PointsPanel } from "../../loyalty/ui/PointsPanel.tsx";
 import { formatMinor } from "../../sell/model/view.ts";
 import { parseMajor, suggestedAmounts } from "../model/tender.ts";
 
+import type { LoyaltyView } from "../../loyalty/model/loyalty.ts";
 import type { TenderState } from "../model/session.ts";
 
 const useStyles = createStyles((t) => ({
@@ -43,6 +45,14 @@ export interface TenderSheetProps {
   readonly onClearCardBlock: () => void;
   readonly onClose: () => void;
   readonly onNewSale: () => void;
+  /** Set only when a customer is attached and loyalty is enabled: shows the Points action. */
+  readonly points?:
+    | {
+        readonly view: LoyaltyView;
+        readonly customerId: string;
+        readonly onRedeem: (amountMinor: number) => void;
+      }
+    | undefined;
 }
 
 const KIND = {
@@ -60,6 +70,7 @@ const KIND = {
 export function TenderSheet(p: TenderSheetProps) {
   const s = useStyles();
   const [entry, setEntry] = useState("");
+  const [pointsOpen, setPointsOpen] = useState(false);
   const { state } = p;
   const owed = state.remainingMinor;
   const money_ = (minor: number) => money(minor, p.currency);
@@ -170,6 +181,31 @@ export function TenderSheet(p: TenderSheetProps) {
           </View>
         ) : (
           <>
+            {p.points === undefined ? null : (
+              <>
+                <Button
+                  label={pointsOpen ? "Hide points" : "Pay with points"}
+                  variant="secondary"
+                  onPress={() => {
+                    setPointsOpen((o) => !o);
+                  }}
+                  disabled={busy}
+                  fullWidth
+                  testID="tender-points-toggle"
+                />
+                {pointsOpen ? (
+                  <PointsPanel
+                    view={p.points.view}
+                    customerId={p.points.customerId}
+                    currency={p.currency}
+                    remainingMinor={owed}
+                    tenders={state.tenders}
+                    locale={p.locale}
+                    onRedeem={p.points.onRedeem}
+                  />
+                ) : null}
+              </>
+            )}
             <View style={s.row}>
               {suggestedAmounts(owed, p.currency).map((a, i) => (
                 <Chip

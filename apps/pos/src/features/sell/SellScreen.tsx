@@ -11,6 +11,8 @@ import { reportError } from "../../runtime/report.ts";
 import { SyncChip } from "../../ui/chrome.tsx";
 import { useController } from "../../ui/context.tsx";
 import { useAppSelector } from "../../ui/hooks.ts";
+import { customerLabel } from "../customers/model/attach.ts";
+import { CustomerSheet } from "../customers/ui/CustomerSheet.tsx";
 import { DevicesSheet } from "../devices/DevicesSheet.tsx";
 import { displayStateFor } from "../devices/model/display-state.ts";
 import { OperationsSheet } from "../operations/OperationsSheet.tsx";
@@ -29,6 +31,8 @@ import { useWedgeScanner } from "./useWedge.ts";
 
 import type { EditResult, ParkedSale } from "./model/sell-model.ts";
 import type { PosStore } from "../../state/store.ts";
+import type { RecentCustomer } from "../customers/model/attach.ts";
+import type { LoyaltyView } from "../loyalty/model/loyalty.ts";
 import type { OverridePort } from "../overrides/port.ts";
 import type { QuickItem, SellTotals, SellViewProps } from "./ui/types.ts";
 import type { TenderSession, TenderState } from "../tender/model/session.ts";
@@ -104,6 +108,15 @@ export function SellScreen({
   const [devicesOpen, setDevicesOpen] = useState(false);
   const desktop = useMemo(() => getDesktop(), []);
   const [parkedOpen, setParkedOpen] = useState(false);
+  const [customerOpen, setCustomerOpen] = useState(false);
+  const customerId = useAppSelector((st) => st.cart.customerId);
+  const [customerInfo, setCustomerInfo] = useState<{
+    id: string;
+    name: string;
+    loyalty?: LoyaltyView;
+  }>();
+  // Only the info for the customer currently on the cart counts; a stale entry for another id is ignored.
+  const info = customerInfo?.id === customerId ? customerInfo : undefined;
   const [parked, setParked] = useState<ParkedSale[]>([]);
   const [parkedAt, setParkedAt] = useState(0);
   const searchSeq = useRef(0);
@@ -125,6 +138,25 @@ export function SellScreen({
     });
     (next === null ? desktop.display.clear() : desktop.display.show(next)).catch(reportError);
   }, [desktop, pricing, tenderState]);
+
+  // The attached customer's label and loyalty view, read from local data once per attach (not per line): no network.
+  useEffect(() => {
+    if (customerId === null) return;
+    let live = true;
+    Promise.all([controller.customers.recent(), controller.customers.loyalty(customerId)])
+      .then(([recents, loyalty]) => {
+        if (live)
+          setCustomerInfo({
+            id: customerId,
+            name: customerLabel(customerId, recents),
+            ...(loyalty === undefined ? {} : { loyalty }),
+          });
+      })
+      .catch(reportError);
+    return () => {
+      live = false;
+    };
+  }, [controller, customerId]);
 
   const say = useCallback(
     (message: string, tone: "info" | "danger" | "success" = "info") => {
@@ -182,6 +214,7 @@ export function SellScreen({
           } else if (r.type === "no_price")
             say(`${r.name} has no price on this terminal.`, "danger");
           else if (r.type === "not_ready") say("Prices are still downloading.", "info");
+          else if (r.type === "customer") say("Customer attached.", "success");
         })
         .catch(reportError);
     },
@@ -195,6 +228,7 @@ export function SellScreen({
       !opsOpen &&
       !devicesOpen &&
       !parkedOpen &&
+      !customerOpen &&
       tender === undefined,
   );
 
@@ -326,8 +360,15 @@ export function SellScreen({
         .catch(reportError);
     },
     onCustomer: () => {
-      say("Customers arrive in a later update.", "info");
+      setCustomerOpen(true);
     },
+    customer:
+      info === undefined
+        ? undefined
+        : {
+            name: info.name,
+            ...(info.loyalty?.enabled === true ? { points: info.loyalty.balance } : {}),
+          },
     onPay: pay,
     onScan: () => {
       say("Camera scanning is not available on this device. Use the scanner or search.", "info");
@@ -453,6 +494,29 @@ export function SellScreen({
           currency={sell.currency ?? "USD"}
           locale={locale}
           cardAvailable={devices.adapter !== undefined}
+          points={
+            customerId === null || info?.loyalty?.enabled !== true
+              ? undefined
+              : {
+                  view: info.loyalty,
+                  customerId,
+                  onRedeem: (amountMinor) => {
+                    // Re-check the cap against live session state: a double tap can beat the re-render.
+                    // Points per tender round up, matching readLoyalty, so a part-point tender never undercounts.
+                    const view = info.loyalty;
+                    if (view === undefined) return;
+                    const pv = view.pointValueMinor;
+                    const used = tender.session
+                      .state()
+                      .tenders.reduce(
+                        (n, t) => (t.kind === "loyalty" ? n + Math.ceil(t.amountMinor / pv) : n),
+                        0,
+                      );
+                    if (used + Math.ceil(amountMinor / pv) > view.capPoints) return;
+                    tender.session.addLoyalty(amountMinor).catch(reportError);
+                  },
+                }
+          }
           onCash={(m) => {
             tender.session.addCash(m).catch(reportError);
           }}
@@ -484,6 +548,25 @@ export function SellScreen({
           }}
         />
       )}
+
+      <CustomerSheet
+        visible={customerOpen}
+        customers={controller.customers}
+        attachedLabel={info?.name}
+        onAttach={(c: RecentCustomer) => {
+          model?.setCustomer(c.id);
+          controller.customers.remember(c).catch(reportError);
+          setCustomerOpen(false);
+          say(`${c.displayName} attached.`, "success");
+        }}
+        onDetach={() => {
+          model?.setCustomer(null);
+          say("Customer detached.", "info");
+        }}
+        onClose={() => {
+          setCustomerOpen(false);
+        }}
+      />
 
       {desktop === undefined ? null : (
         <DevicesSheet

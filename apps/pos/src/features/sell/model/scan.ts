@@ -1,5 +1,7 @@
 import { decode } from "@wise-biz/barcode";
 
+import { parseCardCode } from "../../loyalty/model/loyalty.ts";
+
 import { fromQty4 } from "./qty.ts";
 
 import type { CustomRule } from "@wise-biz/barcode";
@@ -15,6 +17,8 @@ export type ScanResult =
       /** A GS1 code can carry the batch; the cart keeps it for inventory (P1-10). */
       readonly batch?: string;
     }
+  /** A loyalty card (`WBC1:<id>`): attaches the customer, never looked up as a product. */
+  | { readonly type: "customer"; readonly customerId: string }
   | { readonly type: "unknown"; readonly code: string };
 
 export interface ScanDeps {
@@ -28,6 +32,8 @@ export interface ScanDeps {
  * budget on a low-end phone, so it only reads the in-memory map.
  */
 export function resolveScan(raw: string, deps: ScanDeps): ScanResult {
+  const customerId = parseCardCode(raw);
+  if (customerId !== undefined) return { type: "customer", customerId };
   const d = decode(raw, deps.rules);
   const unknown = { type: "unknown", code: raw.trim() } as const;
   if (d === undefined) return unknown;

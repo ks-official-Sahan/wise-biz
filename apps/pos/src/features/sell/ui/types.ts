@@ -40,6 +40,8 @@ export interface SellViewProps {
   readonly onRemove: (lineId: string) => void;
   readonly onPark: () => void;
   readonly onCustomer: () => void;
+  /** The customer on this sale: name, and loyalty balance when loyalty is on. Undefined for none. */
+  readonly customer?: { readonly name: string; readonly points?: number } | undefined;
   readonly onPay: () => void;
   readonly onScan: () => void;
   /** Phone only: opens the product grid as a sheet. */

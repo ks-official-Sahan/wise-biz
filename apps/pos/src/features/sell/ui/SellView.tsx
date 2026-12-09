@@ -61,6 +61,7 @@ const useStyles = createStyles((t) => ({
   lineBody: { flex: 1, gap: t.space[1] },
   totals: { padding: t.space[4], gap: t.space[2] },
   totalRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+  customerRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
   payBar: {
     padding: t.space[4],
     gap: t.space[2],
@@ -259,6 +260,14 @@ function CartPane(p: SellViewProps) {
         </View>
       </View>
       <View style={s.payBar}>
+        {p.customer === undefined ? null : (
+          <View style={s.customerRow} testID="sell-customer">
+            <Text tone="muted">{p.customer.name}</Text>
+            {p.customer.points === undefined ? null : (
+              <Text tone="muted">{`${String(p.customer.points)} points`}</Text>
+            )}
+          </View>
+        )}
         <View style={s.totalRow}>
           <Text variant="heading">Total</Text>
           <MoneyText
@@ -277,7 +286,7 @@ function CartPane(p: SellViewProps) {
           />
           <IconButton
             icon={IconUser}
-            accessibilityLabel="Attach customer"
+            accessibilityLabel={p.customer === undefined ? "Attach customer" : "Change customer"}
             onPress={p.onCustomer}
             variant="secondary"
           />

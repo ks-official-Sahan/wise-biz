@@ -39,6 +39,7 @@ export interface SellModelDeps {
 
 export type AddResult =
   | { readonly type: "added"; readonly lineId: string }
+  | { readonly type: "customer"; readonly customerId: string }
   | { readonly type: "unknown"; readonly code: string }
   | { readonly type: "no_price"; readonly name: string }
   | { readonly type: "not_ready" };
@@ -189,6 +190,10 @@ export function createSellModel(deps: SellModelDeps) {
         ...(deps.rules === undefined ? {} : { rules: deps.rules }),
       });
       if (r.type === "unknown") return r;
+      if (r.type === "customer") {
+        store.dispatch(cartSlice.actions.customerSet(r.customerId));
+        return r;
+      }
       const out = await addVariant(r.variantId, r.qty, {
         ...(r.priceOverrideMinor === undefined ? {} : { priceOverrideMinor: r.priceOverrideMinor }),
       });

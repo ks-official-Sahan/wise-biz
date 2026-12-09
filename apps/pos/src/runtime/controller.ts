@@ -3,6 +3,13 @@ import { createSyncClient, fetchOpenStream, openLocalDb } from "@wise-biz/sync";
 import { gunzipSync } from "fflate";
 
 import {
+  lookupCustomer,
+  quickCreate,
+  recentCustomers,
+  rememberCustomer,
+} from "../features/customers/model/attach.ts";
+import { readLoyalty } from "../features/loyalty/model/loyalty.ts";
+import {
   createKeyStore,
   createPullTransport,
   createPushTransport,
@@ -329,6 +336,34 @@ export function createController(deps: ControllerDeps) {
         branchId,
         transaction: client.transaction.bind(client),
       };
+    },
+    /**
+     * Customer attach for the till. `lookup` is the only call that uses the network and it fails soft; the rest run
+     * against the local database. Before sync has started they are inert (no recents, no loyalty view).
+     */
+    customers: {
+      lookup: (q: { phone?: string; email?: string }) => {
+        const s = signed;
+        return lookupCustomer(
+          s === undefined ? undefined : (body) => s("POST", "/v1/customers/lookup", { body }),
+          q,
+        ).then(async (r) => {
+          if (r.ok && client !== undefined) await rememberCustomer(client.db, r.customer);
+          return r;
+        });
+      },
+      quickCreate: (input: { displayName: string; phone?: string; email?: string }) => {
+        if (client === undefined) return Promise.reject(new Error("terminal is not ready"));
+        return quickCreate({ transaction: client.transaction.bind(client), newId: uuidv7 }, input);
+      },
+      recent: () => (client === undefined ? Promise.resolve([]) : recentCustomers(client.db)),
+      /** Remember a customer attached by card scan or pick, so it shows by name next time. */
+      remember: (c: { id: string; displayName: string }) =>
+        client === undefined ? Promise.resolve() : rememberCustomer(client.db, c),
+      loyalty: (customerId: string) =>
+        client === undefined
+          ? Promise.resolve(undefined)
+          : readLoyalty(client.db, customerId, clock.now()),
     },
     nudge: (): void => {
       client?.nudge();
