@@ -16,6 +16,8 @@ import { CustomerSheet } from "../customers/ui/CustomerSheet.tsx";
 import { DevicesSheet } from "../devices/DevicesSheet.tsx";
 import { displayStateFor } from "../devices/model/display-state.ts";
 import { OperationsSheet } from "../operations/OperationsSheet.tsx";
+import { OrderQueueSheet } from "../orders/ui/OrderQueueSheet.tsx";
+import { QuoteSheet } from "../orders/ui/QuoteSheet.tsx";
 import { OverrideSheet } from "../overrides/OverrideSheet.tsx";
 import { unavailableOverridePort } from "../overrides/port.ts";
 import { commitSale, loadLocations } from "../tender/model/commit.ts";
@@ -25,11 +27,12 @@ import { createTenderSession } from "../tender/model/session.ts";
 import { TenderSheet } from "../tender/ui/TenderSheet.tsx";
 
 import { toQty4 } from "./model/qty.ts";
+import { permissionsOf } from "./model/rules.ts";
 import { Catalog, SellView } from "./ui/SellView.tsx";
 import { useSell } from "./useSell.ts";
 import { useWedgeScanner } from "./useWedge.ts";
 
-import type { EditResult, ParkedSale } from "./model/sell-model.ts";
+import type { EditResult, ParkedSale, QuoteLoad } from "./model/sell-model.ts";
 import type { PosStore } from "../../state/store.ts";
 import type { RecentCustomer } from "../customers/model/attach.ts";
 import type { LoyaltyView } from "../loyalty/model/loyalty.ts";
@@ -109,6 +112,11 @@ export function SellScreen({
   const desktop = useMemo(() => getDesktop(), []);
   const [parkedOpen, setParkedOpen] = useState(false);
   const [customerOpen, setCustomerOpen] = useState(false);
+  const [ordersOpen, setOrdersOpen] = useState(false);
+  const [quoteOpen, setQuoteOpen] = useState(false);
+  const canFulfil = useAppSelector((st) =>
+    permissionsOf(st.session.operator?.permissions).has("orders:fulfil"),
+  );
   const customerId = useAppSelector((st) => st.cart.customerId);
   const [customerInfo, setCustomerInfo] = useState<{
     id: string;
@@ -229,6 +237,8 @@ export function SellScreen({
       !devicesOpen &&
       !parkedOpen &&
       !customerOpen &&
+      !ordersOpen &&
+      !quoteOpen &&
       tender === undefined,
   );
 
@@ -252,7 +262,7 @@ export function SellScreen({
       const l = st.cart.entities[i];
       return l === undefined ? [] : [l];
     });
-    const { customerId, approvals, note } = st.cart;
+    const { customerId, approvals, note, quoteId } = st.cart;
     const operator = st.session.operator?.userId ?? "";
     const saleId = uuidv7();
     loadLocations(deps.db)
@@ -284,7 +294,7 @@ export function SellScreen({
                 locationOf: locations.locationOf,
                 operatorId: operator,
               },
-              { pricing, cart: lines, tenders, customerId, approvals, saleId: id },
+              { pricing, cart: lines, tenders, customerId, approvals, saleId: id, quoteId },
             ),
           print:
             printer === undefined
@@ -410,6 +420,22 @@ export function SellScreen({
               testID="devices"
             />
           )}
+          <Button
+            label="Orders"
+            variant="ghost"
+            onPress={() => {
+              setOrdersOpen(true);
+            }}
+            testID="orders"
+          />
+          <Button
+            label="Quote #"
+            variant="ghost"
+            onPress={() => {
+              setQuoteOpen(true);
+            }}
+            testID="quote"
+          />
           <Button
             label="Till"
             variant="ghost"
@@ -548,6 +574,36 @@ export function SellScreen({
           }}
         />
       )}
+
+      <OrderQueueSheet
+        visible={ordersOpen}
+        orders={controller.orders}
+        operatorId={operatorId}
+        canFulfil={canFulfil}
+        locale={locale}
+        onChanged={(message) => {
+          say(message, "success");
+        }}
+        onClose={() => {
+          setOrdersOpen(false);
+        }}
+      />
+
+      <QuoteSheet
+        visible={quoteOpen}
+        orders={controller.orders}
+        onLoad={(q) =>
+          model === undefined
+            ? Promise.resolve<QuoteLoad>({ type: "not_ready" })
+            : model.loadQuote(q).then((r) => {
+                if (r.type === "loaded") say("Quote loaded at quoted prices.", "success");
+                return r;
+              })
+        }
+        onClose={() => {
+          setQuoteOpen(false);
+        }}
+      />
 
       <CustomerSheet
         visible={customerOpen}

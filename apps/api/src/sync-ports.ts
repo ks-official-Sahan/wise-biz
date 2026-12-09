@@ -13,11 +13,14 @@ import {
 import { salesPorts } from "./sales-ports.ts";
 
 import type { createCustomers } from "@wise-biz/module-customers";
+import type { createOrders } from "@wise-biz/module-orders";
 import type { OnSyncMetric, SyncPorts } from "@wise-biz/module-sync";
 import type { ObjectStore } from "@wise-biz/storage";
 
 /** The customers module's terminal entry point (the same instance that serves its routes). */
 export type CustomersTerminal = Pick<ReturnType<typeof createCustomers>, "createFromTerminal">;
+/** The orders module's terminal entry points (advance, complete, redeem quote). */
+export type OrdersTerminal = ReturnType<typeof createOrders>["terminal"];
 
 /**
  * Sync verifies a terminal's signed commands and hands each to the module that owns it. Wired here so sync never
@@ -26,6 +29,7 @@ export type CustomersTerminal = Pick<ReturnType<typeof createCustomers>, "create
 export const createSyncPorts = (
   store: ObjectStore,
   customers: CustomersTerminal,
+  orders: OrdersTerminal,
   onMetric?: OnSyncMetric,
 ): SyncPorts => ({
   ...(onMetric === undefined ? {} : { onMetric }),
@@ -39,6 +43,9 @@ export const createSyncPorts = (
     cash_movement: (tx, t, cmd) => cashMovement(tx, salesPorts, t, cmd),
     record_override: (tx, t, cmd) => recordOverride(tx, salesPorts, t, cmd),
     create_customer: (tx, t, cmd) => customers.createFromTerminal(tx, t, cmd),
+    advance_order: (tx, t, cmd) => orders.advance(tx, t, cmd),
+    complete_order: (tx, t, cmd) => orders.complete(tx, t, cmd),
+    redeem_quote: (tx, t, cmd) => orders.redeemQuote(tx, t, cmd),
   },
   deviceKey: devicePublicKey,
   quarantine: quarantineDevice,

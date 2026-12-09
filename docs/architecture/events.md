@@ -88,6 +88,7 @@ Keyed by `tenantId` so a quote's events and the order it became stay in order. I
 |---|---|
 | `orders.quote.created` | A quote was priced and saved (`totalMinor`, `validUntil`) |
 | `orders.quote.converted` | A sent or accepted quote became an order at its frozen prices |
+| `orders.quote.redeemed` | The till sold a sent or accepted quote (`saleId`); the quote is converted (P2-06d) |
 | `orders.order.created` | An order was created (channel, kind, fulfilment, branch, location, total) |
 | `orders.order.status_changed` | confirm, advance (picking, packed, ready), or a hold expiry moved the order |
 | `orders.order.completed` | A paid, ready order completed; its stock hold was committed (stock out) |

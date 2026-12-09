@@ -107,9 +107,15 @@ function signed(type: string, body: Record<string, unknown>): RawCommand {
   return { type, body: { ...body, meta } };
 }
 const deps = () => ({
-  ...createSyncPorts(createMemoryStore(), {
-    createFromTerminal: () => Promise.reject(new Error("customers not wired")),
-  }),
+  ...createSyncPorts(
+    createMemoryStore(),
+    { createFromTerminal: () => Promise.reject(new Error("customers not wired")) },
+    {
+      advance: () => Promise.reject(new Error("orders not wired")),
+      complete: () => Promise.reject(new Error("orders not wired")),
+      redeemQuote: () => Promise.reject(new Error("orders not wired")),
+    },
+  ),
   pool,
   clock: { now: () => Date.now() },
   ids: { uuidv7 },

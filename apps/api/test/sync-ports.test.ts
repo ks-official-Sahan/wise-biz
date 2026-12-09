@@ -20,10 +20,15 @@ vi.mock("@wise-biz/module-sales", () => sales);
 
 const store = {} as ObjectStore;
 const customers = { createFromTerminal: vi.fn(() => "createCustomer") } as never;
+const orders = {
+  advance: vi.fn(() => "advance"),
+  complete: vi.fn(() => "complete"),
+  redeemQuote: vi.fn(() => "redeemQuote"),
+} as never;
 
 describe("createSyncPorts", () => {
   it("hands each signed command type to the sales function of the same name", () => {
-    const ports = createSyncPorts(store, customers);
+    const ports = createSyncPorts(store, customers, orders);
     const tx = {} as never;
     const cmd = {} as never;
     for (const [type, fn] of [
@@ -47,7 +52,7 @@ describe("createSyncPorts", () => {
   });
 
   it("hands create_customer to the customers module's terminal entry", () => {
-    const ports = createSyncPorts(store, customers);
+    const ports = createSyncPorts(store, customers, orders);
     const tx = {} as never;
     const cmd = {} as never;
     const handler = ports.handlers.create_customer as unknown as (
@@ -58,16 +63,34 @@ describe("createSyncPorts", () => {
     expect(handler(tx, "tenant", cmd)).toBe("createCustomer");
   });
 
+  it("hands advance_order, complete_order and redeem_quote to the orders module's terminal entries", () => {
+    const ports = createSyncPorts(store, customers, orders);
+    const tx = {} as never;
+    const cmd = {} as never;
+    for (const [type, fn] of [
+      ["advance_order", "advance"],
+      ["complete_order", "complete"],
+      ["redeem_quote", "redeemQuote"],
+    ] as const) {
+      const handler = ports.handlers[type] as unknown as (
+        a: unknown,
+        b: string,
+        c: unknown,
+      ) => unknown;
+      expect(handler(tx, "tenant", cmd)).toBe(fn);
+    }
+  });
+
   it("passes the store and the metric hook through, and omits an absent hook", () => {
     const onMetric = vi.fn();
-    expect(createSyncPorts(store, customers, onMetric).onMetric).toBe(onMetric);
-    expect(createSyncPorts(store, customers).store).toBe(store);
-    expect("onMetric" in createSyncPorts(store, customers)).toBe(false);
+    expect(createSyncPorts(store, customers, orders, onMetric).onMetric).toBe(onMetric);
+    expect(createSyncPorts(store, customers, orders).store).toBe(store);
+    expect("onMetric" in createSyncPorts(store, customers, orders)).toBe(false);
   });
 
   it("lists a branch's locations with one tenant-scoped query", async () => {
     const query = vi.fn(() => Promise.resolve({ rows: [{ id: "l1" }, { id: "l2" }] }));
-    const ports = createSyncPorts(store, customers);
+    const ports = createSyncPorts(store, customers, orders);
     const ids = await ports.branchLocations({ query } as never, "tenant", "branch");
     expect(ids).toEqual(["l1", "l2"]);
     expect(query).toHaveBeenCalledWith(

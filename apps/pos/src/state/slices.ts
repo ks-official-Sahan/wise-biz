@@ -129,6 +129,8 @@ export interface CartLine {
   /** Manual price per base unit, set only through an approved override or a price-label scan. */
   readonly priceOverrideMinor?: number;
   readonly note?: string;
+  /** The quote this line was loaded from (its price is the quoted price): carried into the sale line's detail. */
+  readonly quoteId?: string;
 }
 
 /** A supervisor's approval of one action, kept with the cart so the sale command can carry it. */
@@ -148,6 +150,8 @@ export interface CartExtras {
   customerId: string | null;
   note: string | null;
   approvals: Approval[];
+  /** The quote loaded into this sale; the sale redeems it once committed. One quote per sale. */
+  quoteId: string | null;
 }
 
 /** Normalized: lines by id plus their order. Totals come from the pricing engine, never from this state. */
@@ -157,6 +161,7 @@ export const cartSlice = createSlice({
     customerId: null,
     note: null,
     approvals: [],
+    quoteId: null,
   }),
   reducers: {
     /** Adds a line, or adds to the quantity of the line already holding that variant (same SKU merges). */
@@ -164,7 +169,8 @@ export const cartSlice = createSlice({
       const same = Object.values(state.entities).find(
         (l) =>
           l.variantId === a.payload.variantId &&
-          l.priceOverrideMinor === a.payload.priceOverrideMinor,
+          l.priceOverrideMinor === a.payload.priceOverrideMinor &&
+          l.quoteId === a.payload.quoteId,
       );
       if (same === undefined) {
         cartAdapter.addOne(state, a.payload);
@@ -187,6 +193,7 @@ export const cartSlice = createSlice({
         state.customerId = null;
         state.note = null;
         state.approvals = [];
+        state.quoteId = null;
       }
     },
     lineRemoved(state, a: PayloadAction<string>) {
@@ -201,6 +208,9 @@ export const cartSlice = createSlice({
     approvalRecorded(state, a: PayloadAction<Approval>) {
       state.approvals.push(a.payload);
     },
+    quoteSet(state, a: PayloadAction<string>) {
+      state.quoteId = a.payload;
+    },
     /** Replaces the whole cart (resume of a parked sale). */
     restored(
       state,
@@ -209,18 +219,22 @@ export const cartSlice = createSlice({
         customerId: string | null;
         note: string | null;
         approvals: Approval[];
+        /** Absent in drafts saved before quotes existed. */
+        quoteId?: string | null;
       }>,
     ) {
       cartAdapter.setAll(state, a.payload.lines);
       state.customerId = a.payload.customerId;
       state.note = a.payload.note;
       state.approvals = a.payload.approvals;
+      state.quoteId = a.payload.quoteId ?? null;
     },
     cleared(state) {
       cartAdapter.removeAll(state);
       state.customerId = null;
       state.note = null;
       state.approvals = [];
+      state.quoteId = null;
     },
   },
 });

@@ -91,9 +91,16 @@ export interface DocsPort {
   ): Promise<ReadonlyMap<string, string>>;
 }
 
+/** Operator checks for commands from the till (sync verifies the signature; the operator is a user, so tenancy decides). */
+export interface OperatorPort {
+  /** False for an unknown or inactive membership. A conditional grant never counts (it cannot be checked offline). */
+  can(tx: TxHandle, tenantId: string, userId: string, permission: string): Promise<boolean>;
+}
+
 export interface OrdersDeps {
   readonly inventory: InventoryPort;
   readonly pricing: PricingPort;
   readonly refs: RefsPort;
   readonly docs: DocsPort;
+  readonly operators: OperatorPort;
 }

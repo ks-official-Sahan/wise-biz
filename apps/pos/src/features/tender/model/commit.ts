@@ -28,6 +28,8 @@ export interface CommitInput {
   readonly approvals: readonly Approval[];
   /** Fixed by the tender session, so a retry after a failed save writes the same sale and a card charge can be tied to it. */
   readonly saleId?: string;
+  /** The quote this sale redeems: `redeem_quote` is queued right after `complete_sale`, in the same transaction. */
+  readonly quoteId?: string | null;
 }
 
 export interface CommittedSale {
@@ -99,6 +101,13 @@ export async function commitSale(deps: CommitDeps, input: CommitInput): Promise<
       newId: deps.newId,
     });
     await tx.enqueue("complete_sale", command);
+    if (input.quoteId) {
+      await tx.enqueue("redeem_quote", {
+        quoteId: input.quoteId,
+        saleId,
+        operatorId: deps.operatorId,
+      });
+    }
     await tx.run(
       "INSERT INTO local_sales (id, shift_id, sale_no, completed_at, body) VALUES (?, ?, ?, ?, ?)",
       [

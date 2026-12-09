@@ -10,6 +10,12 @@ import {
 } from "../features/customers/model/attach.ts";
 import { readLoyalty } from "../features/loyalty/model/loyalty.ts";
 import {
+  advanceOrder,
+  completeOrder,
+  loadQueue,
+  lookupQuote,
+} from "../features/orders/model/orders.ts";
+import {
   createKeyStore,
   createPullTransport,
   createPushTransport,
@@ -364,6 +370,28 @@ export function createController(deps: ControllerDeps) {
         client === undefined
           ? Promise.resolve(undefined)
           : readLoyalty(client.db, customerId, clock.now()),
+    },
+    /**
+     * Order queue and quote lookup are the only online calls of the orders feature and fail soft. The two steps are
+     * queued commands: they write to the local outbox and sync when the terminal is online.
+     */
+    orders: {
+      queue: () => {
+        const s = signed;
+        return loadQueue(s === undefined ? undefined : (path) => s("GET", path));
+      },
+      quote: (no: string) => {
+        const s = signed;
+        return lookupQuote(s === undefined ? undefined : (path) => s("GET", path), no);
+      },
+      advance: (input: Parameters<typeof advanceOrder>[1]) =>
+        client === undefined
+          ? Promise.reject(new Error("terminal is not ready"))
+          : advanceOrder({ transaction: client.transaction.bind(client) }, input),
+      complete: (input: Parameters<typeof completeOrder>[1]) =>
+        client === undefined
+          ? Promise.reject(new Error("terminal is not ready"))
+          : completeOrder({ transaction: client.transaction.bind(client) }, input),
     },
     nudge: (): void => {
       client?.nudge();

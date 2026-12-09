@@ -5,7 +5,7 @@ import { createDevicesModule } from "@wise-biz/module-devices";
 import { batchSalePrices, createInventoryModule } from "@wise-biz/module-inventory";
 import { createLoyaltyModule } from "@wise-biz/module-loyalty";
 import { notificationsModule } from "@wise-biz/module-notifications";
-import { createOrdersModule } from "@wise-biz/module-orders";
+import { createOrders } from "@wise-biz/module-orders";
 import { createPricingModule } from "@wise-biz/module-pricing";
 import { createProcurementModule } from "@wise-biz/module-procurement";
 import { createReportingModule } from "@wise-biz/module-reporting";
@@ -53,6 +53,8 @@ export function createModules(
   syncMetric?: OnSyncMetric,
 ): readonly WbModule[] {
   // Customers is built first: its terminal quick-create (a sync command) shares the module's key cache.
+  // Orders is built before sync: its terminal commands (advance, complete, redeem) go through sync push.
+  const ordersModule = createOrders(ordersPorts);
   const customersModule = createCustomers({
     keyWrapper: envKeyWrapper(customers.kek),
     refs: { tenantCountry },
@@ -72,7 +74,11 @@ export function createModules(
     // Commands arrive through sync (P1-06), which applies them with salesPorts (sales-ports.ts).
     createSalesModule(),
     // Terminals push signed command batches here; each command goes to its owning module through syncPorts.
-    createSyncModule(createSyncPorts(store, customersModule, syncMetric), {}, realtime),
+    createSyncModule(
+      createSyncPorts(store, customersModule, ordersModule.terminal, syncMetric),
+      {},
+      realtime,
+    ),
     createSearchModule(),
     // Public digital receipts (/r/:code); the sale-to-link consumer runs in apps/workers.
     shortlinksModule,
@@ -93,7 +99,7 @@ export function createModules(
     // Points ledger, tiers, rewards and redemptions; earning runs in apps/workers (P2-05b).
     createLoyaltyModule(),
     // Quotes, orders and layaway; stock holds via inventory reservations; expiry sweep in apps/workers (P2-06a).
-    createOrdersModule(ordersPorts),
+    ordersModule.module,
     templateModule,
   ];
 }

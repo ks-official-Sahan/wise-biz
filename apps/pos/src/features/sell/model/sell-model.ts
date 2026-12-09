@@ -54,6 +54,27 @@ export type EditResult =
       readonly nextQty?: string;
     };
 
+/** A quote as the till uses it: the quoted unit prices are the sale's prices (overrides), so the sale matches the quote. */
+export interface QuoteForSale {
+  readonly id: string;
+  readonly currency: string;
+  readonly lines: readonly {
+    readonly variantId: string;
+    readonly qty: string | number;
+    readonly unitPriceMinor: number;
+    readonly name: string;
+  }[];
+}
+
+export type QuoteLoad =
+  | { readonly type: "loaded"; readonly lines: number }
+  | { readonly type: "not_ready" }
+  | { readonly type: "already_loaded" }
+  | { readonly type: "currency" }
+  | { readonly type: "empty" }
+  | { readonly type: "unknown_variant"; readonly name: string }
+  | { readonly type: "bad_qty"; readonly name: string };
+
 export interface ParkedSale {
   readonly id: string;
   readonly operatorId: string;
@@ -67,6 +88,7 @@ interface DraftBody {
   readonly customerId: string | null;
   readonly note: string | null;
   readonly approvals: Approval[];
+  readonly quoteId?: string | null;
 }
 
 /**
@@ -89,7 +111,7 @@ export function createSellModel(deps: SellModelDeps) {
   async function addVariant(
     variantId: string,
     qty: string,
-    extra: { priceOverrideMinor?: number } = {},
+    extra: { priceOverrideMinor?: number; quoteId?: string } = {},
   ): Promise<AddResult> {
     if (ctx.current === undefined || disposed) return { type: "not_ready" };
     const v = await ctx.variant(variantId);
@@ -113,6 +135,7 @@ export function createSellModel(deps: SellModelDeps) {
         ...(extra.priceOverrideMinor === undefined
           ? {}
           : { priceOverrideMinor: extra.priceOverrideMinor }),
+        ...(extra.quoteId === undefined ? {} : { quoteId: extra.quoteId }),
       }),
     );
     scheduleDraft();
@@ -137,6 +160,7 @@ export function createSellModel(deps: SellModelDeps) {
       customerId: c.customerId,
       note: c.note,
       approvals: c.approvals,
+      quoteId: c.quoteId,
     };
   };
 
@@ -203,6 +227,33 @@ export function createSellModel(deps: SellModelDeps) {
 
     addVariant,
     search: (text: string) => deps.indexes.search(text, 20),
+
+    /**
+     * Puts a quote's lines on the cart at the quoted prices and records the quote id for redemption. Every variant must
+     * be known locally before anything is added, so a quote never lands half-loaded. No network.
+     */
+    async loadQuote(q: QuoteForSale): Promise<QuoteLoad> {
+      const c = ctx.current;
+      if (c === undefined || disposed) return { type: "not_ready" };
+      if (store.getState().cart.quoteId !== null) return { type: "already_loaded" };
+      if (q.currency !== c.currency) return { type: "currency" };
+      if (q.lines.length === 0) return { type: "empty" };
+      for (const l of q.lines) {
+        if (toQty4(String(l.qty)) === undefined) return { type: "bad_qty", name: l.name };
+        if ((await ctx.variant(l.variantId)) === undefined)
+          return { type: "unknown_variant", name: l.name };
+      }
+      for (const l of q.lines) {
+        const r = await addVariant(l.variantId, String(l.qty), {
+          priceOverrideMinor: l.unitPriceMinor,
+          quoteId: q.id,
+        });
+        if (r.type !== "added") return { type: "not_ready" };
+      }
+      if (isDisposed()) return { type: "not_ready" };
+      store.dispatch(cartSlice.actions.quoteSet(q.id));
+      return { type: "loaded", lines: q.lines.length };
+    },
 
     /** The first products by id (until per-terminal quick-key layouts are synced). */
     async favorites(limit: number): Promise<{ variantId: string; name: string; sku: string }[]> {

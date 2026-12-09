@@ -5,6 +5,7 @@ import {
   authorize,
   permits,
   requireTenant,
+  requireTerminal,
   runCommand,
 } from "@wise-biz/module-kit";
 
@@ -28,6 +29,7 @@ import {
 } from "./application/quotes.ts";
 import { getSettings, putSettingsCommand } from "./application/settings.ts";
 import { parseIfMatch } from "./application/shared.ts";
+import { terminalQueue, terminalQuoteByNo } from "./application/terminal.ts";
 import { renderQuotePdf } from "./pdf.ts";
 import {
   AdvanceSchema,
@@ -43,9 +45,12 @@ import {
   PatchQuoteSchema,
   PaymentSchema,
   QuoteListQuery,
+  QuoteNoParam,
   QuotePageSchema,
   QuoteSchema,
   SettingsSchema,
+  TerminalQueueSchema,
+  TerminalQuoteSchema,
 } from "./schemas.ts";
 
 import type { OrdersDeps } from "./port.ts";
@@ -65,6 +70,11 @@ const needs =
 const read = needs("orders:read");
 const write = needs("orders:write");
 const fulfil = needs("orders:fulfil");
+/** A signed request from an active terminal, before validation (a user session has no device: 401). */
+const terminal: MiddlewareHandler<AppEnv> = async (c, next) => {
+  requireTerminal(c);
+  await next();
+};
 
 const json = <T>(schema: T) => ({ content: { "application/json": { schema } } });
 const body = <T>(schema: T) => ({ body: { required: true, ...json(schema) } });
@@ -92,6 +102,26 @@ const act = <S extends ZodType, R extends RouteConfig["responses"]>(
   });
 
 const routes = {
+  terminalQueue: createRoute({
+    method: "get",
+    path: `${base}/terminal/queue`,
+    tags,
+    summary:
+      "The signed terminal's branch: open orders (confirmed, picking, packed, ready) with lines",
+    middleware: terminal,
+    request: {},
+    responses: ok(TerminalQueueSchema),
+  }),
+  terminalQuote: createRoute({
+    method: "get",
+    path: `${base}/terminal/quotes/by-no/{no}`,
+    tags,
+    summary:
+      "A sent or accepted, unexpired quote of the signed terminal's branch by number, with frozen lines",
+    middleware: terminal,
+    request: { params: QuoteNoParam },
+    responses: { ...ok(TerminalQuoteSchema), 404: { description: "Not found" } },
+  }),
   listQuotes: createRoute({
     method: "get",
     path: `${base}/quotes`,
@@ -265,6 +295,24 @@ export function mountRoutes(app: OpenAPIHono<AppEnv>, deps: ModuleDeps, ports: O
     );
   };
 
+  // Signed terminal reads: the device's tenant and branch scope every query; another branch is simply not found.
+  app.openapi(routes.terminalQueue, async (c) => {
+    const d = requireTerminal(c);
+    const tenantId = d.tenantId;
+    const items = await withTenantTx(deps.pool, { tenantId, requestId: c.get("requestId") }, (tx) =>
+      terminalQueue(tx, tenantId, d.branchId, ports.docs),
+    );
+    return c.json(items, 200);
+  });
+  app.openapi(routes.terminalQuote, async (c) => {
+    const d = requireTerminal(c);
+    const { no } = c.req.valid("param");
+    const tenantId = d.tenantId;
+    const q = await withTenantTx(deps.pool, { tenantId, requestId: c.get("requestId") }, (tx) =>
+      terminalQuoteByNo(tx, tenantId, d.branchId, no, new Date(deps.clock.now()), ports.docs),
+    );
+    return c.json(q, 200);
+  });
   app.openapi(routes.listQuotes, async (c) => {
     const q = c.req.valid("query");
     return c.json(await reading(c, (tx, t, now) => listQuotes(tx, t, q, now)), 200);

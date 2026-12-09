@@ -1,12 +1,15 @@
 import {
+  AdvanceOrderCommandSchema,
   CashMovementSchema,
   CloseShiftSchema,
+  CompleteOrderCommandSchema,
   CompleteReturnSchema,
   CompleteSaleSchema,
   CreateCustomerCommandSchema,
   OpenDrawerSchema,
   OpenShiftSchema,
   RecordOverrideSchema,
+  RedeemQuoteCommandSchema,
   VoidSaleSchema,
 } from "@wise-biz/contracts";
 
@@ -24,6 +27,9 @@ export const COMMAND_SCHEMAS = {
   cash_movement: CashMovementSchema,
   record_override: RecordOverrideSchema,
   create_customer: CreateCustomerCommandSchema,
+  advance_order: AdvanceOrderCommandSchema,
+  complete_order: CompleteOrderCommandSchema,
+  redeem_quote: RedeemQuoteCommandSchema,
 } as const;
 export type CommandType = keyof typeof COMMAND_SCHEMAS;
 

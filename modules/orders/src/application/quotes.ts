@@ -48,13 +48,16 @@ interface QuoteRow {
   tax_minor: string;
   total_minor: string;
   converted_order_id: string | null;
+  converted_sale_id: string | null;
   version: number;
   created_at: Date;
   updated_at: Date;
 }
-const COLS = `id, quote_no::text as quote_no, status, branch_id, location_id, customer_id, price_list_id, currency,
+export const COLS = `id, quote_no::text as quote_no, status, branch_id, location_id, customer_id, price_list_id, currency,
   valid_until::text as valid_until, notes, discount_minor::text as discount_minor, tax_minor::text as tax_minor,
-  total_minor::text as total_minor, converted_order_id, version, created_at, updated_at`;
+  total_minor::text as total_minor, converted_order_id, converted_sale_id, version, created_at, updated_at`;
+
+export type { QuoteRow };
 
 export interface QuoteView {
   id: string;
@@ -79,7 +82,7 @@ export interface QuoteView {
 }
 
 /** Expiry is computed at read time; the sweep persists it later. */
-const effective = (r: QuoteRow, now: string): QuoteStatus =>
+export const effective = (r: QuoteRow, now: string): QuoteStatus =>
   (r.status === "draft" || r.status === "sent" || r.status === "accepted") && r.valid_until < now
     ? "expired"
     : r.status;
@@ -119,7 +122,7 @@ async function views(
   }));
 }
 
-async function loadRow(
+export async function loadRow(
   tx: TxHandle,
   tenantId: string,
   id: string,

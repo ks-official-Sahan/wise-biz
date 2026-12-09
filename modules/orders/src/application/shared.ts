@@ -83,10 +83,16 @@ export function page<T extends { id: string }>(
   };
 }
 
+/**
+ * A command context that may carry a device actor: commands applied from the till (sync) set `actor`, so their events
+ * say which terminal sent them. Plain CommandContext callers leave it out and the actor is the signed-in user.
+ */
+export type OrdersCtx = CommandContext & { readonly actor?: { type: "device"; id: string } };
+
 /** Outbox envelope, same shape as every module's events (one topic keyed by tenant). */
 export function ordersEvent(
   def: { type: string; version: number; parse(v: unknown): { id: string } },
-  ctx: CommandContext,
+  ctx: OrdersCtx,
   subject: string,
   data: unknown,
 ): OutboxEvent {
@@ -99,7 +105,7 @@ export function ordersEvent(
     subject,
     time: ctx.now.toISOString(),
     correlationId: ctx.requestId,
-    actor: { type: "user", id: ctx.userId },
+    actor: ctx.actor ?? { type: "user", id: ctx.userId },
     data,
   });
   return {

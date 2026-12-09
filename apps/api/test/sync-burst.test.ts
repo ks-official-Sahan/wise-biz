@@ -201,6 +201,11 @@ describe("sync burst", () => {
         ...createSyncPorts(
           createMemoryStore(),
           { createFromTerminal: () => Promise.reject(new Error("customers not wired")) },
+          {
+            advance: () => Promise.reject(new Error("orders not wired")),
+            complete: () => Promise.reject(new Error("orders not wired")),
+            redeemQuote: () => Promise.reject(new Error("orders not wired")),
+          },
           (name, value, labels) => {
             window.onMetric(name, value, labels);
             if (name === "sync_apply_ms") metrics.ms.push(value);

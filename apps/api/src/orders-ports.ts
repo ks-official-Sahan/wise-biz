@@ -9,6 +9,7 @@ import { quote } from "@wise-biz/module-pricing";
 import { letterhead } from "@wise-biz/module-tenancy";
 
 import { procurementRefs } from "./procurement-ports.ts";
+import { salesPorts } from "./sales-ports.ts";
 
 import type { OrdersDeps } from "@wise-biz/module-orders";
 
@@ -31,4 +32,11 @@ export const ordersPorts: OrdersDeps = {
   },
   refs: procurementRefs,
   docs: { letterhead, variantNames },
+  operators: {
+    // Same tenancy query as sales (active membership; owner = all; unconditional grants only), not a second copy of it.
+    can: async (tx, tenantId, userId, permission) => {
+      const op = (await salesPorts.tenancy.operators(tx, tenantId, [userId])).get(userId);
+      return op?.active === true && (op.permissions === "all" || op.permissions.has(permission));
+    },
+  },
 };

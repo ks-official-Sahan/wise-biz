@@ -39,6 +39,17 @@ export const QuoteConvertedV1 = defineEvent(
   }),
 );
 
+/** Emitted when the till redeems a quote into a sale (converted_sale_id). Quotes converted to orders emit QuoteConvertedV1. */
+export const QuoteRedeemedV1 = defineEvent(
+  "orders.quote.redeemed",
+  1,
+  z.object({
+    quoteId: z.string(),
+    quoteNo: z.number().int(),
+    saleId: z.string(),
+  }),
+);
+
 export const OrderCreatedV1 = defineEvent(
   "orders.order.created",
   1,
@@ -118,6 +129,7 @@ export const PaymentRecordedV1 = defineEvent(
 export const ORDERS_EVENTS = [
   QuoteCreatedV1,
   QuoteConvertedV1,
+  QuoteRedeemedV1,
   OrderCreatedV1,
   OrderStatusChangedV1,
   OrderCompletedV1,

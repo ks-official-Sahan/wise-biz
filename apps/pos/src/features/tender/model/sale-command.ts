@@ -25,6 +25,15 @@ export function businessDateOf(ms: number): string {
   return `${String(d.getFullYear())}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
 
+/** Line detail the receipt and support keep: the note, and the quote a line was priced from. Absent when neither. */
+function lineDetail(l: CartLine | undefined): { detail?: Record<string, unknown> } {
+  const detail: Record<string, unknown> = {
+    ...(l?.note === undefined || l.note === "" ? {} : { note: l.note }),
+    ...(l?.quoteId === undefined ? {} : { quoteId: l.quoteId }),
+  };
+  return Object.keys(detail).length === 0 ? {} : { detail };
+}
+
 /**
  * The `complete_sale` command body (contracts: CompleteSaleSchema) from what priced the cart on the device. Names, SKUs
  * and unit prices are snapshots, so reports never re-join current catalog data. `meta` is added by the outbox.
@@ -54,7 +63,7 @@ export function buildCompleteSale(
       discountMinor,
       taxMinor: p.taxMinor,
       totalMinor: p.totalMinor,
-      ...(l?.note === undefined || l.note === "" ? {} : { detail: { note: l.note } }),
+      ...lineDetail(l),
     };
   });
   const promotionIds = [

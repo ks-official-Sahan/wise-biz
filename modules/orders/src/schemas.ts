@@ -232,3 +232,52 @@ export const OrderSchema = z
 export const OrderPageSchema = z
   .object({ items: z.array(OrderSchema), nextCursor: z.string().nullable() })
   .meta({ id: "OrderPage" });
+
+/** Terminal reads (signed): a quote is found by its number (Q-000123 is 123). */
+/** The number as printed (Q-000123) or bare digits; customers read it off the PDF. */
+export const QuoteNoParam = z.object({
+  no: z
+    .string()
+    .regex(/^(?:[Qq]-?)?\d{1,9}$/)
+    .transform((s) => Number(s.replace(/\D/g, "")))
+    .pipe(z.number().int().min(1)),
+});
+
+const TerminalLine = z.object({
+  variantId: z.string(),
+  name: z.string(),
+  qty: z.string(),
+  unitPriceMinor: z.number().int(),
+  totalMinor: z.number().int(),
+});
+export const TerminalQueueSchema = z
+  .object({
+    items: z.array(
+      z.object({
+        id: z.string(),
+        orderNo: z.number().int(),
+        orderRef: z.string(),
+        status: z.enum(ORDER_STATUSES),
+        fulfilment: z.enum(["pickup", "delivery"]),
+        kind: z.enum(["standard", "layaway"]),
+        currency: z.string(),
+        paidMinor: z.number().int(),
+        totalMinor: z.number().int(),
+        lines: z.array(TerminalLine),
+      }),
+    ),
+  })
+  .meta({ id: "TerminalOrderQueue" });
+
+export const TerminalQuoteSchema = z
+  .object({
+    id: z.string(),
+    quoteNo: z.number().int(),
+    quoteRef: z.string(),
+    status: z.enum(["sent", "accepted"]),
+    validUntil: z.string(),
+    currency: z.string(),
+    totalMinor: z.number().int(),
+    lines: z.array(TerminalLine),
+  })
+  .meta({ id: "TerminalQuote" });

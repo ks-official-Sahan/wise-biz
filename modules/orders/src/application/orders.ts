@@ -47,7 +47,7 @@ type Channel = "counter" | "phone" | "storefront";
 type Kind = "standard" | "layaway";
 type Fulfilment = "pickup" | "delivery";
 
-interface OrderRow {
+export interface OrderRow {
   id: string;
   order_no: string;
   channel: Channel;
@@ -72,7 +72,7 @@ interface OrderRow {
   created_at: Date;
   updated_at: Date;
 }
-const COLS = `id, order_no::text as order_no, channel, kind, fulfilment, status, outcome, branch_id, location_id,
+export const COLS = `id, order_no::text as order_no, channel, kind, fulfilment, status, outcome, branch_id, location_id,
   customer_id, delivery_address_id, quote_id, price_list_id, currency, discount_minor::text as discount_minor,
   tax_minor::text as tax_minor, total_minor::text as total_minor, paid_minor::text as paid_minor, hold_expires_at,
   notes, version, created_at, updated_at`;
@@ -781,5 +781,4 @@ export async function recordPaymentCommand(
   };
 }
 
-export type { OrderRow };
 export { loadRow, statusChanged };

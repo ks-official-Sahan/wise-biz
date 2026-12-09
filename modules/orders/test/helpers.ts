@@ -16,7 +16,7 @@ import { policyMiddleware } from "@wise-biz/module-kit";
 import { createCatalog, matrixFromRows } from "@wise-biz/policy";
 import { testDatabase } from "@wise-biz/testing/containers";
 
-import { createOrdersModule } from "../src/index.ts";
+import { createOrders } from "../src/index.ts";
 
 import type { OrdersDeps } from "../src/index.ts";
 import type { AppEnv } from "@wise-biz/module-kit";
@@ -88,7 +88,22 @@ export const docs: OrdersDeps["docs"] = {
     Promise.resolve(new Map(ids.map((id) => [id, `Item ${id.slice(-4)}`]))),
 };
 
-export const orders = createOrdersModule({ inventory, pricing, refs, docs });
+/** Operator grants by user id (the tenancy stand-in): a user may do what is listed. Tests set them per case. */
+export const grants = new Map<string, Set<string>>();
+const operators: OrdersDeps["operators"] = {
+  can: (_tx, _t, userId, permission) =>
+    Promise.resolve(grants.get(userId)?.has(permission) ?? false),
+};
+
+const built = createOrders({ inventory, pricing, refs, docs, operators });
+export const orders = built.module;
+/** The till's entry points (what sync calls), with the same rules as the console routes. */
+export const terminal = built.terminal;
+export const FULFILLER = uuidv7();
+export const SELLER = uuidv7();
+export const TERMINAL = uuidv7();
+export const OTHER_BRANCH = uuidv7();
+
 const matrix = matrixFromRows(createCatalog(orders.permissions), [
   { role: "reader", permission: "orders:read" },
   { role: "clerk", permission: "orders:read" },

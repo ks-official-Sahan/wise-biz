@@ -8441,6 +8441,155 @@
         "required": ["tenantId", "name", "branchId", "locationId"],
         "type": "object"
       },
+      "TerminalOrderQueue": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "currency": {
+                  "type": "string"
+                },
+                "fulfilment": {
+                  "enum": ["pickup", "delivery"],
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "kind": {
+                  "enum": ["standard", "layaway"],
+                  "type": "string"
+                },
+                "lines": {
+                  "items": {
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "qty": {
+                        "type": "string"
+                      },
+                      "totalMinor": {
+                        "type": "integer"
+                      },
+                      "unitPriceMinor": {
+                        "type": "integer"
+                      },
+                      "variantId": {
+                        "type": "string"
+                      }
+                    },
+                    "required": ["variantId", "name", "qty", "unitPriceMinor", "totalMinor"],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "orderNo": {
+                  "type": "integer"
+                },
+                "orderRef": {
+                  "type": "string"
+                },
+                "paidMinor": {
+                  "type": "integer"
+                },
+                "status": {
+                  "enum": [
+                    "pending",
+                    "confirmed",
+                    "picking",
+                    "packed",
+                    "ready",
+                    "completed",
+                    "cancelled"
+                  ],
+                  "type": "string"
+                },
+                "totalMinor": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "id",
+                "orderNo",
+                "orderRef",
+                "status",
+                "fulfilment",
+                "kind",
+                "currency",
+                "paidMinor",
+                "totalMinor",
+                "lines"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["items"],
+        "type": "object"
+      },
+      "TerminalQuote": {
+        "properties": {
+          "currency": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "lines": {
+            "items": {
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "qty": {
+                  "type": "string"
+                },
+                "totalMinor": {
+                  "type": "integer"
+                },
+                "unitPriceMinor": {
+                  "type": "integer"
+                },
+                "variantId": {
+                  "type": "string"
+                }
+              },
+              "required": ["variantId", "name", "qty", "unitPriceMinor", "totalMinor"],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "quoteNo": {
+            "type": "integer"
+          },
+          "quoteRef": {
+            "type": "string"
+          },
+          "status": {
+            "enum": ["sent", "accepted"],
+            "type": "string"
+          },
+          "totalMinor": {
+            "type": "integer"
+          },
+          "validUntil": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "quoteNo",
+          "quoteRef",
+          "status",
+          "validUntil",
+          "currency",
+          "totalMinor",
+          "lines"
+        ],
+        "type": "object"
+      },
       "ThemeState": {
         "properties": {
           "draft": {
@@ -15055,6 +15204,56 @@
           }
         },
         "summary": "Replace order settings",
+        "tags": ["orders"]
+      }
+    },
+    "/v1/orders/terminal/queue": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TerminalOrderQueue"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "The signed terminal's branch: open orders (confirmed, picking, packed, ready) with lines",
+        "tags": ["orders"]
+      }
+    },
+    "/v1/orders/terminal/quotes/by-no/{no}": {
+      "get": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "no",
+            "required": true,
+            "schema": {
+              "pattern": "^(?:[Qq]-?)?\\d{1,9}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TerminalQuote"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "description": "Not found"
+          }
+        },
+        "summary": "A sent or accepted, unexpired quote of the signed terminal's branch by number, with frozen lines",
         "tags": ["orders"]
       }
     },
