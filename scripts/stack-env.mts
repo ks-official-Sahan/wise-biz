@@ -116,6 +116,7 @@ const files: Record<string, Record<string, string>> = {
     LOG_LEVEL: "info",
     CONSOLE_URL: publicUrl,
     INVITE_SECRET: inviteSecret,
+    CUSTOMER_KEK: customerKek,
     DATABASE_WORKER_URL: `postgres://wb_worker:${pw.worker}@${PG}`,
     DATABASE_CHAINER_URL: `postgres://wb_chainer:${pw.chainer}@${PG}`,
     REDIS_URL,

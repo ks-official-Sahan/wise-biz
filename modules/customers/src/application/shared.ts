@@ -53,7 +53,8 @@ interface EventBase {
   now: Date;
   requestId: string;
   ids: { uuidv7(): string };
-  actor: { type: "user" | "device"; id: string };
+  actor: { type: "user" | "device" | "system"; id: string };
+  source?: string;
 }
 
 interface EventDef {
@@ -72,7 +73,7 @@ export function buildEvent(
     id: b.ids.uuidv7(),
     type: def.type,
     version: def.version,
-    source: "api/customers",
+    source: b.source ?? "api/customers",
     tenantId: b.tenantId,
     subject,
     time: b.now.toISOString(),

@@ -46,9 +46,14 @@ export default function CustomerGroupsPage() {
     <Stack>
       <Row spread>
         <h1>Customer groups</h1>
-        <LinkButton variant="secondary" href="/customers">
-          All customers
-        </LinkButton>
+        <div className={s.actions}>
+          <LinkButton variant="secondary" href="/customers/campaigns">
+            Campaigns
+          </LinkButton>
+          <LinkButton variant="secondary" href="/customers">
+            All customers
+          </LinkButton>
+        </div>
       </Row>
       <p className={styles.muted}>
         Groups sort customers, such as staff or wholesale. Archived groups stay on their customers

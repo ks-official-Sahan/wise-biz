@@ -10,6 +10,7 @@ export type {
   MailMessage,
   MailProviderName,
   Mailer,
+  ProductionMailer,
   MailerOptions,
   SentMail,
 } from "./mailer.ts";

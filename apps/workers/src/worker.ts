@@ -7,6 +7,7 @@ import {
 import {
   assertProductionEnv,
   chainerEnv,
+  customerEnv,
   storageEnv,
   consoleEnv,
   defineEnv,
@@ -25,6 +26,7 @@ import {
   createPartitionJob,
   createPeriodic,
 } from "@wise-biz/module-audit";
+import { createFieldCrypto, envKeyWrapper, runCampaignSends } from "@wise-biz/module-customers";
 import { runMissedHeartbeats } from "@wise-biz/module-devices";
 import {
   ensureInventoryPartitions,
@@ -48,6 +50,7 @@ import { settleSteps } from "./shutdown.ts";
 import type { EnvSource } from "@wise-biz/env";
 import type { ConsumerDefinition, OnMetric } from "@wise-biz/events";
 import type { AuditOnMetric } from "@wise-biz/module-audit";
+import type { CampaignMailer } from "@wise-biz/module-customers";
 import type { MailPort, PushPort } from "@wise-biz/module-notifications";
 import type { Logger } from "pino";
 
@@ -59,7 +62,13 @@ export const WORKER_ENV = {
   REDIS_URL: redisEnv.REDIS_URL.optional(),
 };
 /** Only the default consumer set needs these (invite email); an explicit consumer list does not require them. */
-export const CONSUMER_ENV = { ...mailEnv, ...inviteEnv, ...consoleEnv, ...storageEnv };
+export const CONSUMER_ENV = {
+  ...mailEnv,
+  ...inviteEnv,
+  ...consoleEnv,
+  ...storageEnv,
+  ...customerEnv,
+};
 const POOL_MAX = 10;
 const CHAINER_POOL_MAX = 4;
 const HOUR_MS = 3_600_000;
@@ -105,7 +114,11 @@ export function startWorker(
   const store = guard?.store ?? createMemoryStore();
   // The default consumer set needs the mailer, and so does the delivery loop that sends what its notifications flagged
   // (ADR 0018). Tests that pass their own consumers get neither.
-  const ports: { mail?: MailPort; push?: PushPort } = {};
+  const ports: {
+    mail?: MailPort;
+    push?: PushPort;
+    campaigns?: { mailer: CampaignMailer; kek: Buffer };
+  } = {};
   const consumerSet =
     consumers ??
     (() => {
@@ -113,6 +126,11 @@ export function startWorker(
       const mailer = createMailer({ ...e, NODE_ENV: env.NODE_ENV }, mailerLogHooks(logger));
       ports.mail = { send: (m) => mailer.send(m), consoleUrl: e.CONSOLE_URL };
       ports.push = createExpoPush();
+      // Campaigns use the marketing send: its own category, no copies, half the daily quota (OTP mail keeps the rest).
+      ports.campaigns = {
+        mailer: { send: (m) => mailer.sendMarketing(m) },
+        kek: Buffer.from(e.CUSTOMER_KEK, "base64url"),
+      };
       return createConsumers({
         notify: realtime.notify,
         mailer,
@@ -243,7 +261,34 @@ export function startWorker(
             },
           }),
         ];
-  const loops = [chainer, anchorJob, partitionJob, pruneJob, ...inventoryLoops, ...deliveryLoops];
+  // Campaign sends (ADR 0029): needs the mailer and CUSTOMER_KEK, so only with the default consumer set. One replica at a time.
+  const campaigns = ports.campaigns;
+  const campaignCrypto =
+    campaigns === undefined ? undefined : createFieldCrypto(envKeyWrapper(campaigns.kek), pool);
+  const campaignLoops =
+    campaigns === undefined || campaignCrypto === undefined
+      ? []
+      : [
+          inventoryJob("customers-campaigns", 60_000, () =>
+            runCampaignSends({
+              pool,
+              crypto: campaignCrypto,
+              mailer: campaigns.mailer,
+              ids: { uuidv7 },
+              now: () => new Date(),
+              logger,
+            }),
+          ),
+        ];
+  const loops = [
+    chainer,
+    anchorJob,
+    partitionJob,
+    pruneJob,
+    ...inventoryLoops,
+    ...deliveryLoops,
+    ...campaignLoops,
+  ];
   for (const l of loops) l.start();
   metrics.start();
   logger.info({ consumers: consumerSet.map((c) => c.name) }, "worker started");

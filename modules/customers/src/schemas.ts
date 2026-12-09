@@ -89,5 +89,36 @@ export const PatchGroupSchema = z
   .refine((v) => v.name !== undefined || v.archived !== undefined, "name or archived")
   .meta({ id: "CustomersPatchGroup" });
 
+const subject = str()
+  .trim()
+  .min(1)
+  .max(150)
+  .refine((s) => !/[\r\n]/.test(s), "must be one line");
+const segment = z.object({
+  recencyDays: z.number().int().min(1).max(3650).nullable(),
+  minFrequency: z.number().int().min(1).nullable(),
+  minMonetaryMinor: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullable(),
+  groupId: uuid.nullable(),
+});
+export type CampaignSegment = z.infer<typeof segment>;
+
+export const CreateCampaignSchema = z
+  .object({
+    name: str().trim().min(1).max(100),
+    subject,
+    body: str().min(1).max(10000),
+    segment,
+  })
+  .meta({ id: "CustomersCreateCampaign" });
+
+export const PatchCampaignSchema = z
+  .object({
+    name: str().trim().min(1).max(100).optional(),
+    subject: subject.optional(),
+    body: str().min(1).max(10000).optional(),
+    segment: segment.partial().optional(),
+  })
+  .meta({ id: "CustomersPatchCampaign" });
+
 // Responses are loose objects: the use cases build them, tests assert them.
 export const AnyResponse = z.unknown();

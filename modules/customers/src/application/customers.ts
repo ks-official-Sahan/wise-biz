@@ -24,6 +24,7 @@ import {
   page,
   uniqueViolation,
 } from "./shared.ts";
+import { eraseStats, foldStats, lockStats } from "./stats.ts";
 
 import type { FieldCrypto } from "../crypto/index.ts";
 import type { MergeField } from "../domain/merge.ts";
@@ -745,6 +746,7 @@ export async function eraseCustomerCommand(
       where tenant_id = $1 and id = $2`,
     [tenantId, id, ctx.now],
   );
+  await eraseStats(tx, tenantId, id);
   return {
     status: 200,
     body: { id, erasedAt: ctx.now.toISOString() },
@@ -825,6 +827,9 @@ export async function mergeCustomerCommand(
 ): Promise<CommandResult> {
   const tenantId = ctx.tenant.tenantId;
   if (id === intoId) invalid("intoId", "cannot merge a customer into itself");
+  // Stats locks BEFORE the row locks: the consumer's stats insert takes a key-share lock on the customer row (FK), so
+  // the other order could deadlock. Id order; the consumer only takes them along merged_into hops (acyclic).
+  for (const k of [id, intoId].sort()) await lockStats(tx, tenantId, k);
   // one statement, id order: two concurrent merges of a pair cannot deadlock
   const locked = await tx.query<MergeRow>(
     `select id, phone_hash, phone_enc, email_hash, email_enc, note_enc, field_hlc, possible_duplicate_of,
@@ -897,6 +902,8 @@ export async function mergeCustomerCommand(
     "update customers.consents set customer_id = $3 where tenant_id = $1 and customer_id = $2",
     [tenantId, id, intoId],
   );
+  // RFM stats follow the person too.
+  await foldStats(tx, tenantId, id, intoId, ctx.now);
   const mergedAt = ctx.now.toISOString();
   return {
     status: 200,

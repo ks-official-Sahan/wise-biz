@@ -620,3 +620,43 @@ describe("review fixes", () => {
     expect(smtp.received[1]).toContain("Subject: [Copy] Code [code removed] for you");
   });
 });
+
+describe("marketing sends", () => {
+  it("cap marketing at half the daily quota so transactional mail still has room", async () => {
+    const fetchMock = vi.fn((url: string) =>
+      ok(new URL(url).hostname === "api.brevo.com" ? "b" : "r"),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const mailer = createMailer({ ...base, BREVO_API_KEY: "xkeysib-test", BREVO_DAILY_LIMIT: 4 });
+    await mailer.sendMarketing(msg);
+    await mailer.sendMarketing(msg);
+    const capped = await rejection(mailer.sendMarketing(msg));
+    expect(capped).toBeInstanceOf(MailError);
+    expect((capped as MailError).errorClass).toBe("daily_limit");
+    expect((capped as MailError).retryable).toBe(true);
+    await mailer.send(msg);
+    await mailer.send(msg);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+  });
+
+  it("send no copy", async () => {
+    const smtp = await fakeSmtp();
+    await createMailer({
+      ...base,
+      MAIL_BCC_EMAILS: ["audit@example.com"],
+      MAIL_SMTP_HOST: "127.0.0.1",
+      MAIL_SMTP_PORT: smtp.port,
+    }).sendMarketing(msg);
+    expect(smtp.received).toHaveLength(1);
+    expect(smtp.rcpt).toEqual(["RCPT TO:<jane@example.com>"]);
+  });
+
+  it("tag marketing mail contact, never security", async () => {
+    const fetchMock = vi.fn(() => ok("b"));
+    vi.stubGlobal("fetch", fetchMock);
+    await createMailer({ ...base, BREVO_API_KEY: "xkeysib-test" }).sendMarketing(msg);
+    expect(bodyOf(fetchMock.mock.calls[0] as unknown as unknown[])).toMatchObject({
+      tags: ["contact"],
+    });
+  });
+});

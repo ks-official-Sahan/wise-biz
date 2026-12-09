@@ -468,6 +468,7 @@ describe("startWorker", () => {
       MAIL_FROM: "no-reply@wise-biz.test",
       INVITE_SECRET: "workers-test-invite-secret-".padEnd(40, "x"),
       CONSOLE_URL: "http://localhost:3001",
+      CUSTOMER_KEK: "A".repeat(43),
       STORAGE_BUCKET: "b",
       STORAGE_ENDPOINT: "http://127.0.0.1:9",
       STORAGE_ACCESS_KEY_ID: "a",

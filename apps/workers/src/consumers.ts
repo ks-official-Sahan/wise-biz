@@ -1,5 +1,6 @@
 import { uuidv7 } from "@wise-biz/ids";
 import { createImportConsumer } from "@wise-biz/module-catalog";
+import { createCustomerStatsConsumer } from "@wise-biz/module-customers";
 import { createInventoryFactsConsumer, createLowStockConsumer } from "@wise-biz/module-inventory";
 import { createLoyaltyConsumer } from "@wise-biz/module-loyalty";
 import { createNotificationsConsumer } from "@wise-biz/module-notifications";
@@ -53,6 +54,7 @@ export function createConsumers(deps: ConsumerDeps): readonly ConsumerDefinition
       },
     }),
     createLoyaltyConsumer(),
+    createCustomerStatsConsumer(),
     createNotificationsConsumer({
       holders: permissionHolders,
       // Stage 1 only flags email and push; the delivery loop in worker.ts sends them (ADR 0018).

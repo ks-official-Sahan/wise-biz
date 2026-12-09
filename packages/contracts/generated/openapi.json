@@ -1575,6 +1575,51 @@
         "required": ["line1", "city", "country"],
         "type": "object"
       },
+      "CustomersCreateCampaign": {
+        "properties": {
+          "body": {
+            "maxLength": 10000,
+            "minLength": 1,
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 100,
+            "minLength": 1,
+            "type": "string"
+          },
+          "segment": {
+            "properties": {
+              "groupId": {
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                "type": ["string", "null"]
+              },
+              "minFrequency": {
+                "minimum": 1,
+                "type": ["integer", "null"]
+              },
+              "minMonetaryMinor": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": ["integer", "null"]
+              },
+              "recencyDays": {
+                "maximum": 3650,
+                "minimum": 1,
+                "type": ["integer", "null"]
+              }
+            },
+            "required": ["recencyDays", "minFrequency", "minMonetaryMinor", "groupId"],
+            "type": "object"
+          },
+          "subject": {
+            "maxLength": 150,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": ["name", "subject", "body", "segment"],
+        "type": "object"
+      },
       "CustomersCreateCustomer": {
         "properties": {
           "displayName": {
@@ -1650,6 +1695,49 @@
           }
         },
         "required": ["intoId"],
+        "type": "object"
+      },
+      "CustomersPatchCampaign": {
+        "properties": {
+          "body": {
+            "maxLength": 10000,
+            "minLength": 1,
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 100,
+            "minLength": 1,
+            "type": "string"
+          },
+          "segment": {
+            "properties": {
+              "groupId": {
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                "type": ["string", "null"]
+              },
+              "minFrequency": {
+                "minimum": 1,
+                "type": ["integer", "null"]
+              },
+              "minMonetaryMinor": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": ["integer", "null"]
+              },
+              "recencyDays": {
+                "maximum": 3650,
+                "minimum": 1,
+                "type": ["integer", "null"]
+              }
+            },
+            "type": "object"
+          },
+          "subject": {
+            "maxLength": 150,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "CustomersPatchCustomer": {
@@ -10629,6 +10717,147 @@
           }
         },
         "summary": "Create a customer",
+        "tags": ["customers"]
+      }
+    },
+    "/v1/customers/campaigns": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Campaigns, newest first (max 200)",
+        "tags": ["customers"]
+      },
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CustomersCreateCampaign"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Created"
+          }
+        },
+        "summary": "Create a draft email campaign",
+        "tags": ["customers"]
+      }
+    },
+    "/v1/customers/campaigns/{id}": {
+      "patch": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CustomersPatchCampaign"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Edit a draft campaign (409 once queued)",
+        "tags": ["customers"]
+      }
+    },
+    "/v1/customers/campaigns/{id}/audience": {
+      "get": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "How many customers the campaign would reach now (marketing consent granted, email present)",
+        "tags": ["customers"]
+      }
+    },
+    "/v1/customers/campaigns/{id}/send": {
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CustomersEmpty"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Queue a draft campaign; a worker job sends it (send {} as the body)",
         "tags": ["customers"]
       }
     },

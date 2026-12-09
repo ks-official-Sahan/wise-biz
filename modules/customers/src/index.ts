@@ -15,8 +15,8 @@ import type { CreateCustomerCommand } from "@wise-biz/contracts";
 import type { TxHandle } from "@wise-biz/db";
 import type { WbModule } from "@wise-biz/module-kit";
 
-export { envKeyWrapper } from "./crypto/index.ts";
-export type { KeyWrapper } from "./crypto/index.ts";
+export { createFieldCrypto, envKeyWrapper } from "./crypto/index.ts";
+export type { FieldCrypto, KeyWrapper } from "./crypto/index.ts";
 export type { CustomersDeps, CustomersRefsPort } from "./port.ts";
 export {
   CUSTOMERS_TOPIC,
@@ -27,6 +27,11 @@ export {
   CustomerUpdatedV1,
   GroupUpsertedV1,
 } from "./events.ts";
+
+export { CUSTOMER_STATS_CONSUMER, createCustomerStatsConsumer } from "./consumer.ts";
+export { runCampaignSends } from "./jobs/campaigns.ts";
+export type { CampaignJobDeps, CampaignMailer } from "./jobs/campaigns.ts";
+export { CampaignQueuedV1, CampaignSentV1 } from "./events.ts";
 
 export type { TerminalCustomerContext } from "./application/customers.ts";
 

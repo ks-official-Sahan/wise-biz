@@ -9,6 +9,13 @@ import {
 } from "@wise-biz/module-kit";
 
 import {
+  campaignAudience,
+  createCampaignCommand,
+  listCampaigns,
+  patchCampaignCommand,
+  sendCampaignCommand,
+} from "./application/campaigns.ts";
+import {
   addAddressCommand,
   createCustomerCommand,
   eraseCustomerCommand,
@@ -28,6 +35,7 @@ import {
   AddressSchema,
   AnyResponse,
   ConsentSchema,
+  CreateCampaignSchema,
   CreateCustomerSchema,
   CreateGroupSchema,
   CustomerListQuery,
@@ -35,6 +43,7 @@ import {
   IdParam,
   LookupSchema,
   MergeSchema,
+  PatchCampaignSchema,
   PatchCustomerSchema,
   PatchGroupSchema,
 } from "./schemas.ts";
@@ -99,6 +108,51 @@ const routes = {
     summary: "Rename or archive a group",
     middleware: write,
     request: { ...params, ...body(PatchGroupSchema) },
+    responses: ok,
+  }),
+  listCampaigns: createRoute({
+    method: "get",
+    path: "/v1/customers/campaigns",
+    tags,
+    summary: "Campaigns, newest first (max 200)",
+    middleware: read,
+    responses: ok,
+  }),
+  createCampaign: createRoute({
+    method: "post",
+    path: "/v1/customers/campaigns",
+    tags,
+    summary: "Create a draft email campaign",
+    middleware: write,
+    request: body(CreateCampaignSchema),
+    responses: created,
+  }),
+  patchCampaign: createRoute({
+    method: "patch",
+    path: "/v1/customers/campaigns/{id}",
+    tags,
+    summary: "Edit a draft campaign (409 once queued)",
+    middleware: write,
+    request: { ...params, ...body(PatchCampaignSchema) },
+    responses: ok,
+  }),
+  campaignAudience: createRoute({
+    method: "get",
+    path: "/v1/customers/campaigns/{id}/audience",
+    tags,
+    summary:
+      "How many customers the campaign would reach now (marketing consent granted, email present)",
+    middleware: read,
+    request: params,
+    responses: ok,
+  }),
+  sendCampaign: createRoute({
+    method: "post",
+    path: "/v1/customers/campaigns/{id}/send",
+    tags,
+    summary: "Queue a draft campaign; a worker job sends it (send {} as the body)",
+    middleware: write,
+    request: { ...params, ...body(Empty) },
     responses: ok,
   }),
   lookup: createRoute({
@@ -258,6 +312,26 @@ export function mountRoutes(
     return cmd(c, "customers:write", PatchGroupSchema, (tx, b, ctx) =>
       patchGroupCommand(tx, ctx, id, b),
     );
+  });
+  app.openapi(routes.listCampaigns, async (c) => c.json(await reading(c, listCampaigns), 200));
+  app.openapi(routes.createCampaign, (c) =>
+    cmd(c, "customers:write", CreateCampaignSchema, (tx, b, ctx) =>
+      createCampaignCommand(tx, ctx, b),
+    ),
+  );
+  app.openapi(routes.patchCampaign, (c) => {
+    const { id } = c.req.valid("param");
+    return cmd(c, "customers:write", PatchCampaignSchema, (tx, b, ctx) =>
+      patchCampaignCommand(tx, ctx, id, b),
+    );
+  });
+  app.openapi(routes.campaignAudience, async (c) => {
+    const { id } = c.req.valid("param");
+    return c.json(await reading(c, (tx, t) => campaignAudience(tx, t, id)), 200);
+  });
+  app.openapi(routes.sendCampaign, (c) => {
+    const { id } = c.req.valid("param");
+    return cmd(c, "customers:write", Empty, (tx, _b, ctx) => sendCampaignCommand(tx, ctx, id));
   });
   app.openapi(routes.lookup, async (c) => {
     const b = c.req.valid("json");

@@ -48,6 +48,7 @@ describe("consumer set", () => {
           "catalog.variant.upserted@v1",
         ],
       ],
+      ["customers.stats", ["sales.sale.completed@v1", "sales.sale.voided@v1"]],
       [
         "notifications.fanout",
         [

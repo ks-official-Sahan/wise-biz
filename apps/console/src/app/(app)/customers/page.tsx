@@ -98,6 +98,9 @@ function CustomersView() {
           <LinkButton variant="secondary" href="/customers/groups">
             Groups
           </LinkButton>
+          <LinkButton variant="secondary" href="/customers/campaigns">
+            Campaigns
+          </LinkButton>
           <Button
             onClick={(e) => {
               focus.remember(e.currentTarget);

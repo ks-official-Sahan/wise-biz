@@ -84,3 +84,24 @@
   border-bottom: 1px solid var(--wb-color-border);
   padding-bottom: var(--wb-space-3);
 }
+.textarea {
+  width: 100%;
+  min-height: 8rem;
+  resize: vertical;
+  font: inherit;
+}
+.campaignRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--wb-space-2);
+  align-items: center;
+  justify-content: space-between;
+}
+.fieldset {
+  display: grid;
+  gap: var(--wb-space-3);
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}

@@ -40,6 +40,22 @@ export const GroupUpsertedV1 = defineEvent(
   1,
   z.object({ groupId: z.string(), archived: z.boolean() }),
 );
+/** Ids and counts only: no address, no name, no body. */
+export const CampaignQueuedV1 = defineEvent(
+  "customers.campaign.queued",
+  1,
+  z.object({ campaignId: z.string() }),
+);
+export const CampaignSentV1 = defineEvent(
+  "customers.campaign.sent",
+  1,
+  z.object({
+    campaignId: z.string(),
+    sentCount: z.number().int(),
+    skippedCount: z.number().int(),
+    failedCount: z.number().int(),
+  }),
+);
 
 export const CUSTOMERS_EVENTS = [
   CustomerCreatedV1,
@@ -48,4 +64,6 @@ export const CUSTOMERS_EVENTS = [
   CustomerMergedV1,
   ConsentRecordedV1,
   GroupUpsertedV1,
+  CampaignQueuedV1,
+  CampaignSentV1,
 ] as const;

@@ -8,6 +8,7 @@ import {
   MAX_RECIPIENTS,
   maskAddress,
   prepareMessage,
+  quotaKey,
 } from "@sahan-sac/email-kit";
 import { createBrevoApiProvider } from "@sahan-sac/email-kit/providers/brevo-api";
 import { createSmtpProvider } from "@sahan-sac/email-kit/providers/brevo-smtp";
@@ -60,6 +61,16 @@ export interface Mailer {
   send(msg: MailMessage): Promise<void>;
 }
 
+/** The production mailer also sends bulk marketing mail, kept apart from transactional mail. */
+export interface ProductionMailer extends Mailer {
+  /**
+   * Marketing mail (campaigns): tagged `contact`, never `security`; no CC/BCC copy; and capped at half of each
+   * provider's daily quota so a large campaign cannot starve OTP and invite mail. Over the cap it throws a retryable
+   * MailError("daily_limit").
+   */
+  sendMarketing(msg: MailMessage): Promise<void>;
+}
+
 export interface SentMail {
   readonly to: string;
   readonly subject: string;
@@ -81,8 +92,12 @@ export class MailError extends Error {
 }
 
 const SMTP_TIMEOUTS = { connectionTimeout: 10_000, greetingTimeout: 10_000, socketTimeout: 20_000 };
-/** Category tag sent with every provider call. The mailer API has no category, so all mail is tagged as security. */
+/** Category tag for transactional mail (OTP, invites, resets). */
 const CATEGORY = "security";
+/** Category tag for marketing mail. email-kit has no marketing category; contact is the closest non-security one. */
+const MARKETING_CATEGORY = "contact";
+/** Share of each provider's daily quota marketing mail may use. */
+const MARKETING_SHARE = 0.5;
 
 /** The order `auto` tries providers in: the local relay first (it only exists where MAIL_SMTP_HOST is set). */
 const DEFAULT_ORDER: readonly MailProviderName[] = ["smtp", "brevo-api", "resend", "brevo-smtp"];
@@ -94,6 +109,7 @@ function toHtml(text: string): string {
 function prepare(
   msg: MailMessage,
   copies?: { cc: readonly string[]; bcc: readonly string[] },
+  category: typeof CATEGORY | typeof MARKETING_CATEGORY = CATEGORY,
 ): PreparedMessage {
   try {
     // Reject line breaks before email-kit trims them away: a stray CR/LF is a bug or an attack, never a value to keep.
@@ -105,7 +121,7 @@ function prepare(
       subject: msg.subject,
       text: msg.text,
       html: msg.html ?? toHtml(msg.text),
-      category: CATEGORY,
+      category,
     });
   } catch (error) {
     if (error instanceof EmailGuardError) throw new MailError(error.errorClass, false);
@@ -279,7 +295,15 @@ function dailyQuota(env: MailEnv) {
   // Brevo counts the API and SMTP together: both are accounted under "brevo-api" (see quotaName).
   if (brevo > 0) limits["brevo-api"] = brevo;
   if (resend > 0) limits.resend = resend;
-  return createDailyQuota({ limits, store: createMemoryQuotaStore() });
+  const store = createMemoryQuotaStore();
+  const quota = createDailyQuota({ limits, store });
+  /** Marketing may use only its share of a provider's limit; unlimited providers stay unlimited. */
+  const allowMarketing = async (q: ProviderName): Promise<boolean> => {
+    const limit = limits[q];
+    if (limit === undefined) return true;
+    return (await store.get(quotaKey(q, new Date()))) < Math.floor(limit * MARKETING_SHARE);
+  };
+  return { quota, allowMarketing };
 }
 
 export interface MailerOptions {
@@ -304,11 +328,11 @@ export function mailerLogHooks(logger: {
 }
 
 /** Production mail sender. Pure apart from the network: no logging of bodies, subjects or addresses. */
-export function createMailer(env: MailEnv, opts: MailerOptions = {}): Mailer {
+export function createMailer(env: MailEnv, opts: MailerOptions = {}): ProductionMailer {
   const from = assertMailbox(env.MAIL_FROM, "MAIL_FROM");
   const production = env.NODE_ENV === "production";
   const chain = selectChain(env, production);
-  const quota = dailyQuota(env);
+  const { quota, allowMarketing } = dailyQuota(env);
   const cc = env.MAIL_CC_EMAILS ?? [];
   const bcc = env.MAIL_BCC_EMAILS ?? [];
   const hasCopies = cc.length + bcc.length > 0;
@@ -317,12 +341,15 @@ export function createMailer(env: MailEnv, opts: MailerOptions = {}): Mailer {
     throw new MailError("too_many_copy_recipients", false);
   }
 
-  const deliver = async (message: PreparedMessage): Promise<void> => {
+  const deliver = async (message: PreparedMessage, marketing = false): Promise<void> => {
     let last: MailError | undefined;
     for (const [i, p] of chain.entries()) {
       const q = quotaName(p.name);
       const next = i < chain.length - 1;
-      if (q !== undefined && !(await quota.allow(q))) {
+      if (
+        q !== undefined &&
+        !((await quota.allow(q)) && (!marketing || (await allowMarketing(q))))
+      ) {
         last = new MailError("daily_limit", true);
         if (next) opts.onFallback?.(p.name, "daily_limit");
         continue;
@@ -341,6 +368,9 @@ export function createMailer(env: MailEnv, opts: MailerOptions = {}): Mailer {
   };
 
   return {
+    async sendMarketing(msg) {
+      await deliver(prepare(msg, undefined, MARKETING_CATEGORY), true);
+    },
     async send(msg) {
       await deliver(prepare(msg, full ? { cc, bcc } : undefined));
       if (full || !hasCopies) return;
