@@ -43,7 +43,7 @@ Schemas: zod in `@wise-biz/contracts/events`, exported as JSON Schema + AsyncAPI
 | `customers` | `tenantId:customerId` | 24 | loyalty, search, CRM analytics |
 | `loyalty` | `tenantId:customerId` | 24 | POS sync (05c), reporting, notifications |
 | `payments` | `tenantId` | 24 | sales (online orders), reporting, reconciliation |
-| `orders` | `tenantId:orderId` | 24 | inventory, notifications, storefront |
+| `orders` | `tenantId` | 24 | notifications, storefront, reporting (stock holds go through the in-process inventory port, not events) |
 | `devices` | `tenantId` | 12 | notifications, security monitoring |
 | `tenancy`, `billing` | `tenantId` | 6 | entitlements cache, notifications |
 | `audit` | `tenantId` | 12 | SIEM export, WORM archive |
@@ -79,6 +79,20 @@ Fat payloads of ids and integers only (no PII, no free text). Every one carries 
 | `loyalty.redemption.resolved` | A manager closed a flagged redemption (`POST /v1/loyalty/redemptions/{id}/resolve`, `loyalty:adjust`). Moves no points; the note is in the audit row only |
 
 Consumed by loyalty (consumer `loyalty.earn`): `sales.sale.completed`, `sales.sale.voided`, `sales.return.completed`, `customers.customer.erased`, `customers.customer.merged` (moves the source's balance and lifetime to the target with `merge_out` / `merge_in` ledger rows and records an alias; the two accounts each get a `loyalty.points.adjusted`).
+
+### Orders events (P2-06a, topic `orders`, all `@v1`)
+
+Keyed by `tenantId` so a quote's events and the order it became stay in order. Ids, numbers, minor-unit amounts and statuses only (no PII, no free text). Defined in `modules/orders/src/events.ts`.
+
+| Event | When |
+|---|---|
+| `orders.quote.created` | A quote was priced and saved (`totalMinor`, `validUntil`) |
+| `orders.quote.converted` | A sent or accepted quote became an order at its frozen prices |
+| `orders.order.created` | An order was created (channel, kind, fulfilment, branch, location, total) |
+| `orders.order.status_changed` | confirm, advance (picking, packed, ready), or a hold expiry moved the order |
+| `orders.order.completed` | A paid, ready order completed; its stock hold was committed (stock out) |
+| `orders.order.cancelled` | Cancelled by staff or by the expiry sweep; the hold was released, any refund recorded |
+| `orders.payment.recorded` | A deposit, installment, balance or refund payment was recorded |
 
 ## Realtime fan-out
 

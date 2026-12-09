@@ -1,0 +1,83 @@
+import type { OutboxEvent, TxHandle } from "@wise-biz/db";
+import type { CommandContext } from "@wise-biz/module-kit";
+
+/**
+ * What orders needs from other modules, as structural types. The composition root wires them in (modules never import
+ * each other, AGENTS.md rule 9). Every port runs in the caller's tenant transaction, so RLS applies.
+ */
+
+export interface HoldLine {
+  readonly locationId: string;
+  readonly variantId: string;
+  /** Decimal string, positive. */
+  readonly qty: string;
+  readonly sourceLine: number;
+}
+
+/** Soft stock holds (inventory's reserve / release / commit). Source type is always "order". */
+export interface InventoryPort {
+  /** Throws CONFLICT (so the whole transaction rolls back) when a hold would exceed what is on hand. */
+  reserve(
+    tx: TxHandle,
+    ctx: CommandContext,
+    source: { readonly type: string; readonly id: string; readonly expiresAt?: Date | null },
+    lines: readonly HoldLine[],
+  ): Promise<unknown>;
+  /** Frees the order's open holds; returns how many were open. */
+  releaseReservations(
+    tx: TxHandle,
+    ctx: CommandContext,
+    source: { readonly type: string; readonly id: string },
+  ): Promise<number>;
+  /** Turns the open holds into sale movements; the returned events commit with the caller's outbox. */
+  commitReservations(
+    tx: TxHandle,
+    ctx: CommandContext,
+    source: { readonly type: string; readonly id: string; readonly occurredAt: Date },
+  ): Promise<{ readonly events: readonly OutboxEvent[] }>;
+}
+
+export interface PricingLineIn {
+  readonly id: string;
+  readonly variantId: string;
+  readonly qty: string;
+}
+
+/** The parts of a priced cart orders freezes. Mirrors pricing's `Quote` (PricedCart). */
+export interface PricedCart {
+  readonly currency: string;
+  readonly priceListId: string;
+  readonly lines: readonly {
+    readonly id: string;
+    readonly variantId: string;
+    readonly qty: string;
+    readonly unitPriceMinor: number;
+    /** unit price x qty, before discounts. */
+    readonly baseMinor: number;
+    /** After every discount. */
+    readonly amountMinor: number;
+    readonly taxMinor: number;
+    readonly totalMinor: number;
+  }[];
+}
+
+export interface PricingPort {
+  /** Throws VALIDATION_FAILED when the cart cannot be priced now (no such list, no price for a variant). */
+  quote(
+    tx: TxHandle,
+    tenantId: string,
+    input: { readonly priceListId: string; readonly lines: readonly PricingLineIn[] },
+    at: Date,
+  ): Promise<PricedCart>;
+}
+
+export interface RefsPort {
+  branchExists(tx: TxHandle, tenantId: string, branchId: string): Promise<boolean>;
+  locationExists(tx: TxHandle, tenantId: string, locationId: string): Promise<boolean>;
+}
+
+export interface OrdersDeps {
+  readonly inventory: InventoryPort;
+  readonly pricing: PricingPort;
+  readonly refs: RefsPort;
+}

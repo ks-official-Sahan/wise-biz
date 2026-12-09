@@ -32,10 +32,12 @@ import {
   ensureInventoryPartitions,
   exclusive,
   runDriftCheck,
+  releaseReservations,
   runExpiringBatches,
 } from "@wise-biz/module-inventory";
 import { runAbandonSweep, runExpirySweep } from "@wise-biz/module-loyalty";
 import { createExpoPush, runDeliveries } from "@wise-biz/module-notifications";
+import { runOrderExpirySweep } from "@wise-biz/module-orders";
 import { runDailyDigests, runExports } from "@wise-biz/module-reporting";
 import { captureQuotaBlocked } from "@wise-biz/observability";
 import { createMemoryStore, guardFromEnv, storeFromEnv } from "@wise-biz/storage";
@@ -230,6 +232,10 @@ export function startWorker(
     ),
     inventoryJob("loyalty-abandon-holds", 5 * 60_000, () => runAbandonSweep(inventoryDeps)),
     inventoryJob("loyalty-expiry", HOUR_MS, () => runExpirySweep(inventoryDeps)),
+    // Unpaid order holds past their deadline are cancelled and released; stale quotes expire (P2-06a).
+    inventoryJob("orders-expiry", 5 * 60_000, () =>
+      runOrderExpirySweep({ ...inventoryDeps, inventory: { releaseReservations } }),
+    ),
     inventoryJob("devices-missed-heartbeats", 5 * 60_000, () =>
       runMissedHeartbeats(inventoryDeps, env.DEVICE_SILENT_MINUTES),
     ),

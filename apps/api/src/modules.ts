@@ -5,6 +5,7 @@ import { createDevicesModule } from "@wise-biz/module-devices";
 import { batchSalePrices, createInventoryModule } from "@wise-biz/module-inventory";
 import { createLoyaltyModule } from "@wise-biz/module-loyalty";
 import { notificationsModule } from "@wise-biz/module-notifications";
+import { createOrdersModule } from "@wise-biz/module-orders";
 import { createPricingModule } from "@wise-biz/module-pricing";
 import { createProcurementModule } from "@wise-biz/module-procurement";
 import { createReportingModule } from "@wise-biz/module-reporting";
@@ -18,6 +19,7 @@ import { createTenancyModule } from "@wise-biz/module-tenancy";
 import { themingModule } from "@wise-biz/module-theming";
 import { createMemoryStore } from "@wise-biz/storage";
 
+import { ordersPorts } from "./orders-ports.ts";
 import { procurementRefs, procurementStock } from "./procurement-ports.ts";
 import { createSyncPorts } from "./sync-ports.ts";
 
@@ -90,6 +92,8 @@ export function createModules(
     customersModule.module,
     // Points ledger, tiers, rewards and redemptions; earning runs in apps/workers (P2-05b).
     createLoyaltyModule(),
+    // Quotes, orders and layaway; stock holds via inventory reservations; expiry sweep in apps/workers (P2-06a).
+    createOrdersModule(ordersPorts),
     templateModule,
   ];
 }

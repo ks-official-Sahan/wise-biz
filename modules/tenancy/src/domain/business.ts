@@ -66,6 +66,10 @@ export const DEFAULT_ROLE_GRANTS: Readonly<Record<SystemRole, readonly Permissio
     "loyalty:redeem",
     "loyalty:write",
     "loyalty:adjust",
+    "orders:read",
+    "orders:write",
+    "orders:fulfil",
+    "orders:refund",
   ],
   supervisor: [
     "tenancy:read",
@@ -92,6 +96,9 @@ export const DEFAULT_ROLE_GRANTS: Readonly<Record<SystemRole, readonly Permissio
     "customers:write",
     "loyalty:read",
     "loyalty:redeem",
+    "orders:read",
+    "orders:write",
+    "orders:fulfil",
   ],
   cashier: [
     "devices:pin",
@@ -109,6 +116,9 @@ export const DEFAULT_ROLE_GRANTS: Readonly<Record<SystemRole, readonly Permissio
     "customers:write",
     "loyalty:read",
     "loyalty:redeem",
+    "orders:read",
+    "orders:write",
+    "orders:fulfil",
   ],
   inventory_clerk: [
     "devices:pin",
@@ -125,6 +135,8 @@ export const DEFAULT_ROLE_GRANTS: Readonly<Record<SystemRole, readonly Permissio
     "gaps:write",
     "support:create",
     "support:read",
+    "orders:read",
+    "orders:fulfil",
   ],
   accountant: [
     "tenancy:read",
@@ -139,6 +151,7 @@ export const DEFAULT_ROLE_GRANTS: Readonly<Record<SystemRole, readonly Permissio
     "support:read",
     "customers:read",
     "loyalty:read",
+    "orders:read",
   ],
 };
 

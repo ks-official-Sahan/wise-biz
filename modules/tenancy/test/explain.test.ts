@@ -146,7 +146,10 @@ describe(`query plans (${String(TENANTS)} tenants)`, () => {
     console.info(`loadMembership: ${used(nodes).join(", ")}`);
     const idx = used(nodes);
     expect(idx.some((i) => MEMBERSHIP_INDEXES.has(i))).toBe(true);
-    expect(idx).toContain("membership_roles_pkey");
+    // Both membership_roles indexes lead with tenant_id; the planner picks either depending on stats.
+    expect(
+      idx.some((i) => i === "membership_roles_pkey" || i === "membership_roles_tenant_role_idx"),
+    ).toBe(true);
     expect(idx).toContain("roles_pkey");
     expect(idx).toContain("tenants_pkey");
     expect(nodes.some((n) => n["Node Type"] === "Seq Scan")).toBe(false);

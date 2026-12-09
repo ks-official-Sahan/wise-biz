@@ -1,0 +1,31 @@
+import {
+  batchSalePrices,
+  commitReservations,
+  releaseReservations,
+  reserve,
+} from "@wise-biz/module-inventory";
+import { quote } from "@wise-biz/module-pricing";
+
+import { procurementRefs } from "./procurement-ports.ts";
+
+import type { OrdersDeps } from "@wise-biz/module-orders";
+
+/**
+ * Orders holds stock through inventory's reservations and freezes prices through pricing's quote, in the caller's
+ * tenant transaction (RLS applies). Modules never import each other (AGENTS.md rule 9); the bridges live here.
+ */
+export const ordersPorts: OrdersDeps = {
+  inventory: { reserve, releaseReservations, commitReservations },
+  pricing: {
+    // Same bridge as sales: a batch's own sale price wins over the list.
+    quote: (tx, tenantId, input, at) =>
+      quote(
+        tx,
+        tenantId,
+        { priceListId: input.priceListId, lines: input.lines.map((l) => ({ ...l })) },
+        at,
+        batchSalePrices,
+      ),
+  },
+  refs: procurementRefs,
+};

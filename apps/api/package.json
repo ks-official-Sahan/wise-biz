@@ -41,6 +41,7 @@
     "@wise-biz/module-loyalty": "workspace:*",
     "@wise-biz/module-kit": "workspace:*",
     "@wise-biz/module-notifications": "workspace:*",
+    "@wise-biz/module-orders": "workspace:*",
     "@wise-biz/module-pricing": "workspace:*",
     "@wise-biz/module-procurement": "workspace:*",
     "@wise-biz/module-reporting": "workspace:*",

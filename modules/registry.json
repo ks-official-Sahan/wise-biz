@@ -19,6 +19,7 @@
     "support",
     "customers",
     "loyalty",
+    "orders",
     "_template"
   ],
   "global": ["identity"]

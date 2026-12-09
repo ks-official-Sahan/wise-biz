@@ -111,6 +111,16 @@
         "required": ["id", "locationId", "reason", "valueMinor", "balances"],
         "type": "object"
       },
+      "AdvanceOrder": {
+        "properties": {
+          "to": {
+            "enum": ["picking", "packed", "ready"],
+            "type": "string"
+          }
+        },
+        "required": ["to"],
+        "type": "object"
+      },
       "AuditEntry": {
         "properties": {
           "action": {
@@ -475,6 +485,36 @@
           }
         },
         "required": ["version"],
+        "type": "object"
+      },
+      "CompleteOrder": {
+        "properties": {
+          "outcome": {
+            "enum": ["picked_up", "delivered"],
+            "type": "string"
+          }
+        },
+        "required": ["outcome"],
+        "type": "object"
+      },
+      "ConvertQuote": {
+        "properties": {
+          "channel": {
+            "default": "counter",
+            "enum": ["counter", "phone", "storefront"],
+            "type": "string"
+          },
+          "deliveryAddressId": {
+            "default": null,
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "type": ["string", "null"]
+          },
+          "fulfilment": {
+            "default": "pickup",
+            "enum": ["pickup", "delivery"],
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "Count": {
@@ -994,6 +1034,98 @@
         "required": ["fileName", "sizeBytes", "sha256"],
         "type": "object"
       },
+      "CreateOrder": {
+        "properties": {
+          "branchId": {
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "type": "string"
+          },
+          "channel": {
+            "enum": ["counter", "phone", "storefront"],
+            "type": "string"
+          },
+          "customerId": {
+            "default": null,
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "type": ["string", "null"]
+          },
+          "deliveryAddressId": {
+            "default": null,
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "type": ["string", "null"]
+          },
+          "deposit": {
+            "properties": {
+              "amountMinor": {
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "method": {
+                "enum": ["cash", "card", "transfer", "other"],
+                "type": "string"
+              },
+              "reference": {
+                "default": "",
+                "maxLength": 80,
+                "type": "string"
+              }
+            },
+            "required": ["amountMinor", "method"],
+            "type": "object"
+          },
+          "fulfilment": {
+            "default": "pickup",
+            "enum": ["pickup", "delivery"],
+            "type": "string"
+          },
+          "instalments": {
+            "default": 3,
+            "maximum": 24,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "kind": {
+            "default": "standard",
+            "enum": ["standard", "layaway"],
+            "type": "string"
+          },
+          "lines": {
+            "items": {
+              "properties": {
+                "qty": {
+                  "pattern": "^(?!0+(\\.0+)?$)\\d{1,9}(\\.\\d{1,4})?$",
+                  "type": "string"
+                },
+                "variantId": {
+                  "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                  "type": "string"
+                }
+              },
+              "required": ["variantId", "qty"],
+              "type": "object"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "type": "array"
+          },
+          "locationId": {
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "type": "string"
+          },
+          "notes": {
+            "default": "",
+            "maxLength": 2000,
+            "type": "string"
+          },
+          "priceListId": {
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "type": "string"
+          }
+        },
+        "required": ["channel", "branchId", "locationId", "priceListId", "lines"],
+        "type": "object"
+      },
       "CreatePriceList": {
         "properties": {
           "branchId": {
@@ -1380,6 +1512,57 @@
           }
         },
         "required": ["supplierId", "branchId", "locationId", "lines"],
+        "type": "object"
+      },
+      "CreateQuote": {
+        "properties": {
+          "branchId": {
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "type": "string"
+          },
+          "customerId": {
+            "default": null,
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "type": ["string", "null"]
+          },
+          "lines": {
+            "items": {
+              "properties": {
+                "qty": {
+                  "pattern": "^(?!0+(\\.0+)?$)\\d{1,9}(\\.\\d{1,4})?$",
+                  "type": "string"
+                },
+                "variantId": {
+                  "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                  "type": "string"
+                }
+              },
+              "required": ["variantId", "qty"],
+              "type": "object"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "type": "array"
+          },
+          "locationId": {
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "type": "string"
+          },
+          "notes": {
+            "default": "",
+            "maxLength": 2000,
+            "type": "string"
+          },
+          "priceListId": {
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "type": "string"
+          },
+          "validUntil": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "type": "string"
+          }
+        },
+        "required": ["branchId", "locationId", "priceListId", "lines"],
         "type": "object"
       },
       "CreateSupplier": {
@@ -3634,6 +3817,299 @@
         "required": ["rows"],
         "type": "object"
       },
+      "Order": {
+        "properties": {
+          "branchId": {
+            "type": "string"
+          },
+          "channel": {
+            "enum": ["counter", "phone", "storefront"],
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "customerId": {
+            "type": ["string", "null"]
+          },
+          "deliveryAddressId": {
+            "type": ["string", "null"]
+          },
+          "discountMinor": {
+            "type": "integer"
+          },
+          "fulfilment": {
+            "enum": ["pickup", "delivery"],
+            "type": "string"
+          },
+          "holdExpiresAt": {
+            "type": ["string", "null"]
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": ["standard", "layaway"],
+            "type": "string"
+          },
+          "lines": {
+            "items": {
+              "properties": {
+                "discountMinor": {
+                  "type": "integer"
+                },
+                "line": {
+                  "type": "integer"
+                },
+                "qty": {
+                  "type": "string"
+                },
+                "taxMinor": {
+                  "type": "integer"
+                },
+                "totalMinor": {
+                  "type": "integer"
+                },
+                "unitPriceMinor": {
+                  "type": "integer"
+                },
+                "variantId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "line",
+                "variantId",
+                "qty",
+                "unitPriceMinor",
+                "discountMinor",
+                "taxMinor",
+                "totalMinor"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "locationId": {
+            "type": "string"
+          },
+          "notes": {
+            "type": "string"
+          },
+          "orderNo": {
+            "type": "integer"
+          },
+          "orderRef": {
+            "type": "string"
+          },
+          "outcome": {
+            "enum": ["picked_up", "delivered", null],
+            "type": ["string", "null"]
+          },
+          "paidMinor": {
+            "type": "integer"
+          },
+          "payments": {
+            "items": {
+              "properties": {
+                "amountMinor": {
+                  "type": "integer"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "kind": {
+                  "enum": ["deposit", "installment", "balance", "refund"],
+                  "type": "string"
+                },
+                "method": {
+                  "enum": ["cash", "card", "transfer", "other"],
+                  "type": "string"
+                },
+                "recordedAt": {
+                  "type": "string"
+                },
+                "reference": {
+                  "type": "string"
+                }
+              },
+              "required": ["id", "kind", "amountMinor", "method", "reference", "recordedAt"],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "priceListId": {
+            "type": "string"
+          },
+          "quoteId": {
+            "type": ["string", "null"]
+          },
+          "schedule": {
+            "items": {
+              "properties": {
+                "amountMinor": {
+                  "type": "integer"
+                },
+                "dueOn": {
+                  "type": "string"
+                },
+                "seq": {
+                  "type": "integer"
+                }
+              },
+              "required": ["seq", "dueOn", "amountMinor"],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "confirmed",
+              "picking",
+              "packed",
+              "ready",
+              "completed",
+              "cancelled"
+            ],
+            "type": "string"
+          },
+          "taxMinor": {
+            "type": "integer"
+          },
+          "totalMinor": {
+            "type": "integer"
+          },
+          "updatedAt": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "orderNo",
+          "orderRef",
+          "channel",
+          "kind",
+          "fulfilment",
+          "status",
+          "outcome",
+          "branchId",
+          "locationId",
+          "customerId",
+          "deliveryAddressId",
+          "quoteId",
+          "priceListId",
+          "currency",
+          "discountMinor",
+          "taxMinor",
+          "totalMinor",
+          "paidMinor",
+          "holdExpiresAt",
+          "notes",
+          "version",
+          "createdAt",
+          "updatedAt",
+          "lines",
+          "payments",
+          "schedule"
+        ],
+        "type": "object"
+      },
+      "OrderPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Order"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "type": ["string", "null"]
+          }
+        },
+        "required": ["items", "nextCursor"],
+        "type": "object"
+      },
+      "OrdersEmptyBody": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "OrdersSettings": {
+        "properties": {
+          "layawayCancelFeeBps": {
+            "maximum": 10000,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "layawayMaxDays": {
+            "maximum": 365,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "layawayMinDepositBps": {
+            "maximum": 10000,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "quoteValidDays": {
+            "maximum": 365,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "reservationTtlMinutes": {
+            "maximum": 10080,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "quoteValidDays",
+          "reservationTtlMinutes",
+          "layawayMinDepositBps",
+          "layawayCancelFeeBps",
+          "layawayMaxDays"
+        ],
+        "type": "object"
+      },
+      "PatchQuote": {
+        "properties": {
+          "lines": {
+            "items": {
+              "properties": {
+                "qty": {
+                  "pattern": "^(?!0+(\\.0+)?$)\\d{1,9}(\\.\\d{1,4})?$",
+                  "type": "string"
+                },
+                "variantId": {
+                  "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                  "type": "string"
+                }
+              },
+              "required": ["variantId", "qty"],
+              "type": "object"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "type": "array"
+          },
+          "notes": {
+            "maxLength": 2000,
+            "type": "string"
+          },
+          "validUntil": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "PaymentsReport": {
         "properties": {
           "rows": {
@@ -4583,6 +5059,21 @@
         ],
         "type": "object"
       },
+      "QuotePage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Quote"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "type": ["string", "null"]
+          }
+        },
+        "required": ["items", "nextCursor"],
+        "type": "object"
+      },
       "QuoteRequest": {
         "properties": {
           "coupons": {
@@ -4927,6 +5418,30 @@
           }
         },
         "required": ["version", "lines"],
+        "type": "object"
+      },
+      "RecordPayment": {
+        "properties": {
+          "amountMinor": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "kind": {
+            "enum": ["deposit", "installment", "balance"],
+            "type": "string"
+          },
+          "method": {
+            "enum": ["cash", "card", "transfer", "other"],
+            "type": "string"
+          },
+          "reference": {
+            "default": "",
+            "maxLength": 80,
+            "type": "string"
+          }
+        },
+        "required": ["amountMinor", "method", "kind"],
         "type": "object"
       },
       "ReportExport": {
@@ -13855,6 +14370,663 @@
         },
         "summary": "How many of my notifications are unread",
         "tags": ["notifications"]
+      }
+    },
+    "/v1/orders/orders": {
+      "get": {
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "maxLength": 64,
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "enum": [
+                "pending",
+                "confirmed",
+                "picking",
+                "packed",
+                "ready",
+                "completed",
+                "cancelled"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "channel",
+            "required": false,
+            "schema": {
+              "enum": ["counter", "phone", "storefront"],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderPage"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Orders, newest first, by status and channel",
+        "tags": ["orders"]
+      },
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateOrder"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Order"
+                }
+              }
+            },
+            "description": "Created"
+          }
+        },
+        "summary": "Create an order; a layaway also takes its deposit and holds stock",
+        "tags": ["orders"]
+      }
+    },
+    "/v1/orders/orders/{id}": {
+      "get": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Order"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "One order with lines, payments and schedule",
+        "tags": ["orders"]
+      }
+    },
+    "/v1/orders/orders/{id}/advance": {
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdvanceOrder"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Order"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Move to picking, packed or ready",
+        "tags": ["orders"]
+      }
+    },
+    "/v1/orders/orders/{id}/cancel": {
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrdersEmptyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Order"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Cancel: releases stock and refunds (needs orders:refund when money is returned)",
+        "tags": ["orders"]
+      }
+    },
+    "/v1/orders/orders/{id}/complete": {
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompleteOrder"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Order"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Complete a paid, ready order: stock goes out",
+        "tags": ["orders"]
+      }
+    },
+    "/v1/orders/orders/{id}/confirm": {
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrdersEmptyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Order"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Confirm: reserves stock (409 when short)",
+        "tags": ["orders"]
+      }
+    },
+    "/v1/orders/orders/{id}/payments": {
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordPayment"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Order"
+                }
+              }
+            },
+            "description": "Created"
+          }
+        },
+        "summary": "Record a payment (never above the amount owed)",
+        "tags": ["orders"]
+      }
+    },
+    "/v1/orders/quotes": {
+      "get": {
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "maxLength": 64,
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "enum": ["draft", "sent", "accepted", "expired", "cancelled", "converted"],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuotePage"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Quotes, newest first, keyset-paged",
+        "tags": ["orders"]
+      },
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateQuote"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Quote"
+                }
+              }
+            },
+            "description": "Created"
+          }
+        },
+        "summary": "Create a draft quote; prices are frozen now",
+        "tags": ["orders"]
+      }
+    },
+    "/v1/orders/quotes/{id}": {
+      "get": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Quote"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "One quote with its lines",
+        "tags": ["orders"]
+      },
+      "patch": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchQuote"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Quote"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Edit a draft's lines and notes (re-prices). If-Match: current version",
+        "tags": ["orders"]
+      }
+    },
+    "/v1/orders/quotes/{id}/accept": {
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrdersEmptyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Quote"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Mark a sent quote accepted",
+        "tags": ["orders"]
+      }
+    },
+    "/v1/orders/quotes/{id}/cancel": {
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrdersEmptyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Quote"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Cancel an open quote",
+        "tags": ["orders"]
+      }
+    },
+    "/v1/orders/quotes/{id}/convert": {
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConvertQuote"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Order"
+                }
+              }
+            },
+            "description": "Created"
+          }
+        },
+        "summary": "Turn a sent or accepted quote into an order at its frozen prices",
+        "tags": ["orders"]
+      }
+    },
+    "/v1/orders/quotes/{id}/send": {
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrdersEmptyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Quote"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Send a draft quote",
+        "tags": ["orders"]
+      }
+    },
+    "/v1/orders/settings": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrdersSettings"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Order settings (defaults until saved)",
+        "tags": ["orders"]
+      },
+      "put": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrdersSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrdersSettings"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Replace order settings",
+        "tags": ["orders"]
       }
     },
     "/v1/pricing/fees": {
