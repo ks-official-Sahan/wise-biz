@@ -176,13 +176,20 @@ export async function putSettingsCommand(
     b.offlineCapBps,
     b.offlineCapMaxMinor,
     b.pendingTtlMinutes,
+    b.operatorPointsEnabled,
+    b.operatorMinorPerPoint,
+    b.upsellLineThreshold,
+    b.upsellBonusPoints,
+    b.lowVoidBonusPoints,
+    b.lowVoidMaxBps,
   ];
   let next: number;
   if (version === 0) {
     const r = await tx.query(
       `insert into loyalty.settings (tenant_id, enabled, currency, earn_minor_per_point, point_value_minor, expiry_months,
-         offline_cap_bps, offline_cap_max_minor, pending_ttl_minutes)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9) on conflict (tenant_id) do nothing`,
+         offline_cap_bps, offline_cap_max_minor, pending_ttl_minutes, operator_points_enabled, operator_minor_per_point,
+         upsell_line_threshold, upsell_bonus_points, low_void_bonus_points, low_void_max_bps)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) on conflict (tenant_id) do nothing`,
       [tenantId, ...values],
     );
     if (r.rowCount !== 1) throw stale();
@@ -196,8 +203,10 @@ export async function putSettingsCommand(
     const r = await tx.query(
       `update loyalty.settings set enabled = $2, currency = $3, earn_minor_per_point = $4, point_value_minor = $5,
          expiry_months = $6, offline_cap_bps = $7, offline_cap_max_minor = $8, pending_ttl_minutes = $9,
+         operator_points_enabled = $10, operator_minor_per_point = $11, upsell_line_threshold = $12,
+         upsell_bonus_points = $13, low_void_bonus_points = $14, low_void_max_bps = $15,
          version = version + 1, updated_at = now()
-       where tenant_id = $1 and version = $10`,
+       where tenant_id = $1 and version = $16`,
       [tenantId, ...values, version],
     );
     if (r.rowCount !== 1) throw stale();

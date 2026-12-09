@@ -1,6 +1,8 @@
 import { DomainError } from "@wise-biz/errors";
 
 import { loadAccount, resolveCustomer } from "../ctx.ts";
+import { operatorScore, rankRows } from "../domain/index.ts";
+import { OPERATOR_DEFAULTS } from "../schemas.ts";
 
 import type { TxHandle } from "@wise-biz/db";
 
@@ -164,6 +166,7 @@ export const DEFAULT_SETTINGS = {
   offlineCapMaxMinor: null,
   pendingTtlMinutes: 1440,
   version: 0,
+  ...OPERATOR_DEFAULTS,
 };
 
 export async function getSettings(tx: TxHandle, tenantId: string) {
@@ -177,9 +180,17 @@ export async function getSettings(tx: TxHandle, tenantId: string) {
     max: string | null;
     ttl: number;
     version: number;
+    op: boolean;
+    opm: number;
+    ut: number;
+    ub: number;
+    lb: number;
+    lm: number;
   }>(
     `select enabled, currency, earn_minor_per_point as earn, point_value_minor as value, expiry_months as months,
-       offline_cap_bps as bps, offline_cap_max_minor::text as max, pending_ttl_minutes as ttl, version
+       offline_cap_bps as bps, offline_cap_max_minor::text as max, pending_ttl_minutes as ttl, version,
+       operator_points_enabled as op, operator_minor_per_point as opm, upsell_line_threshold as ut,
+       upsell_bonus_points as ub, low_void_bonus_points as lb, low_void_max_bps as lm
      from loyalty.settings where tenant_id = $1`,
     [tenantId],
   );
@@ -196,6 +207,12 @@ export async function getSettings(tx: TxHandle, tenantId: string) {
         offlineCapMaxMinor: s.max === null ? null : Number(s.max),
         pendingTtlMinutes: s.ttl,
         version: s.version,
+        operatorPointsEnabled: s.op,
+        operatorMinorPerPoint: s.opm,
+        upsellLineThreshold: s.ut,
+        upsellBonusPoints: s.ub,
+        lowVoidBonusPoints: s.lb,
+        lowVoidMaxBps: s.lm,
       };
 }
 
@@ -284,4 +301,42 @@ export async function listEarnRules(tx: TxHandle, tenantId: string) {
     [tenantId],
   );
   return { items: r.rows.map(earnRuleView) };
+}
+
+/** Points of one operator-activity row set, grouped per operator: one aggregate query on operator_activity_board_idx. */
+export const leaderboardSql = `select operator_id,
+    coalesce(sum(points) filter (where kind = 'sale'), 0)::bigint as pts,
+    count(*) filter (where kind = 'sale')::int as sales,
+    count(*) filter (where kind = 'void')::int as voids
+  from loyalty.operator_activity
+  where tenant_id = $1 and branch_id = $2 and month = $3::date
+  group by operator_id`;
+
+/**
+ * Branch leaderboard for a UTC month ("YYYY-MM"): points only, rank 1 = most points (ties share a rank, then operator
+ * id order). The low-void bonus is applied here, at read time, to any month (also the running one). A tenant with
+ * operator points off gets an empty board.
+ */
+export async function leaderboard(tx: TxHandle, tenantId: string, branchId: string, month: string) {
+  const s = await tx.query<{ on: boolean; lb: number; lm: number }>(
+    `select operator_points_enabled as on, low_void_bonus_points as lb, low_void_max_bps as lm
+       from loyalty.settings where tenant_id = $1`,
+    [tenantId],
+  );
+  const cfg = s.rows[0];
+  if (cfg?.on !== true) return { items: [] };
+  const r = await tx.query<{ operator_id: string; pts: string; sales: number; voids: number }>(
+    leaderboardSql,
+    [tenantId, branchId, `${month}-01`],
+  );
+  const rows = r.rows
+    .map((x) => ({
+      operatorId: x.operator_id,
+      points: operatorScore(Number(x.pts), x.sales, x.voids, {
+        lowVoidBonusPoints: cfg.lb,
+        lowVoidMaxBps: cfg.lm,
+      }),
+    }))
+    .sort((a, b) => b.points - a.points || (a.operatorId < b.operatorId ? -1 : 1));
+  return { items: rankRows(rows) };
 }

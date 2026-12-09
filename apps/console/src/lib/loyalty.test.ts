@@ -4,6 +4,8 @@ import {
   EARN_RULE_FORM_EMPTY,
   REWARD_FORM_EMPTY,
   buildEarnRule,
+  leaderboardPath,
+  recentMonths,
   multiplierText,
   multiplierToBps,
   localToIso,
@@ -20,6 +22,16 @@ import {
   rewardForm,
   settingsForm,
 } from "./loyalty.ts";
+
+/** Operator-point fields as the API returns them by default. */
+const OPERATOR_VIEW = {
+  operatorPointsEnabled: false,
+  operatorMinorPerPoint: 100,
+  upsellLineThreshold: 5,
+  upsellBonusPoints: 0,
+  lowVoidBonusPoints: 0,
+  lowVoidMaxBps: 200,
+};
 
 describe("percentToBps and bpsToPercent", () => {
   it("converts whole and fractional percentages to basis points", () => {
@@ -91,6 +103,12 @@ describe("buildSettings", () => {
         offlineCapBps: 5000,
         offlineCapMaxMinor: null,
         pendingTtlMinutes: 1440,
+        operatorPointsEnabled: false,
+        operatorMinorPerPoint: 100,
+        upsellLineThreshold: 5,
+        upsellBonusPoints: 0,
+        lowVoidBonusPoints: 0,
+        lowVoidMaxBps: 200,
       },
     });
   });
@@ -166,11 +184,98 @@ describe("settingsForm", () => {
       offlineCapBps: 2500,
       offlineCapMaxMinor: null,
       pendingTtlMinutes: 60,
+      ...OPERATOR_VIEW,
       version: 3,
     });
     expect(f.offlineCapPercent).toBe("25");
     expect(f.expiryMonths).toBe("");
     expect(f.enabled).toBe(true);
+  });
+
+  it("shows the operator-point fields, with the void cap as a percentage", () => {
+    const f = settingsForm({
+      enabled: true,
+      currency: "LKR",
+      earnMinorPerPoint: 100,
+      pointValueMinor: 1,
+      expiryMonths: null,
+      offlineCapBps: 5000,
+      offlineCapMaxMinor: null,
+      pendingTtlMinutes: 60,
+      ...OPERATOR_VIEW,
+      operatorPointsEnabled: true,
+      operatorMinorPerPoint: 50,
+      lowVoidMaxBps: 250,
+      version: 3,
+    });
+    expect(f.operatorPointsEnabled).toBe(true);
+    expect(f.operatorMinorPerPoint).toBe("50");
+    expect(f.lowVoidMaxPercent).toBe("2.5");
+  });
+});
+
+describe("operator-point settings", () => {
+  const ok = { ...SETTINGS_FORM_EMPTY, currency: "LKR" };
+
+  it("sends the operator fields on every save, so a PUT never resets them", () => {
+    const r = buildSettings(ok);
+    expect(r.ok && r.body).toMatchObject({
+      operatorPointsEnabled: false,
+      operatorMinorPerPoint: 100,
+      upsellLineThreshold: 5,
+      upsellBonusPoints: 0,
+      lowVoidBonusPoints: 0,
+      lowVoidMaxBps: 200,
+    });
+  });
+
+  it("converts the void cap percentage to basis points", () => {
+    const r = buildSettings({ ...ok, lowVoidMaxPercent: "12.5" });
+    expect(r.ok && r.body.lowVoidMaxBps).toBe(1250);
+  });
+
+  it("reports bad operator fields by their API path", () => {
+    const r = buildSettings({
+      ...ok,
+      operatorMinorPerPoint: "0",
+      upsellLineThreshold: "",
+      upsellBonusPoints: "-1",
+      lowVoidBonusPoints: "1.5",
+      lowVoidMaxPercent: "101",
+    });
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect([...r.errors.keys()].sort()).toEqual([
+      "lowVoidBonusPoints",
+      "lowVoidMaxBps",
+      "operatorMinorPerPoint",
+      "upsellBonusPoints",
+      "upsellLineThreshold",
+    ]);
+  });
+
+  it("allows zero bonus points, which turns a bonus off", () => {
+    const r = buildSettings({ ...ok, upsellBonusPoints: "0", lowVoidBonusPoints: "0" });
+    expect(r.ok).toBe(true);
+  });
+});
+
+describe("recentMonths and leaderboardPath", () => {
+  it("lists the UTC month and the months before it, newest first, across a year end", () => {
+    const months = recentMonths(new Date("2026-01-15T12:00:00Z"), 3).map((m) => m.value);
+    expect(months).toEqual(["2026-01", "2025-12", "2025-11"]);
+  });
+
+  it("uses the UTC month, not the local one, at the turn of the month", () => {
+    // 23:30 UTC on 31 March is already 1 April in UTC+5:30, but the API month is UTC.
+    const months = recentMonths(new Date("2026-03-31T23:30:00Z"), 1).map((m) => m.value);
+    expect(months).toEqual(["2026-03"]);
+  });
+
+  it("builds the leaderboard query with branch and month", () => {
+    expect(leaderboardPath("0190f0a0-0000-7000-8000-000000000001", "2026-03")).toBe(
+      "/v1/loyalty/operators/leaderboard?branchId=0190f0a0-0000-7000-8000-000000000001&month=2026-03",
+    );
   });
 });
 
@@ -186,6 +291,7 @@ describe("money text on edit", () => {
       offlineCapBps: 2500,
       offlineCapMaxMinor: 9007199254740901,
       pendingTtlMinutes: 60,
+      ...OPERATOR_VIEW,
       version: 3,
     });
     expect(f.offlineCapMax).toBe("90071992547409.01");

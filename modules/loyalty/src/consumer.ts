@@ -27,6 +27,7 @@ import {
   earnPointsForLines,
   effectiveBps,
   lineEarnBps,
+  operatorSalePoints,
   reversalTarget,
   tierFor,
 } from "./domain/index.ts";
@@ -79,7 +80,10 @@ const SaleCompleted = z.object({
     customerId: uuid.nullish(),
     currency: z.string(),
     completedAt: when,
+    businessDate: z.iso.date().optional(),
     promotionIds: z.array(z.string()).default([]),
+    operatorId: uuid.nullish(),
+    branchId: uuid.nullish(),
     lines: z.array(z.object({ variantId: z.string().optional(), taxMinor: int, totalMinor: int })),
     tenders: z.array(tender),
   }),
@@ -93,6 +97,67 @@ const SaleVoided = z.object({
   tenantId: uuid,
   data: z.object({ saleId: uuid, voidId: uuid, occurredAt: when }),
 });
+
+/** Branch-local month from the sale's businessDate (YYYY-MM-DD); UTC month of `at` when an older event lacks it. */
+const monthOf = (businessDate: string | undefined, at: Date) =>
+  `${(businessDate ?? at.toISOString()).slice(0, 7)}-01`;
+
+/**
+ * Operator points (opt-in): one insert-only operator_activity row per sale, exactly once by the unique key. Skipped
+ * when the program is off or the event lacks operator or branch.
+ */
+async function recordOperatorSale(
+  c: Ctx,
+  d: z.infer<typeof SaleCompleted>["data"],
+  s: Settings | null,
+): Promise<void> {
+  if (s?.enabled !== true || !s.operatorPointsEnabled || d.operatorId == null || d.branchId == null)
+    return;
+  const at = new Date(d.completedAt);
+  const net = Math.max(
+    0,
+    d.lines.reduce((sum, l) => sum + l.totalMinor - l.taxMinor, 0),
+  );
+  const points = operatorSalePoints(net, d.lines.length, {
+    minorPerPoint: s.operatorMinorPerPoint,
+    upsellLineThreshold: s.upsellLineThreshold,
+    upsellBonusPoints: s.upsellBonusPoints,
+  });
+  await c.q.query(
+    `insert into loyalty.operator_activity (tenant_id, id, operator_id, branch_id, kind, sale_id, net_minor, line_count,
+       points, occurred_at, month)
+     values ($1, $2, $3, $4, 'sale', $5, $6, $7, $8, $9, $10::date) on conflict do nothing`,
+    [
+      c.tenantId,
+      uuidv7(),
+      d.operatorId,
+      d.branchId,
+      d.saleId,
+      net,
+      d.lines.length,
+      points,
+      at,
+      monthOf(d.businessDate, at),
+    ],
+  );
+}
+
+/**
+ * A void counts against the ORIGINAL sale's operator, branch and month (copied from its activity row), so the monthly
+ * void rate is "voided sales of that month / sales of that month". Not gated on the current setting: a sale row exists
+ * only if the program was on when it sold, and toggling the flag must not drop its void. No row for the sale (program
+ * was off, or the void arrived first): nothing is recorded. Points are always 0. Caller holds the per-sale lock.
+ */
+async function recordOperatorVoid(c: Ctx, d: z.infer<typeof SaleVoided>["data"]): Promise<void> {
+  await c.q.query(
+    `insert into loyalty.operator_activity (tenant_id, id, operator_id, branch_id, kind, sale_id, net_minor, line_count,
+       points, occurred_at, month)
+     select tenant_id, $3, operator_id, branch_id, 'void', sale_id, 0, 0, 0, $4, month
+       from loyalty.operator_activity where tenant_id = $1 and kind = 'sale' and sale_id = $2
+     on conflict do nothing`,
+    [c.tenantId, d.saleId, uuidv7(), new Date(d.occurredAt)],
+  );
+}
 const ReturnCompleted = z.object({
   tenantId: uuid,
   data: z.object({
@@ -730,7 +795,9 @@ export function createLoyaltyConsumer(): LoyaltyConsumer {
           const settings = await loadSettings(c.q, c.tenantId);
           const withTiers = { ...c, tiers: await loadTiers(c.q, c.tenantId) };
           // Per-sale lock first, then customer locks in sorted order inside (lockCustomers): the same order as void and return.
-          await lockSale(withTiers, SaleCompleted.parse(event.payload).data.saleId);
+          const sale = SaleCompleted.parse(event.payload).data;
+          await lockSale(withTiers, sale.saleId);
+          await recordOperatorSale(c, sale, settings);
           await onSaleCompleted(withTiers, event.payload, settings);
           await appendOutbox(c.q, withTiers.out);
           return;
@@ -738,6 +805,12 @@ export function createLoyaltyConsumer(): LoyaltyConsumer {
         case "sales.sale.voided":
         case "sales.return.completed": {
           const withTiers = { ...c, tiers: await loadTiers(c.q, c.tenantId) };
+          if (event.type === "sales.sale.voided") {
+            // Per-sale lock before the lookup: a concurrent sale.completed for the same sale commits first.
+            const v = SaleVoided.parse(event.payload).data;
+            await lockSale(c, v.saleId);
+            await recordOperatorVoid(c, v);
+          }
           await (event.type === "sales.sale.voided" ? onSaleVoided : onReturnCompleted)(
             withTiers,
             event.payload,

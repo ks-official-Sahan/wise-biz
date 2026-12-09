@@ -11,6 +11,7 @@ import {
   Stack,
   TextField,
   ErrorState,
+  styles,
 } from "@/components/ui.tsx";
 import { ApiError } from "@/lib/api.ts";
 import { useCommand } from "@/lib/command.ts";
@@ -22,6 +23,7 @@ import {
   settingsForm,
   useLoyaltySettings,
 } from "@/lib/loyalty.ts";
+import { mayShow, useHeldPermissions } from "@/lib/permissions.ts";
 import { useProfile } from "@/lib/queries.ts";
 import { useTenant } from "@/lib/tenant.tsx";
 
@@ -35,6 +37,7 @@ export function SettingsPanel() {
   const t = tenant.tenantId;
   const settings = useLoyaltySettings(t);
   const profile = useProfile(t);
+  const canWrite = mayShow(useHeldPermissions(t).data, "loyalty:write");
   const [savedAt, setSavedAt] = useState<number | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -59,6 +62,7 @@ export function SettingsPanel() {
         key={settings.data.version}
         view={settings.data}
         defaultCurrency={profile.data?.currency ?? ""}
+        canWrite={canWrite}
         onSaved={() => {
           setNotice(null);
           setSavedAt(Date.now());
@@ -77,11 +81,14 @@ export function SettingsPanel() {
 function SettingsEditor({
   view,
   defaultCurrency,
+  canWrite,
   onSaved,
   onStale,
 }: {
   readonly view: LoyaltySettingsView;
   readonly defaultCurrency: string;
+  /** Without loyalty:write the save and operator-point controls are not shown. */
+  readonly canWrite: boolean;
   readonly onSaved: () => void;
   readonly onStale: () => void;
 }) {
@@ -226,12 +233,91 @@ function SettingsEditor({
           }}
         />
       </div>
-      <Row spread>
-        <span />
-        <Button type="submit" busy={save.busy}>
-          Save settings
-        </Button>
-      </Row>
+      {canWrite ? (
+        <fieldset className={s.form}>
+          <legend>Operator points</legend>
+          <label className={s.check}>
+            <input
+              type="checkbox"
+              checked={form.operatorPointsEnabled}
+              onChange={(e) => {
+                set("operatorPointsEnabled", e.target.checked);
+              }}
+            />
+            Operators earn points on their sales
+          </label>
+          <div className={s.grid}>
+            <TextField
+              label="Spend per operator point, minor units"
+              help="Sales value that earns an operator one point. 100 means one point per 1.00 sold."
+              inputMode="numeric"
+              autoComplete="off"
+              value={form.operatorMinorPerPoint}
+              error={errors.get("operatorMinorPerPoint")}
+              onChange={(e) => {
+                set("operatorMinorPerPoint", e.target.value);
+              }}
+            />
+            <TextField
+              label="Lines for an upsell"
+              help="A sale with at least this many lines counts as an upsell."
+              inputMode="numeric"
+              autoComplete="off"
+              value={form.upsellLineThreshold}
+              error={errors.get("upsellLineThreshold")}
+              onChange={(e) => {
+                set("upsellLineThreshold", e.target.value);
+              }}
+            />
+            <TextField
+              label="Upsell bonus, points"
+              help="Extra points for each upsell sale. 0 turns the bonus off."
+              inputMode="numeric"
+              autoComplete="off"
+              value={form.upsellBonusPoints}
+              error={errors.get("upsellBonusPoints")}
+              onChange={(e) => {
+                set("upsellBonusPoints", e.target.value);
+              }}
+            />
+            <TextField
+              label="Low-void bonus, points per month"
+              help="Monthly bonus for an operator whose void rate is within the cap. 0 turns it off."
+              inputMode="numeric"
+              autoComplete="off"
+              value={form.lowVoidBonusPoints}
+              error={errors.get("lowVoidBonusPoints")}
+              onChange={(e) => {
+                set("lowVoidBonusPoints", e.target.value);
+              }}
+            />
+            <TextField
+              label="Low-void cap, percent of sales"
+              help="Highest void rate that still earns the monthly low-void bonus."
+              inputMode="decimal"
+              autoComplete="off"
+              value={form.lowVoidMaxPercent}
+              error={errors.get("lowVoidMaxBps")}
+              onChange={(e) => {
+                set("lowVoidMaxPercent", e.target.value);
+              }}
+            />
+          </div>
+        </fieldset>
+      ) : (
+        <p className={styles.muted}>
+          Operator points are {form.operatorPointsEnabled ? "on" : "off"}. Changing them needs
+          loyalty write access.
+        </p>
+      )}
+      {canWrite ? (
+        <Row spread>
+          <span />
+          <Button type="submit" busy={save.busy}>
+            Save settings
+          </Button>
+        </Row>
+      ) : null}
     </form>
   );
 }

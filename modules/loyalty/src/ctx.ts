@@ -20,6 +20,12 @@ export interface Settings {
   offlineCapBps: number;
   offlineCapMaxMinor: number | null;
   pendingTtlMinutes: number;
+  operatorPointsEnabled: boolean;
+  operatorMinorPerPoint: number;
+  upsellLineThreshold: number;
+  upsellBonusPoints: number;
+  lowVoidBonusPoints: number;
+  lowVoidMaxBps: number;
 }
 export interface Ctx {
   readonly q: TxHandle;
@@ -110,9 +116,17 @@ export async function loadSettings(q: TxHandle, tenantId: string): Promise<Setti
     bps: number;
     max: string | null;
     ttl: number;
+    op: boolean;
+    opm: number;
+    ut: number;
+    ub: number;
+    lb: number;
+    lm: number;
   }>(
     `select enabled, currency, earn_minor_per_point as earn, point_value_minor as value, expiry_months as months,
-            offline_cap_bps as bps, offline_cap_max_minor::text as max, pending_ttl_minutes as ttl
+            offline_cap_bps as bps, offline_cap_max_minor::text as max, pending_ttl_minutes as ttl,
+            operator_points_enabled as op, operator_minor_per_point as opm, upsell_line_threshold as ut,
+            upsell_bonus_points as ub, low_void_bonus_points as lb, low_void_max_bps as lm
        from loyalty.settings where tenant_id = $1`,
     [tenantId],
   );
@@ -128,6 +142,12 @@ export async function loadSettings(q: TxHandle, tenantId: string): Promise<Setti
         offlineCapBps: s.bps,
         offlineCapMaxMinor: s.max === null ? null : Number(s.max),
         pendingTtlMinutes: s.ttl,
+        operatorPointsEnabled: s.op,
+        operatorMinorPerPoint: s.opm,
+        upsellLineThreshold: s.ut,
+        upsellBonusPoints: s.ub,
+        lowVoidBonusPoints: s.lb,
+        lowVoidMaxBps: s.lm,
       };
 }
 

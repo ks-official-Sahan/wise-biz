@@ -2638,6 +2638,32 @@
         "required": ["items"],
         "type": "object"
       },
+      "LoyaltyLeaderboard": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "operatorId": {
+                  "$ref": "#/components/schemas/Uuid7"
+                },
+                "points": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "rank": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "required": ["operatorId", "points", "rank"],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["items"],
+        "type": "object"
+      },
       "LoyaltyLedgerEntry": {
         "additionalProperties": false,
         "properties": {
@@ -2989,6 +3015,18 @@
             "minimum": 1,
             "type": ["integer", "null"]
           },
+          "lowVoidBonusPoints": {
+            "default": 0,
+            "maximum": 2147483647,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "lowVoidMaxBps": {
+            "default": 200,
+            "maximum": 10000,
+            "minimum": 0,
+            "type": "integer"
+          },
           "offlineCapBps": {
             "maximum": 10000,
             "minimum": 0,
@@ -2999,12 +3037,34 @@
             "minimum": 0,
             "type": ["integer", "null"]
           },
+          "operatorMinorPerPoint": {
+            "default": 100,
+            "maximum": 2147483647,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "operatorPointsEnabled": {
+            "default": false,
+            "type": "boolean"
+          },
           "pendingTtlMinutes": {
             "maximum": 43200,
             "minimum": 1,
             "type": "integer"
           },
           "pointValueMinor": {
+            "maximum": 2147483647,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "upsellBonusPoints": {
+            "default": 0,
+            "maximum": 2147483647,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "upsellLineThreshold": {
+            "default": 5,
             "maximum": 2147483647,
             "minimum": 1,
             "type": "integer"
@@ -3041,6 +3101,16 @@
             "minimum": 1,
             "type": ["integer", "null"]
           },
+          "lowVoidBonusPoints": {
+            "maximum": 2147483647,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "lowVoidMaxBps": {
+            "maximum": 10000,
+            "minimum": 0,
+            "type": "integer"
+          },
           "offlineCapBps": {
             "maximum": 10000,
             "minimum": 0,
@@ -3051,12 +3121,30 @@
             "minimum": 0,
             "type": ["integer", "null"]
           },
+          "operatorMinorPerPoint": {
+            "maximum": 2147483647,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "operatorPointsEnabled": {
+            "type": "boolean"
+          },
           "pendingTtlMinutes": {
             "maximum": 43200,
             "minimum": 1,
             "type": "integer"
           },
           "pointValueMinor": {
+            "maximum": 2147483647,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "upsellBonusPoints": {
+            "maximum": 2147483647,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "upsellLineThreshold": {
             "maximum": 2147483647,
             "minimum": 1,
             "type": "integer"
@@ -3075,7 +3163,13 @@
           "offlineCapBps",
           "offlineCapMaxMinor",
           "pendingTtlMinutes",
-          "version"
+          "version",
+          "operatorPointsEnabled",
+          "operatorMinorPerPoint",
+          "upsellLineThreshold",
+          "upsellBonusPoints",
+          "lowVoidBonusPoints",
+          "lowVoidMaxBps"
         ],
         "type": "object"
       },
@@ -12650,6 +12744,43 @@
           }
         },
         "summary": "Change or deactivate (active=false) an earn rule. If-Match: current version",
+        "tags": ["loyalty"]
+      }
+    },
+    "/v1/loyalty/operators/leaderboard": {
+      "get": {
+        "parameters": [
+          {
+            "in": "query",
+            "name": "branchId",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid7"
+            }
+          },
+          {
+            "in": "query",
+            "name": "month",
+            "required": true,
+            "schema": {
+              "pattern": "^\\d{4}-(0[1-9]|1[0-2])$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoyaltyLeaderboard"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Operator points for one branch and UTC month (points only, ranked)",
         "tags": ["loyalty"]
       }
     },

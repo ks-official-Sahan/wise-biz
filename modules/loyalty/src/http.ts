@@ -16,6 +16,7 @@ import {
 import {
   getAccount,
   getSettings,
+  leaderboard,
   listEarnRules,
   listFlagged,
   listLedger,
@@ -34,6 +35,8 @@ import {
   CustomerParam,
   FlaggedQuery,
   IdParam,
+  LeaderboardQuery,
+  LeaderboardView,
   LedgerQuery,
   LoyaltyAccount,
   LoyaltyLedgerPage,
@@ -74,6 +77,15 @@ const created = <T>(schema: T) => ({ 201: { description: "Created", ...json(sche
 const tags = ["loyalty"];
 
 const routes = {
+  leaderboard: createRoute({
+    method: "get",
+    path: "/v1/loyalty/operators/leaderboard",
+    tags,
+    summary: "Operator points for one branch and UTC month (points only, ranked)",
+    middleware: read,
+    request: { query: LeaderboardQuery },
+    responses: ok(LeaderboardView),
+  }),
   account: createRoute({
     method: "get",
     path: "/v1/loyalty/accounts/{customerId}",
@@ -247,6 +259,14 @@ export function mountRoutes(app: OpenAPIHono<AppEnv>, deps: ModuleDeps): void {
     return withTenantTx(deps.pool, tenant, (tx) => fn(tx, tenant.tenantId));
   };
 
+  app.openapi(routes.leaderboard, async (c) => {
+    const { branchId, month } = c.req.valid("query");
+    authorize(c, "loyalty:read", { branchId }); // branch outside the caller's scope: 404
+    return c.json(
+      as(LeaderboardView, await reading(c, (tx, t) => leaderboard(tx, t, branchId, month))),
+      200,
+    );
+  });
   app.openapi(routes.account, async (c) => {
     const { customerId } = c.req.valid("param");
     return c.json(

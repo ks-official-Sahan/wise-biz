@@ -10,7 +10,7 @@ import { createCatalog, matrixFromRows } from "@wise-biz/policy";
 import { testDatabase } from "@wise-biz/testing/containers";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { flaggedQuery, ledgerPageQuery } from "../src/application/queries.ts";
+import { flaggedQuery, leaderboardSql, ledgerPageQuery } from "../src/application/queries.ts";
 import { createLoyaltyModule } from "../src/index.ts";
 
 import type { AppEnv } from "@wise-biz/module-kit";
@@ -50,7 +50,7 @@ afterAll(async () => {
   await db.drop();
 });
 
-function appFor(tenantId: string, role: string) {
+function appFor(tenantId: string, role: string, branchScope: "all" | string[] = "all") {
   const app = new OpenAPIHono<AppEnv>({
     defaultHook: (res) => {
       if (!res.success) throw new DomainError("VALIDATION_FAILED", "invalid request");
@@ -64,7 +64,7 @@ function appFor(tenantId: string, role: string) {
       sessionId: "01900000-0000-7000-8000-0000000000aa",
       tenantId,
       roles: [role],
-      branchScope: "all",
+      branchScope,
       permissionsVersion: 1,
     });
     c.set("logger", { info: () => undefined } as never);
@@ -593,5 +593,141 @@ describe("earn rules", () => {
       (await mgr(B, "PATCH", `/earn-rules/${made.body.id}`, { active: false }, { "if-match": "1" }))
         .status,
     ).toBe(404);
+  });
+});
+
+describe("operator leaderboard", () => {
+  const BR = uuidv7();
+  const seed = async (
+    t: string,
+    op: string,
+    kind: "sale" | "void",
+    points: number,
+    month = "2026-03-01",
+    branch = BR,
+  ) =>
+    admin.query(
+      `insert into loyalty.operator_activity (tenant_id, id, operator_id, branch_id, kind, sale_id, net_minor, line_count, points, occurred_at, month)
+       values ($1, $2, $3, $4, $5, $6, 0, 1, $7, $8::date, $8::date)`,
+      [t, uuidv7(), op, branch, kind, uuidv7(), points, month],
+    );
+  const enable = (t: string, extra: object = {}) =>
+    mgr(
+      t,
+      "PUT",
+      "/settings",
+      { ...SETTINGS, operatorPointsEnabled: true, ...extra },
+      { "if-match": '"0"' },
+    );
+  const board = (t: string, q = `branchId=${BR}&month=2026-03`, role = "reader") =>
+    call(t, role, "GET", `/operators/leaderboard?${q}`);
+
+  it("settings round-trip the operator fields; defaults keep it off", async () => {
+    const t = uuidv7();
+    expect((await mgr(t, "GET", "/settings")).body).toMatchObject({
+      operatorPointsEnabled: false,
+      operatorMinorPerPoint: 100,
+    });
+    const put = await enable(t, {
+      operatorMinorPerPoint: 50,
+      upsellLineThreshold: 4,
+      upsellBonusPoints: 2,
+      lowVoidBonusPoints: 9,
+      lowVoidMaxBps: 300,
+    });
+    expect(put.status).toBe(200);
+    expect((await mgr(t, "GET", "/settings")).body).toMatchObject({
+      operatorPointsEnabled: true,
+      operatorMinorPerPoint: 50,
+      upsellLineThreshold: 4,
+      upsellBonusPoints: 2,
+      lowVoidBonusPoints: 9,
+      lowVoidMaxBps: 300,
+    });
+    for (const bad of [
+      { operatorMinorPerPoint: 0 },
+      { upsellBonusPoints: -1 },
+      { lowVoidMaxBps: 10_001 },
+    ])
+      expect(
+        (await mgr(t, "PUT", "/settings", { ...SETTINGS, ...bad }, { "if-match": '"1"' })).status,
+      ).toBe(422);
+  });
+
+  it("ranks by points with the low-void bonus; ties share a rank; points only", async () => {
+    const t = uuidv7();
+    await enable(t, { lowVoidBonusPoints: 20, lowVoidMaxBps: 1000 });
+    const [a, b, c, d] = [uuidv7(), uuidv7(), uuidv7(), uuidv7()].sort() as unknown as [
+      string,
+      string,
+      string,
+      string,
+    ];
+    await seed(t, a, "sale", 30);
+    await seed(t, a, "sale", 30);
+    await seed(t, a, "void", 0); // 1/2 voids: no bonus -> 60
+    await seed(t, b, "sale", 50); // bonus -> 70
+    await seed(t, c, "sale", 70); // bonus -> 90... use another month row to prove isolation below
+    await seed(t, d, "sale", 50, "2026-04-01"); // other month: excluded
+    await seed(t, d, "sale", 5, "2026-03-01", uuidv7()); // other branch: excluded
+    const r = await board(t);
+    expect(r.status).toBe(200);
+    expect(r.body.items).toEqual([
+      { operatorId: c, points: 90, rank: 1 },
+      { operatorId: b, points: 70, rank: 2 },
+      { operatorId: a, points: 60, rank: 3 },
+    ]);
+    expect(JSON.stringify(r.body)).not.toMatch(/void|net|sales/i);
+    await seed(t, d, "sale", 50); // d: 50+20 = 70 ties with b
+    const r2 = await board(t);
+    expect(r2.body.items.map((x: any) => x.rank)).toEqual([1, 2, 2, 4]);
+  });
+
+  it("disabled tenant gets an empty board", async () => {
+    const t = uuidv7();
+    await seed(t, uuidv7(), "sale", 10);
+    expect((await board(t)).body.items).toEqual([]);
+  });
+
+  it("404 without loyalty:read or outside the branch scope; 422 on a bad month or branch", async () => {
+    const t = uuidv7();
+    await enable(t);
+    expect((await board(t, `branchId=${BR}&month=2026-03`, "nobody")).status).toBe(404);
+    const scoped = await appFor(t, "reader", [uuidv7()]).request(
+      `/v1/loyalty/operators/leaderboard?branchId=${BR}&month=2026-03`,
+    );
+    expect(scoped.status).toBe(404);
+    for (const q of [
+      `branchId=${BR}&month=2026-13`,
+      `branchId=${BR}&month=2026-3`,
+      `branchId=${BR}`,
+      `branchId=x&month=2026-03`,
+    ])
+      expect((await board(t, q)).status).toBe(422);
+  });
+
+  it("another tenant sees nothing", async () => {
+    const a = uuidv7();
+    const b = uuidv7();
+    await enable(a);
+    await enable(b);
+    await seed(a, uuidv7(), "sale", 10);
+    expect((await board(b)).body.items).toEqual([]);
+  });
+
+  it("the aggregate uses operator_activity_board_idx", async () => {
+    const t = uuidv7();
+    await seed(t, uuidv7(), "sale", 10);
+    await admin.query("analyze loyalty.operator_activity");
+    const plan = await withTenantTx(pool, { tenantId: t, requestId: "explain" }, async (tx) => {
+      await tx.query("set local enable_seqscan = off");
+      const r = await tx.query<{ "QUERY PLAN": string }>(`explain ${leaderboardSql}`, [
+        t,
+        BR,
+        "2026-03-01",
+      ]);
+      return r.rows.map((x) => x["QUERY PLAN"]).join("\n");
+    });
+    expect(plan).toContain("operator_activity_board_idx");
   });
 });

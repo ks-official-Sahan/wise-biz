@@ -22,6 +22,13 @@ export interface LoyaltySettingsView {
   readonly offlineCapBps: number;
   readonly offlineCapMaxMinor: number | null;
   readonly pendingTtlMinutes: number;
+  readonly operatorPointsEnabled: boolean;
+  readonly operatorMinorPerPoint: number;
+  readonly upsellLineThreshold: number;
+  readonly upsellBonusPoints: number;
+  readonly lowVoidBonusPoints: number;
+  /** Void rate cap in basis points of sales (200 is 2%). */
+  readonly lowVoidMaxBps: number;
   readonly version: number;
 }
 
@@ -69,7 +76,51 @@ export const loyaltyKeys = {
   rewards: (t: string) => [t, "loyalty", "rewards"] as const,
   flagged: (t: string) => [t, "loyalty", "flagged"] as const,
   earnRules: (t: string) => [t, "loyalty", "earn-rules"] as const,
+  leaderboard: (t: string, branchId: string, month: string) =>
+    [t, "loyalty", "leaderboard", branchId, month] as const,
 };
+
+export interface OperatorRank {
+  readonly operatorId: string;
+  readonly points: number;
+  /** Ties share a rank. */
+  readonly rank: number;
+}
+
+/** Path for GET /v1/loyalty/operators/leaderboard. Pure, so the query text is testable. */
+export function leaderboardPath(branchId: string, month: string): `/v1/${string}` {
+  return `/v1/loyalty/operators/leaderboard?${new URLSearchParams({ branchId, month }).toString()}`;
+}
+
+/** Operator points for one branch and one UTC month, ranked. Disabled until a branch is known. */
+export const useOperatorLeaderboard = (t: string, branchId: string, month: string) =>
+  useQuery({
+    queryKey: loyaltyKeys.leaderboard(t, branchId, month),
+    queryFn: ({ signal }) =>
+      api<{ items: OperatorRank[] }>("GET", leaderboardPath(branchId, month), { signal }),
+    enabled: branchId !== "",
+    staleTime: STALE.list,
+    select: (d) => d.items,
+  });
+
+export interface MonthOption {
+  /** "YYYY-MM", UTC, as the API takes it. */
+  readonly value: string;
+  readonly label: string;
+}
+
+/** The month of `now` and the months before it, newest first. Months are UTC, like the API. */
+export function recentMonths(now: Date, count: number): MonthOption[] {
+  const out: MonthOption[] = [];
+  for (let i = 0; i < count; i++) {
+    const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - i, 1));
+    out.push({
+      value: `${String(d.getUTCFullYear())}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`,
+      label: d.toLocaleString(undefined, { month: "long", year: "numeric", timeZone: "UTC" }),
+    });
+  }
+  return out;
+}
 
 export const useLoyaltySettings = (t: string) =>
   useQuery({
@@ -208,6 +259,13 @@ export interface SettingsForm {
   /** Money text in the currency ("1,500.00"); blank = no maximum. */
   readonly offlineCapMax: string;
   readonly pendingTtlMinutes: string;
+  readonly operatorPointsEnabled: boolean;
+  readonly operatorMinorPerPoint: string;
+  readonly upsellLineThreshold: string;
+  readonly upsellBonusPoints: string;
+  readonly lowVoidBonusPoints: string;
+  /** Void rate cap as a percentage of sales ("2" is 2%). */
+  readonly lowVoidMaxPercent: string;
 }
 
 export const SETTINGS_FORM_EMPTY: SettingsForm = {
@@ -219,6 +277,12 @@ export const SETTINGS_FORM_EMPTY: SettingsForm = {
   offlineCapPercent: "50",
   offlineCapMax: "",
   pendingTtlMinutes: "1440",
+  operatorPointsEnabled: false,
+  operatorMinorPerPoint: "100",
+  upsellLineThreshold: "5",
+  upsellBonusPoints: "0",
+  lowVoidBonusPoints: "0",
+  lowVoidMaxPercent: "2",
 };
 
 /** Form values from a stored program. Money and percentages are shown as the user types them. */
@@ -232,6 +296,12 @@ export function settingsForm(v: LoyaltySettingsView): SettingsForm {
     offlineCapPercent: bpsToPercent(v.offlineCapBps),
     offlineCapMax: v.offlineCapMaxMinor === null ? "" : priceText(v.offlineCapMaxMinor, v.currency),
     pendingTtlMinutes: String(v.pendingTtlMinutes),
+    operatorPointsEnabled: v.operatorPointsEnabled,
+    operatorMinorPerPoint: String(v.operatorMinorPerPoint),
+    upsellLineThreshold: String(v.upsellLineThreshold),
+    upsellBonusPoints: String(v.upsellBonusPoints),
+    lowVoidBonusPoints: String(v.lowVoidBonusPoints),
+    lowVoidMaxPercent: bpsToPercent(v.lowVoidMaxBps),
   };
 }
 
@@ -244,6 +314,12 @@ export interface SettingsBody {
   readonly offlineCapBps: number;
   readonly offlineCapMaxMinor: number | null;
   readonly pendingTtlMinutes: number;
+  readonly operatorPointsEnabled: boolean;
+  readonly operatorMinorPerPoint: number;
+  readonly upsellLineThreshold: number;
+  readonly upsellBonusPoints: number;
+  readonly lowVoidBonusPoints: number;
+  readonly lowVoidMaxBps: number;
 }
 
 /** PUT /v1/loyalty/settings body (no version: it travels in If-Match). Field keys match the API paths for 422 messages. */
@@ -274,7 +350,29 @@ export function buildSettings(f: SettingsForm): Built<SettingsBody> {
   }
   const ttl = whole(f.pendingTtlMinutes, 1, 43_200);
   if (ttl === null) errors.set("pendingTtlMinutes", "Enter 1 to 43200 minutes.");
-  if (errors.size > 0 || earn === null || value === null || bps === null || ttl === null)
+  const opMinor = whole(f.operatorMinorPerPoint, 1, INT4_MAX);
+  if (opMinor === null)
+    errors.set("operatorMinorPerPoint", "Enter the spend per operator point, 1 or more.");
+  const upsellLines = whole(f.upsellLineThreshold, 1, INT4_MAX);
+  if (upsellLines === null) errors.set("upsellLineThreshold", "Enter a line count, 1 or more.");
+  const upsellBonus = whole(f.upsellBonusPoints, 0, INT4_MAX);
+  if (upsellBonus === null) errors.set("upsellBonusPoints", "Enter bonus points, 0 or more.");
+  const lowVoidBonus = whole(f.lowVoidBonusPoints, 0, INT4_MAX);
+  if (lowVoidBonus === null) errors.set("lowVoidBonusPoints", "Enter bonus points, 0 or more.");
+  const lowVoidBps = percentToBps(f.lowVoidMaxPercent);
+  if (lowVoidBps === null) errors.set("lowVoidMaxBps", "Enter a void rate from 0 to 100 percent.");
+  if (
+    errors.size > 0 ||
+    earn === null ||
+    value === null ||
+    bps === null ||
+    ttl === null ||
+    opMinor === null ||
+    upsellLines === null ||
+    upsellBonus === null ||
+    lowVoidBonus === null ||
+    lowVoidBps === null
+  )
     return { ok: false, errors };
   return {
     ok: true,
@@ -287,6 +385,12 @@ export function buildSettings(f: SettingsForm): Built<SettingsBody> {
       offlineCapBps: bps,
       offlineCapMaxMinor: cap,
       pendingTtlMinutes: ttl,
+      operatorPointsEnabled: f.operatorPointsEnabled,
+      operatorMinorPerPoint: opMinor,
+      upsellLineThreshold: upsellLines,
+      upsellBonusPoints: upsellBonus,
+      lowVoidBonusPoints: lowVoidBonus,
+      lowVoidMaxBps: lowVoidBps,
     },
   };
 }

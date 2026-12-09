@@ -62,6 +62,12 @@ const CONFIGURED = {
   offlineCapBps: 5000,
   offlineCapMaxMinor: null,
   pendingTtlMinutes: 1440,
+  operatorPointsEnabled: false,
+  operatorMinorPerPoint: 100,
+  upsellLineThreshold: 5,
+  upsellBonusPoints: 0,
+  lowVoidBonusPoints: 0,
+  lowVoidMaxBps: 200,
   version: 3,
 };
 
