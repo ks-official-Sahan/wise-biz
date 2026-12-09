@@ -30,6 +30,7 @@ export {
 
 export { CUSTOMER_STATS_CONSUMER, createCustomerStatsConsumer } from "./consumer.ts";
 export { runCampaignSends } from "./jobs/campaigns.ts";
+export { customerEmail } from "./jobs/contact.ts";
 export type { CampaignJobDeps, CampaignMailer } from "./jobs/campaigns.ts";
 export { CampaignQueuedV1, CampaignSentV1 } from "./events.ts";
 

@@ -21,7 +21,10 @@ export {
 } from "./events.ts";
 export { runOrderExpirySweep } from "./jobs.ts";
 export type { ExpireDeps } from "./jobs.ts";
+export { runCustomerMessages } from "./send-messages.ts";
+export type { MessagesDeps } from "./send-messages.ts";
 export type {
+  DocsPort,
   HoldLine,
   InventoryPort,
   OrdersDeps,

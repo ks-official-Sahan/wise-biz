@@ -26,7 +26,12 @@ import {
   createPartitionJob,
   createPeriodic,
 } from "@wise-biz/module-audit";
-import { createFieldCrypto, envKeyWrapper, runCampaignSends } from "@wise-biz/module-customers";
+import {
+  createFieldCrypto,
+  customerEmail,
+  envKeyWrapper,
+  runCampaignSends,
+} from "@wise-biz/module-customers";
 import { runMissedHeartbeats } from "@wise-biz/module-devices";
 import {
   ensureInventoryPartitions,
@@ -37,8 +42,9 @@ import {
 } from "@wise-biz/module-inventory";
 import { runAbandonSweep, runExpirySweep } from "@wise-biz/module-loyalty";
 import { createExpoPush, runDeliveries } from "@wise-biz/module-notifications";
-import { runOrderExpirySweep } from "@wise-biz/module-orders";
+import { runCustomerMessages, runOrderExpirySweep } from "@wise-biz/module-orders";
 import { runDailyDigests, runExports } from "@wise-biz/module-reporting";
+import { letterhead } from "@wise-biz/module-tenancy";
 import { captureQuotaBlocked } from "@wise-biz/observability";
 import { createMemoryStore, guardFromEnv, storeFromEnv } from "@wise-biz/storage";
 
@@ -234,7 +240,11 @@ export function startWorker(
     inventoryJob("loyalty-expiry", HOUR_MS, () => runExpirySweep(inventoryDeps)),
     // Unpaid order holds past their deadline are cancelled and released; stale quotes expire (P2-06a).
     inventoryJob("orders-expiry", 5 * 60_000, () =>
-      runOrderExpirySweep({ ...inventoryDeps, inventory: { releaseReservations } }),
+      runOrderExpirySweep({
+        ...inventoryDeps,
+        inventory: { releaseReservations },
+        docs: { letterhead },
+      }),
     ),
     inventoryJob("devices-missed-heartbeats", 5 * 60_000, () =>
       runMissedHeartbeats(inventoryDeps, env.DEVICE_SILENT_MINUTES),
@@ -271,8 +281,9 @@ export function startWorker(
   const campaigns = ports.campaigns;
   const campaignCrypto =
     campaigns === undefined ? undefined : createFieldCrypto(envKeyWrapper(campaigns.kek), pool);
+  const mail = ports.mail;
   const campaignLoops =
-    campaigns === undefined || campaignCrypto === undefined
+    campaigns === undefined || campaignCrypto === undefined || mail === undefined
       ? []
       : [
           inventoryJob("customers-campaigns", 60_000, () =>
@@ -281,6 +292,19 @@ export function startWorker(
               crypto: campaignCrypto,
               mailer: campaigns.mailer,
               ids: { uuidv7 },
+              now: () => new Date(),
+              logger,
+            }),
+          ),
+          // Order and quote status emails (P2-06b): transactional mail, address looked up per send, never stored.
+          inventoryJob("orders-messages", 60_000, () =>
+            runCustomerMessages({
+              pool,
+              contacts: {
+                email: (tenantId, customerId) =>
+                  customerEmail(pool, campaignCrypto, tenantId, customerId),
+              },
+              mailer: { send: (m) => mail.send(m) },
               now: () => new Date(),
               logger,
             }),

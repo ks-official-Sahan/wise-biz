@@ -1,3 +1,4 @@
+import { variantNames } from "@wise-biz/module-catalog";
 import {
   batchSalePrices,
   commitReservations,
@@ -5,6 +6,7 @@ import {
   reserve,
 } from "@wise-biz/module-inventory";
 import { quote } from "@wise-biz/module-pricing";
+import { letterhead } from "@wise-biz/module-tenancy";
 
 import { procurementRefs } from "./procurement-ports.ts";
 
@@ -28,4 +30,5 @@ export const ordersPorts: OrdersDeps = {
       ),
   },
   refs: procurementRefs,
+  docs: { letterhead, variantNames },
 };

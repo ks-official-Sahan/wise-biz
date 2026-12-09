@@ -2,7 +2,7 @@
 import { uuidv7 } from "@wise-biz/ids";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { runOrderExpirySweep } from "../src/index.ts";
+import { runCustomerMessages, runOrderExpirySweep } from "../src/index.ts";
 
 import {
   ADDRESS,
@@ -11,6 +11,7 @@ import {
   BRANCH,
   call,
   CUSTOMER,
+  docs,
   harness,
   inventory,
   line,
@@ -477,6 +478,7 @@ describe("expiry sweep", () => {
     const deps = {
       pool: h.worker,
       inventory,
+      docs,
       ids: { uuidv7 },
       now: () => new Date(),
     };
@@ -492,5 +494,96 @@ describe("expiry sweep", () => {
     );
     expect(st.rows[0]?.status).toBe("expired");
     expect(await runOrderExpirySweep(deps)).toBe(0);
+  });
+});
+
+describe("customer messages", () => {
+  const msgs = (orderId: string) =>
+    h.admin.query<{
+      kind: string;
+      subject: string;
+      body: string;
+      status: string;
+      attempts: number;
+    }>(
+      "select kind, subject, body, status, attempts from orders.customer_messages where order_id = $1 order by created_at",
+      [orderId],
+    );
+
+  it("queues one in the status change's transaction, only for orders with a customer", async () => {
+    await seedStock(h, T1, VARIANT_A, "10");
+    const app = owner();
+    const anon = await call(app, "POST", "/orders", orderBody());
+    await call(app, "POST", `/orders/${anon.body.id}/confirm`, none);
+    expect((await msgs(anon.body.id as string)).rows).toEqual([]);
+
+    const o = await call(app, "POST", "/orders", orderBody({ customerId: CUSTOMER }));
+    expect((await call(app, "POST", `/orders/${o.body.id}/confirm`, none)).status).toBe(200);
+    const [m] = (await msgs(o.body.id as string)).rows;
+    expect(m).toMatchObject({ kind: "order_confirmed", status: "pending", attempts: 0 });
+    expect(m?.subject).toMatch(/O-\d{6}/);
+    expect(m?.body).toContain("Corner Shop, Main St");
+    // A refused transition queues nothing.
+    expect((await call(app, "POST", `/orders/${o.body.id}/confirm`, none)).status).toBe(409);
+    expect((await msgs(o.body.id as string)).rows).toHaveLength(1);
+  });
+
+  it("sends each at most once, skips customers without email, and holds on a retryable error", async () => {
+    await seedStock(h, T1, VARIANT_A, "10");
+    const app = owner();
+    const o = await call(app, "POST", "/orders", orderBody({ customerId: CUSTOMER }));
+    await call(app, "POST", `/orders/${o.body.id}/confirm`, none);
+    await call(app, "POST", `/orders/${o.body.id}/cancel`, none);
+    expect((await msgs(o.body.id as string)).rows.map((r) => r.kind)).toEqual([
+      "order_confirmed",
+      "order_cancelled",
+    ]);
+
+    const outbox: { to: string; subject: string }[] = [];
+    const base = {
+      pool: h.worker,
+      now: () => new Date(),
+      logger: { error: () => undefined },
+      contacts: { email: () => Promise.resolve("buyer@example.test") },
+    };
+    const outage = Object.assign(new Error("down"), { retryable: true });
+    const down = { send: () => Promise.reject(outage) };
+    expect(await runCustomerMessages({ ...base, mailer: down })).toBe(0);
+    expect((await msgs(o.body.id as string)).rows.every((r) => r.status === "pending")).toBe(true);
+
+    const up = {
+      send: (m: { to: string; subject: string }) => (outbox.push(m), Promise.resolve()),
+    };
+    const sent = await runCustomerMessages({ ...base, mailer: up });
+    expect(sent).toBeGreaterThanOrEqual(2);
+    expect(
+      outbox.filter((m) => m.subject.includes((o.body.orderRef as string | undefined) ?? "O-")),
+    ).not.toHaveLength(0);
+    expect((await msgs(o.body.id as string)).rows.map((r) => r.status)).toEqual(["sent", "sent"]);
+    expect(await runCustomerMessages({ ...base, mailer: up })).toBe(0);
+
+    const o2 = await call(app, "POST", "/orders", orderBody({ customerId: CUSTOMER }));
+    await call(app, "POST", `/orders/${o2.body.id}/confirm`, none);
+    await runCustomerMessages({
+      ...base,
+      contacts: { email: () => Promise.resolve(null) },
+      mailer: up,
+    });
+    expect((await msgs(o2.body.id as string)).rows.map((r) => r.status)).toEqual(["skipped"]);
+  });
+});
+
+describe("quote pdf", () => {
+  it("renders a quote PDF for its tenant only", async () => {
+    const app = owner();
+    const q = await call(app, "POST", "/quotes", quoteBody());
+    const id = q.body.id as string;
+    const res = await app.request(`/v1/orders/quotes/${id}/pdf`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toBe("application/pdf");
+    expect(res.headers.get("content-disposition")).toContain(`${q.body.quoteRef as string}.pdf`);
+    const head = new TextDecoder().decode((await res.arrayBuffer()).slice(0, 5));
+    expect(head).toBe("%PDF-");
+    expect((await owner(T2).request(`/v1/orders/quotes/${id}/pdf`)).status).toBe(404);
   });
 });

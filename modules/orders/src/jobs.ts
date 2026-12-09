@@ -3,7 +3,7 @@ import { appendAudit, appendOutbox, withTenantTx } from "@wise-biz/db";
 import { cancelLocked, loadRow } from "./application/orders.ts";
 import { today } from "./application/shared.ts";
 
-import type { InventoryPort } from "./port.ts";
+import type { DocsPort, InventoryPort } from "./port.ts";
 import type { CommandContext } from "@wise-biz/module-kit";
 import type pg from "pg";
 
@@ -17,6 +17,8 @@ export interface ExpireDeps {
   readonly now: () => Date;
   /** Releases holds. Wired by the composition root, same function the module uses. */
   readonly inventory: Pick<InventoryPort, "releaseReservations">;
+  /** Signs the cancellation message the sweep queues for the customer. */
+  readonly docs: Pick<DocsPort, "letterhead">;
   /** Failure log. Defaults to one JSON line on stderr. Never receives customer data. */
   readonly logger?: { error(obj: object, msg?: string): void };
 }

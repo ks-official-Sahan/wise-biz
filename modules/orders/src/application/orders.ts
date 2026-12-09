@@ -14,6 +14,7 @@ import {
 } from "../events.ts";
 
 import { insertLines, loadLines, priceLines } from "./lines.ts";
+import { enqueueMessage } from "./messages.ts";
 import { getSettings } from "./settings.ts";
 import {
   conflict,
@@ -458,6 +459,21 @@ const summary = (o: OrderView) => ({
   paidMinor: o.paidMinor,
 });
 
+/** The customer-message facts of an order row (business facts only). */
+const subjectOf = (
+  o: OrderRow,
+  kind: "order_confirmed" | "order_ready" | "order_completed" | "order_cancelled",
+) => ({
+  kind,
+  orderId: o.id,
+  customerId: o.customer_id,
+  branchId: o.branch_id,
+  no: Number(o.order_no),
+  currency: o.currency,
+  totalMinor: Number(o.total_minor),
+  fulfilment: o.fulfilment,
+});
+
 export async function confirmOrderCommand(
   tx: TxHandle,
   ctx: CommandContext,
@@ -487,6 +503,7 @@ export async function confirmOrderCommand(
        updated_at = $3 where tenant_id = $1 and id = $2`,
     [tenantId, id, ctx.now, expiresAt],
   );
+  await enqueueMessage(tx, ctx, deps.docs, subjectOf(o, "order_confirmed"));
   return {
     status: 200,
     body: await loadOrderView(tx, tenantId, id),
@@ -508,6 +525,7 @@ export async function advanceOrderCommand(
   ctx: CommandContext,
   id: string,
   b: z.infer<typeof AdvanceSchema>,
+  deps: Pick<OrdersDeps, "docs">,
 ): Promise<CommandResult> {
   const tenantId = ctx.tenant.tenantId;
   const o = await loadRow(tx, tenantId, id, true);
@@ -517,6 +535,7 @@ export async function advanceOrderCommand(
     `update orders.orders set status = $3, version = version + 1, updated_at = $4 where tenant_id = $1 and id = $2`,
     [tenantId, id, b.to, ctx.now],
   );
+  if (b.to === "ready") await enqueueMessage(tx, ctx, deps.docs, subjectOf(o, "order_ready"));
   return {
     status: 200,
     body: await loadOrderView(tx, tenantId, id),
@@ -561,6 +580,7 @@ export async function completeOrderCommand(
        version = version + 1, updated_at = $4 where tenant_id = $1 and id = $2`,
     [tenantId, id, b.outcome, ctx.now],
   );
+  await enqueueMessage(tx, ctx, deps.docs, subjectOf(o, "order_completed"));
   return {
     status: 200,
     body: await loadOrderView(tx, tenantId, id),
@@ -597,7 +617,10 @@ export async function cancelLocked(
   tx: TxHandle,
   ctx: CommandContext,
   o: OrderRow,
-  deps: { inventory: Pick<OrdersDeps["inventory"], "releaseReservations"> },
+  deps: {
+    inventory: Pick<OrdersDeps["inventory"], "releaseReservations">;
+    docs: Pick<OrdersDeps["docs"], "letterhead">;
+  },
   opts: { reason: "manual" | "hold_expired"; canRefund: boolean },
 ): Promise<{ events: OutboxEvent[]; refunded: number; retained: number }> {
   const tenantId = ctx.tenant.tenantId;
@@ -635,6 +658,7 @@ export async function cancelLocked(
        updated_at = $3 where tenant_id = $1 and id = $2`,
     [tenantId, o.id, ctx.now],
   );
+  await enqueueMessage(tx, ctx, deps.docs, subjectOf(o, "order_cancelled"));
   events.push(
     ordersEvent(OrderCancelledV1, ctx, `order/${o.id}`, {
       orderId: o.id,

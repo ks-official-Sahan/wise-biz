@@ -14946,6 +14946,35 @@
         "tags": ["orders"]
       }
     },
+    "/v1/orders/quotes/{id}/pdf": {
+      "get": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/pdf": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "PDF"
+          }
+        },
+        "summary": "The quote as a printable PDF (letterhead, lines, totals)",
+        "tags": ["orders"]
+      }
+    },
     "/v1/orders/quotes/{id}/send": {
       "post": {
         "parameters": [

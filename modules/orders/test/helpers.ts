@@ -81,7 +81,14 @@ export const inventory: OrdersDeps["inventory"] = {
   commitReservations,
 };
 
-export const orders = createOrdersModule({ inventory, pricing, refs });
+/** Fixed letterhead and names: the real port reads tenancy and catalog tables, wired in apps/api. */
+export const docs: OrdersDeps["docs"] = {
+  letterhead: () => Promise.resolve({ businessName: "Corner Shop", branchName: "Main St" }),
+  variantNames: (_tx, _t, ids) =>
+    Promise.resolve(new Map(ids.map((id) => [id, `Item ${id.slice(-4)}`]))),
+};
+
+export const orders = createOrdersModule({ inventory, pricing, refs, docs });
 const matrix = matrixFromRows(createCatalog(orders.permissions), [
   { role: "reader", permission: "orders:read" },
   { role: "clerk", permission: "orders:read" },

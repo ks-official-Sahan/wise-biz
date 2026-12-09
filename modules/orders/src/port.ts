@@ -76,8 +76,24 @@ export interface RefsPort {
   locationExists(tx: TxHandle, tenantId: string, locationId: string): Promise<boolean>;
 }
 
+/** Names for documents and customer emails (tenancy's letterhead, catalog's variant names). */
+export interface DocsPort {
+  letterhead(
+    tx: TxHandle,
+    tenantId: string,
+    branchId: string,
+  ): Promise<{ readonly businessName: string; readonly branchName: string | null }>;
+  /** Display names by variant id; a missing id is left out. One query, no N+1. */
+  variantNames(
+    tx: TxHandle,
+    tenantId: string,
+    ids: readonly string[],
+  ): Promise<ReadonlyMap<string, string>>;
+}
+
 export interface OrdersDeps {
   readonly inventory: InventoryPort;
   readonly pricing: PricingPort;
   readonly refs: RefsPort;
+  readonly docs: DocsPort;
 }

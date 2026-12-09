@@ -29,6 +29,8 @@ export {
   inviteAcceptLink,
 } from "./consumers/invite-email.ts";
 export type { InviteEmailConsumer, InviteEmailDeps } from "./consumers/invite-email.ts";
+export { letterhead } from "./letterhead.ts";
+export type { Letterhead } from "./letterhead.ts";
 export { seedDemoTenant } from "./seed-demo.ts";
 export type { DemoMember, SeedDemoInput } from "./seed-demo.ts";
 export type { MailSender } from "./ports/mail.ts";

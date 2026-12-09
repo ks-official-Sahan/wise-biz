@@ -1,4 +1,4 @@
-import { createRoute } from "@hono/zod-openapi";
+import { createRoute, z } from "@hono/zod-openapi";
 import { withTenantTx } from "@wise-biz/db";
 import {
   asRouteResponse,
@@ -28,6 +28,7 @@ import {
 } from "./application/quotes.ts";
 import { getSettings, putSettingsCommand } from "./application/settings.ts";
 import { parseIfMatch } from "./application/shared.ts";
+import { renderQuotePdf } from "./pdf.ts";
 import {
   AdvanceSchema,
   CompleteSchema,
@@ -117,6 +118,17 @@ const routes = {
     middleware: read,
     request: params,
     responses: ok(QuoteSchema),
+  }),
+  quotePdf: createRoute({
+    method: "get",
+    path: `${base}/quotes/{id}/pdf`,
+    tags,
+    summary: "The quote as a printable PDF (letterhead, lines, totals)",
+    middleware: read,
+    request: params,
+    responses: {
+      200: { description: "PDF", content: { "application/pdf": { schema: z.string() } } },
+    },
   }),
   patchQuote: createRoute({
     method: "patch",
@@ -261,6 +273,46 @@ export function mountRoutes(app: OpenAPIHono<AppEnv>, deps: ModuleDeps, ports: O
     const { id } = c.req.valid("param");
     return c.json(await reading(c, (tx, t, now) => getQuote(tx, t, id, now)), 200);
   });
+  app.openapi(routes.quotePdf, async (c) => {
+    const { id } = c.req.valid("param");
+    const { pdf, ref } = await reading(c, async (tx, t, now) => {
+      const q = await getQuote(tx, t, id, now);
+      const [head, names] = await Promise.all([
+        ports.docs.letterhead(tx, t, q.branchId),
+        ports.docs.variantNames(
+          tx,
+          t,
+          q.lines.map((l) => l.variantId),
+        ),
+      ]);
+      const bytes = renderQuotePdf({
+        businessName: head.businessName,
+        branchName: head.branchName ?? "",
+        quoteNo: q.quoteNo,
+        issuedOn: q.createdAt.slice(0, 10),
+        validUntil: q.validUntil,
+        currency: q.currency,
+        lines: q.lines.map((l) => ({
+          name: names.get(l.variantId) ?? l.variantId,
+          qty: l.qty,
+          unitPriceMinor: l.unitPriceMinor,
+          totalMinor: l.totalMinor,
+        })),
+        discountMinor: q.discountMinor,
+        taxMinor: q.taxMinor,
+        totalMinor: q.totalMinor,
+        notes: q.notes,
+      });
+      return { pdf: bytes, ref: q.quoteRef };
+    });
+    return asRouteResponse(
+      c.body(pdf, 200, {
+        "content-type": "application/pdf",
+        "content-disposition": `inline; filename="${ref}.pdf"`,
+        "cache-control": "no-store",
+      }),
+    );
+  });
   app.openapi(routes.listOrders, async (c) => {
     const q = c.req.valid("query");
     return c.json(await reading(c, (tx, t) => listOrders(tx, t, q)), 200);
@@ -299,7 +351,7 @@ export function mountRoutes(app: OpenAPIHono<AppEnv>, deps: ModuleDeps, ports: O
       return runCommand(c, deps, {
         permission: "orders:write",
         input: EmptyBody,
-        handler: (tx, _b, ctx) => moveQuoteCommand(tx, ctx, id, move),
+        handler: (tx, _b, ctx) => moveQuoteCommand(tx, ctx, id, move, ports),
       }).then(asRouteResponse);
     });
   }
@@ -332,7 +384,7 @@ export function mountRoutes(app: OpenAPIHono<AppEnv>, deps: ModuleDeps, ports: O
     return runCommand(c, deps, {
       permission: "orders:fulfil",
       input: AdvanceSchema,
-      handler: (tx, b, ctx) => advanceOrderCommand(tx, ctx, id, b),
+      handler: (tx, b, ctx) => advanceOrderCommand(tx, ctx, id, b, ports),
     }).then(asRouteResponse);
   });
   app.openapi(routes.completeOrder, (c) => {

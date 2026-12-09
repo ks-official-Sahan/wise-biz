@@ -2,6 +2,7 @@ import { addDays } from "../domain/order.ts";
 import { QuoteConvertedV1, QuoteCreatedV1 } from "../events.ts";
 
 import { insertLines, loadLines, priceLines } from "./lines.ts";
+import { enqueueMessage } from "./messages.ts";
 import { createdEvent, insertOrder, loadOrderView } from "./orders.ts";
 import { getSettings } from "./settings.ts";
 import {
@@ -325,6 +326,7 @@ export async function moveQuoteCommand(
   ctx: CommandContext,
   id: string,
   move: keyof typeof MOVES,
+  deps: Pick<OrdersDeps, "docs">,
 ): Promise<CommandResult> {
   const tenantId = ctx.tenant.tenantId;
   const row = await loadRow(tx, tenantId, id, true);
@@ -338,6 +340,17 @@ export async function moveQuoteCommand(
     `update orders.quotes set status = $3, version = version + 1, updated_at = $4 where tenant_id = $1 and id = $2`,
     [tenantId, id, m.to, ctx.now],
   );
+  if (m.to === "sent")
+    await enqueueMessage(tx, ctx, deps.docs, {
+      kind: "quote_sent",
+      quoteId: id,
+      customerId: row.customer_id,
+      branchId: row.branch_id,
+      no: Number(row.quote_no),
+      currency: row.currency,
+      totalMinor: Number(row.total_minor),
+      validUntil: row.valid_until,
+    });
   const after = await getQuote(tx, tenantId, id, ctx.now);
   return {
     status: 200,

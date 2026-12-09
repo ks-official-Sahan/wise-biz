@@ -22,6 +22,7 @@ export { createImportConsumer, IMPORT_CONSUMER, MAX_IMPORT_BYTES } from "./impor
 export type { ImportConsumer } from "./import/http.ts";
 export type { ImportJobDeps } from "./import/job.ts";
 export { MEDIA_WIDTHS, mediaObjectKey } from "./media.ts";
+export { variantNames } from "./names.ts";
 
 /** Products, variants, barcodes, units, categories, tags. Emits catalog.* for search, pricing and the POS cache. */
 export function createCatalogModule(opts: { store: ObjectStore }): WbModule {
