@@ -22,7 +22,14 @@ import {
   syncTier,
   view,
 } from "./ctx.ts";
-import { carryLots, earnPoints, reversalTarget, tierFor } from "./domain/index.ts";
+import {
+  carryLots,
+  earnPointsForLines,
+  effectiveBps,
+  lineEarnBps,
+  reversalTarget,
+  tierFor,
+} from "./domain/index.ts";
 import {
   findBySale,
   restoreForReturn,
@@ -31,6 +38,7 @@ import {
 } from "./settlement.ts";
 
 import type { Account, Ctx, Settings } from "./ctx.ts";
+import type { EarnLine, EarnRule } from "./domain/index.ts";
 import type { LedgerEntry } from "./ledger.ts";
 import type { TxHandle } from "@wise-biz/db";
 import type { PoolClient } from "pg";
@@ -43,6 +51,7 @@ const EVENTS = [
   "sales.return.completed@v1",
   "customers.customer.erased@v1",
   "customers.customer.merged@v1",
+  "catalog.variant.upserted@v1",
 ] as const;
 
 export interface LoyaltyConsumer {
@@ -59,6 +68,7 @@ export interface LoyaltyConsumer {
 
 const int = z.number().int();
 const uuid = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+const isUuid = (x: string) => uuid.safeParse(x).success;
 const when = z.iso.datetime({ offset: true });
 const tender = z.object({ kind: z.string(), amountMinor: int });
 
@@ -69,9 +79,15 @@ const SaleCompleted = z.object({
     customerId: uuid.nullish(),
     currency: z.string(),
     completedAt: when,
-    lines: z.array(z.object({ taxMinor: int, totalMinor: int })),
+    promotionIds: z.array(z.string()).default([]),
+    lines: z.array(z.object({ variantId: z.string().optional(), taxMinor: int, totalMinor: int })),
     tenders: z.array(tender),
   }),
+});
+const VariantUpserted = z.object({
+  tenantId: uuid,
+  time: when,
+  data: z.object({ variantId: z.string(), categoryIds: z.array(z.string()).default([]) }),
 });
 const SaleVoided = z.object({
   tenantId: uuid,
@@ -100,6 +116,74 @@ interface Posting {
   customerId: string | null;
   pointsEarned: number;
   baseMinor: number;
+}
+
+// ---- catalog.variant.upserted: variant -> category ids, for earn rules ----
+
+/** Last-writer-wins on the event time, so a redelivered or reordered older event never overwrites a newer row. */
+async function onVariantUpserted(c: Ctx, payload: unknown): Promise<void> {
+  const e = VariantUpserted.parse(payload);
+  if (!isUuid(e.data.variantId)) return; // not one of ours: nothing a sale line could match
+  await c.q.query(
+    `insert into loyalty.variant_categories (tenant_id, variant_id, category_ids, source_time)
+     values ($1, $2, $3::uuid[], $4)
+     on conflict (tenant_id, variant_id) do update
+       set category_ids = excluded.category_ids, source_time = excluded.source_time, updated_at = now()
+     where loyalty.variant_categories.source_time <= excluded.source_time`,
+    [c.tenantId, e.data.variantId, e.data.categoryIds.filter((x) => isUuid(x)), e.time],
+  );
+}
+
+/**
+ * One rate per sale line: active rules in ONE query (tenant, active: earn_rules_active_uq), then the sale's variants in ONE
+ * query (pk). No rules means no projection read. A variant with no projection row earns the base rate (no retro-adjust).
+ */
+async function rateLines(
+  c: Ctx,
+  d: z.infer<typeof SaleCompleted>["data"],
+  at: Date,
+): Promise<EarnLine[]> {
+  const nets = d.lines.map((l) => l.totalMinor - l.taxMinor); // signed: a discount line reduces the earn
+  const rules = await c.q.query<{
+    kind: "category" | "promotion";
+    target_id: string;
+    multiplier_bps: number;
+    starts_at: Date | null;
+    ends_at: Date | null;
+  }>(
+    `select kind, target_id, multiplier_bps, starts_at, ends_at from loyalty.earn_rules
+      where tenant_id = $1 and active`,
+    [c.tenantId],
+  );
+  if (rules.rowCount === 0) return nets.map((netMinor) => ({ netMinor, bps: 10_000 }));
+  const set: EarnRule[] = rules.rows.map((r) => ({
+    kind: r.kind,
+    targetId: r.target_id,
+    multiplierBps: r.multiplier_bps,
+    startsAt: r.starts_at === null ? null : r.starts_at.getTime(),
+    endsAt: r.ends_at === null ? null : r.ends_at.getTime(),
+  }));
+  const ids = [
+    ...new Set(
+      d.lines.flatMap((l) =>
+        l.variantId !== undefined && isUuid(l.variantId) ? [l.variantId] : [],
+      ),
+    ),
+  ];
+  const cats = new Map<string, string[]>();
+  if (ids.length > 0) {
+    const r = await c.q.query<{ variant_id: string; category_ids: string[] }>(
+      `select variant_id, category_ids from loyalty.variant_categories
+        where tenant_id = $1 and variant_id = any($2::uuid[])`,
+      [c.tenantId, ids],
+    );
+    for (const row of r.rows) cats.set(row.variant_id, row.category_ids);
+  }
+  const at_ = at.getTime();
+  return d.lines.map((l, i) => ({
+    netMinor: nets[i] ?? 0,
+    bps: lineEarnBps(cats.get(l.variantId ?? "") ?? [], set, d.promotionIds, at_),
+  }));
 }
 
 // ---- sale.completed ----
@@ -138,6 +222,7 @@ async function onSaleCompleted(c: Ctx, payload: unknown, settings: Settings | nu
       : 0;
 
   let earned = 0;
+  let earnBps: number | null = null;
   let account: Account | null = null;
   if (
     customerId !== null &&
@@ -150,13 +235,15 @@ async function onSaleCompleted(c: Ctx, payload: unknown, settings: Settings | nu
     if (account?.status !== "closed") {
       // Tier BEFORE this sale: derived from lifetime_earned as it stands now.
       const bps = tierFor(account?.lifetimeEarned ?? 0, c.tiers)?.multiplierBps ?? 10_000;
-      earned = earnPoints(baseMinor, bps, settings.earnMinorPerPoint);
+      const lines = await rateLines(c, d, occurredAt);
+      earned = earnPointsForLines(lines, bps, settings.earnMinorPerPoint);
+      earnBps = effectiveBps(lines);
     }
   }
   await c.q.query(
     `insert into loyalty.sale_postings
-       (tenant_id, sale_id, customer_id, currency, occurred_at, base_minor, points_earned, redeem_points, redeem_value_minor)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9) on conflict do nothing`,
+       (tenant_id, sale_id, customer_id, currency, occurred_at, base_minor, points_earned, redeem_points, redeem_value_minor, earn_bps)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) on conflict do nothing`,
     [
       c.tenantId,
       d.saleId,
@@ -167,6 +254,7 @@ async function onSaleCompleted(c: Ctx, payload: unknown, settings: Settings | nu
       earned,
       redeemPoints,
       redeemValue,
+      earnBps,
     ],
   );
 
@@ -661,6 +749,10 @@ export function createLoyaltyConsumer(): LoyaltyConsumer {
           const withTiers = { ...c, tiers: await loadTiers(c.q, c.tenantId) };
           await onCustomerMerged(withTiers, event.payload);
           await appendOutbox(c.q, withTiers.out);
+          return;
+        }
+        case "catalog.variant.upserted": {
+          await onVariantUpserted(c, event.payload);
           return;
         }
         case "customers.customer.erased": {

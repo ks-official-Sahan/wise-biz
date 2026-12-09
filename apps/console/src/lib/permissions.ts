@@ -239,6 +239,61 @@ export const PERMISSION_GROUPS: readonly { module: string; items: readonly Permi
     ],
   },
   {
+    module: "Customers",
+    items: [
+      {
+        permission: "customers:read",
+        label: "View customers",
+        allows: "Find customers and see their profile.",
+      },
+      {
+        permission: "customers:write",
+        label: "Edit customers",
+        allows: "Create customers, change their details, groups and consent.",
+      },
+      {
+        permission: "customers:export",
+        label: "Export customer data",
+        allows: "Download a customer's data on request. Each export is recorded.",
+      },
+      {
+        permission: "customers:merge",
+        label: "Merge customers",
+        allows: "Join two customer records into one, with their points.",
+      },
+      {
+        permission: "customers:erase",
+        label: "Erase customers",
+        allows: "Permanently remove a customer's personal data on request.",
+      },
+    ],
+  },
+  {
+    module: "Loyalty",
+    items: [
+      {
+        permission: "loyalty:read",
+        label: "View loyalty",
+        allows: "See points, tiers, rules and flagged redemptions.",
+      },
+      {
+        permission: "loyalty:write",
+        label: "Set up loyalty",
+        allows: "Change the loyalty settings, tiers and earn rules.",
+      },
+      {
+        permission: "loyalty:redeem",
+        label: "Redeem points",
+        allows: "Pay with a customer's points at the till.",
+      },
+      {
+        permission: "loyalty:adjust",
+        label: "Correct points",
+        allows: "Add or remove points by hand and resolve flagged redemptions.",
+      },
+    ],
+  },
+  {
     module: "Audit log",
     items: [
       {

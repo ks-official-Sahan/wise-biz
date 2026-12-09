@@ -1,4 +1,12 @@
-export { earnPoints, postHocPoints, reversalTarget } from "./earn.ts";
+export {
+  earnPoints,
+  earnPointsForLines,
+  effectiveBps,
+  lineEarnBps,
+  postHocPoints,
+  reversalTarget,
+} from "./earn.ts";
+export type { EarnLine, EarnRule } from "./earn.ts";
 export { carryLots, expiryNeed } from "./expiry.ts";
 export type { CarryCredit, CarryLot, ExpiryInput } from "./expiry.ts";
 export { offlineCap } from "./offlineCap.ts";

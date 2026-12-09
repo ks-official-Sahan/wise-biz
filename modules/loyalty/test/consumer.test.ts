@@ -71,6 +71,10 @@ interface SaleOpts {
   tax?: number;
   tenders?: { kind: string; amountMinor: number }[];
   currency?: string;
+  /** variantId per line (same order as `lines`). */
+  variants?: string[];
+  promotionIds?: string[];
+  completedAt?: string;
 }
 function sale(tenantId: string, o: SaleOpts = {}) {
   const saleId = o.saleId ?? uuidv7();
@@ -80,9 +84,11 @@ function sale(tenantId: string, o: SaleOpts = {}) {
       saleId,
       customerId: o.customerId === undefined ? null : o.customerId,
       currency: o.currency ?? "LKR",
-      completedAt: "2026-03-01T09:59:00.000Z",
+      completedAt: o.completedAt ?? "2026-03-01T09:59:00.000Z",
+      promotionIds: o.promotionIds ?? [],
       lines: (o.lines ?? [1000]).map((totalMinor, line) => ({
         line,
+        ...(o.variants?.[line] === undefined ? {} : { variantId: o.variants[line] }),
         totalMinor,
         taxMinor: o.tax ?? 0,
         discountMinor: 7, // already inside totalMinor: must not be subtracted again
@@ -182,7 +188,7 @@ const pending = async (tenantId: string) =>
   );
 
 describe("the loyalty consumer", () => {
-  it("subscribes to the five events and ignores anything else", async () => {
+  it("subscribes to the six events and ignores anything else", async () => {
     expect(consumer.name).toBe("loyalty.earn");
     expect(consumer.maxAttempts).toBe(8);
     expect(consumer.events).toEqual([
@@ -191,6 +197,7 @@ describe("the loyalty consumer", () => {
       "sales.return.completed@v1",
       "customers.customer.erased@v1",
       "customers.customer.merged@v1",
+      "catalog.variant.upserted@v1",
     ]);
     const t = await tenant();
     await deliver(t, envelope(t, "something.else", {}));
@@ -470,5 +477,177 @@ describe("the loyalty consumer", () => {
       }
       expect(JSON.stringify(r.payload)).not.toMatch(/Name/);
     }
+  });
+});
+
+// ---- earn rules (P2-05e): variant projection, rule evaluation at completedAt, effective rate on the posting ----
+
+const upserted = (tenantId: string, variantId: string, categoryIds: string[], time?: string) => ({
+  ...envelope(tenantId, "catalog.variant.upserted", {
+    productId: uuidv7(),
+    variantId,
+    productName: "P",
+    name: "V",
+    sku: "S",
+    barcodes: [],
+    unitId: null,
+    taxCategory: "std",
+    tracksBatches: false,
+    categoryPath: [],
+    categoryIds,
+    tags: [],
+    archived: false,
+  }),
+  ...(time === undefined ? {} : { time }),
+});
+async function addRule(
+  tenantId: string,
+  kind: "category" | "promotion",
+  targetId: string,
+  bps: number,
+  o: { startsAt?: string; endsAt?: string; active?: boolean } = {},
+) {
+  await admin.query(
+    `insert into loyalty.earn_rules (tenant_id, id, kind, target_id, multiplier_bps, starts_at, ends_at, active)
+     values ($1, $2, $3, $4, $5, $6, $7, $8)`,
+    [
+      tenantId,
+      uuidv7(),
+      kind,
+      targetId,
+      bps,
+      o.startsAt ?? null,
+      o.endsAt ?? null,
+      o.active ?? true,
+    ],
+  );
+}
+const earnBps = async (tenantId: string, saleId: string) =>
+  (
+    await admin.query<{ earn_bps: number | null }>(
+      "select earn_bps from loyalty.sale_postings where tenant_id = $1 and sale_id = $2",
+      [tenantId, saleId],
+    )
+  ).rows[0]?.earn_bps;
+
+describe("earn rules", () => {
+  it("projects variant categories: idempotent, an older event never overwrites a newer one", async () => {
+    const t = await tenant();
+    const v = uuidv7();
+    const [a, b] = [uuidv7(), uuidv7()];
+    await deliver(t, upserted(t, v, [a], "2026-03-01T10:00:00.000Z"));
+    await deliver(t, upserted(t, v, [a], "2026-03-01T10:00:00.000Z"));
+    await deliver(t, upserted(t, v, [b], "2026-03-01T11:00:00.000Z"));
+    await deliver(t, upserted(t, v, [a], "2026-03-01T10:30:00.000Z")); // stale
+    const r = await admin.query<{ category_ids: string[] }>(
+      "select category_ids from loyalty.variant_categories where tenant_id = $1 and variant_id = $2",
+      [t, v],
+    );
+    expect(r.rows).toEqual([{ category_ids: [b] }]);
+    expect(await outbox(t)).toEqual([]);
+  });
+
+  it("a category rule multiplies only the matching line; the rate is recorded on the posting", async () => {
+    const t = await tenant();
+    const cat = uuidv7();
+    const [v1, v2, c] = [uuidv7(), uuidv7(), uuidv7()];
+    await deliver(t, upserted(t, v1, [cat]));
+    await deliver(t, upserted(t, v2, [uuidv7()]));
+    await addRule(t, "category", cat, 20_000);
+    const s = sale(t, { customerId: c, lines: [1000, 1000], variants: [v1, v2] });
+    await deliver(t, s.event);
+    expect(await snap(t, c)).toMatchObject({ balance: 3000 }); // 2000 + 1000
+    expect(await earnBps(t, s.saleId)).toBe(15_000);
+  });
+
+  it("highest of category and promotion wins, no stacking; promotion applies to every line", async () => {
+    const t = await tenant();
+    const [cat, promo, v, c] = [uuidv7(), uuidv7(), uuidv7(), uuidv7()];
+    await deliver(t, upserted(t, v, [cat]));
+    await addRule(t, "category", cat, 20_000);
+    await addRule(t, "promotion", promo, 30_000);
+    const s = sale(t, { customerId: c, lines: [1000], variants: [v], promotionIds: [promo] });
+    await deliver(t, s.event);
+    expect(await snap(t, c)).toMatchObject({ balance: 3000 });
+    const s2 = sale(t, {
+      customerId: c,
+      lines: [1000],
+      variants: [uuidv7()],
+      promotionIds: [promo],
+    });
+    await deliver(t, s2.event); // no projection for the variant: promotion still applies
+    expect(await snap(t, c)).toMatchObject({ balance: 6000 });
+  });
+
+  it("missing projection, inactive rule or a window that excludes completedAt earns the base rate", async () => {
+    const t = await tenant();
+    const [cat, v, c] = [uuidv7(), uuidv7(), uuidv7()];
+    await addRule(t, "category", cat, 20_000); // projection missing
+    const s1 = sale(t, { customerId: c, lines: [1000], variants: [v] });
+    await deliver(t, s1.event);
+    expect(await earnBps(t, s1.saleId)).toBe(10_000);
+    await deliver(t, upserted(t, v, [cat]));
+    await admin.query("update loyalty.earn_rules set active = false where tenant_id = $1", [t]);
+    await addRule(t, "category", cat, 20_000, { endsAt: "2026-03-01T09:00:00.000Z" }); // ended before completedAt
+    await addRule(t, "category", uuidv7(), 20_000, { startsAt: "2026-03-02T00:00:00.000Z" });
+    const s2 = sale(t, { customerId: c, lines: [1000], variants: [v] });
+    await deliver(t, s2.event);
+    expect(await earnBps(t, s2.saleId)).toBe(10_000);
+    expect(await snap(t, c)).toMatchObject({ balance: 2000 });
+    // in window: evaluated at completedAt, not now (one active rule per target: retire the expired one)
+    await admin.query("update loyalty.earn_rules set active = false where tenant_id = $1", [t]);
+    await addRule(t, "category", cat, 40_000, {
+      startsAt: "2026-03-01T09:00:00.000Z",
+      endsAt: "2026-03-01T10:00:00.000Z",
+    });
+    const s3 = sale(t, { customerId: c, lines: [1000], variants: [v] });
+    await deliver(t, s3.event);
+    expect(await snap(t, c)).toMatchObject({ balance: 6000 });
+  });
+
+  it("rules and tier compose: tier multiplier applies on top of the line rate", async () => {
+    const t = await tenant({ tiers: [{ name: "Base", rank: 0, min: 0, bps: 15_000 }] });
+    const [cat, v, c] = [uuidv7(), uuidv7(), uuidv7()];
+    await deliver(t, upserted(t, v, [cat]));
+    await addRule(t, "category", cat, 20_000);
+    await deliver(t, sale(t, { customerId: c, lines: [1000], variants: [v] }).event);
+    expect(await snap(t, c)).toMatchObject({ balance: 3000 }); // 1000 * 2 * 1.5
+  });
+
+  it("a void reverses points pro rata on what was earned at the boosted rate", async () => {
+    const t = await tenant();
+    const [cat, v, c] = [uuidv7(), uuidv7(), uuidv7()];
+    await deliver(t, upserted(t, v, [cat]));
+    await addRule(t, "category", cat, 30_000);
+    const s = sale(t, { customerId: c, lines: [1000], variants: [v] });
+    await deliver(t, s.event);
+    await deliver(t, returned(t, s.saleId, [{ saleLine: 0, refundMinor: 500 }]));
+    expect(await snap(t, c)).toMatchObject({ balance: 1500 });
+    await deliver(t, voided(t, s.saleId));
+    expect(await snap(t, c)).toMatchObject({ balance: 0 });
+  });
+
+  it("loads variants and rules in constant queries for a many-line sale", async () => {
+    const t = await tenant();
+    const c = uuidv7();
+    const variants = Array.from({ length: 30 }, () => uuidv7());
+    const s = sale(t, { customerId: c, lines: variants.map(() => 100), variants });
+    const seen: string[] = [];
+    await addRule(t, "category", uuidv7(), 20_000); // no rules = the projection is not even read
+    await withTenantTx(worker, { tenantId: t, requestId: "q" }, async (tx) => {
+      const client = tx as unknown as pg.PoolClient;
+      const spy = new Proxy(client, {
+        get: (target, prop) =>
+          prop === "query"
+            ? (text: unknown, ...rest: unknown[]) => {
+                seen.push(typeof text === "string" ? text : "");
+                return (target.query as (...a: unknown[]) => unknown)(text, ...rest);
+              }
+            : (Reflect.get(target, prop) as unknown),
+      });
+      await consumer.handle({ type: s.event.type, payload: s.event }, { client: spy });
+    });
+    expect(seen.filter((q) => q.includes("loyalty.variant_categories"))).toHaveLength(1);
+    expect(seen.filter((q) => q.includes("loyalty.earn_rules"))).toHaveLength(1);
   });
 });

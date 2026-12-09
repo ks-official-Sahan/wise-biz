@@ -44,6 +44,8 @@ describe("consumer set", () => {
           "sales.sale.voided@v1",
           "sales.return.completed@v1",
           "customers.customer.erased@v1",
+          "customers.customer.merged@v1",
+          "catalog.variant.upserted@v1",
         ],
       ],
       [

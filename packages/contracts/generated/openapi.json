@@ -2484,6 +2484,42 @@
         "required": ["adjustmentId", "points", "balanceAfter"],
         "type": "object"
       },
+      "LoyaltyCreateEarnRule": {
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "default": true,
+            "type": "boolean"
+          },
+          "endsAt": {
+            "default": null,
+            "format": "date-time",
+            "type": ["string", "null"]
+          },
+          "id": {
+            "$ref": "#/components/schemas/Uuid7"
+          },
+          "kind": {
+            "enum": ["category", "promotion"],
+            "type": "string"
+          },
+          "multiplierBps": {
+            "maximum": 100000,
+            "minimum": 10000,
+            "type": "integer"
+          },
+          "startsAt": {
+            "default": null,
+            "format": "date-time",
+            "type": ["string", "null"]
+          },
+          "targetId": {
+            "$ref": "#/components/schemas/Uuid7"
+          }
+        },
+        "required": ["kind", "targetId", "multiplierBps"],
+        "type": "object"
+      },
       "LoyaltyCreateReward": {
         "additionalProperties": false,
         "properties": {
@@ -2543,6 +2579,63 @@
           }
         },
         "required": ["name", "rank", "minLifetimePoints", "multiplierBps"],
+        "type": "object"
+      },
+      "LoyaltyEarnRule": {
+        "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "endsAt": {
+            "format": "date-time",
+            "type": ["string", "null"]
+          },
+          "id": {
+            "$ref": "#/components/schemas/Uuid7"
+          },
+          "kind": {
+            "enum": ["category", "promotion"],
+            "type": "string"
+          },
+          "multiplierBps": {
+            "maximum": 100000,
+            "minimum": 10000,
+            "type": "integer"
+          },
+          "startsAt": {
+            "format": "date-time",
+            "type": ["string", "null"]
+          },
+          "targetId": {
+            "$ref": "#/components/schemas/Uuid7"
+          },
+          "version": {
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "targetId",
+          "multiplierBps",
+          "startsAt",
+          "endsAt",
+          "active",
+          "version"
+        ],
+        "type": "object"
+      },
+      "LoyaltyEarnRuleList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/LoyaltyEarnRule"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["items"],
         "type": "object"
       },
       "LoyaltyLedgerEntry": {
@@ -2612,6 +2705,28 @@
           }
         },
         "required": ["items", "nextCursor"],
+        "type": "object"
+      },
+      "LoyaltyPatchEarnRule": {
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "endsAt": {
+            "format": "date-time",
+            "type": ["string", "null"]
+          },
+          "multiplierBps": {
+            "maximum": 100000,
+            "minimum": 10000,
+            "type": "integer"
+          },
+          "startsAt": {
+            "format": "date-time",
+            "type": ["string", "null"]
+          }
+        },
         "type": "object"
       },
       "LoyaltyPatchReward": {
@@ -12453,6 +12568,88 @@
           }
         },
         "summary": "Manual points correction (reason required, audited; the id is the idempotency identity)",
+        "tags": ["loyalty"]
+      }
+    },
+    "/v1/loyalty/earn-rules": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoyaltyEarnRuleList"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Earn rules (category and promotion multipliers), active first",
+        "tags": ["loyalty"]
+      },
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoyaltyCreateEarnRule"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoyaltyEarnRule"
+                }
+              }
+            },
+            "description": "Created"
+          }
+        },
+        "summary": "Create an earn rule: multiplierBps 10000..100000, optional window. One active rule per kind and target (409)",
+        "tags": ["loyalty"]
+      }
+    },
+    "/v1/loyalty/earn-rules/{id}": {
+      "patch": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid7"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoyaltyPatchEarnRule"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoyaltyEarnRule"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Change or deactivate (active=false) an earn rule. If-Match: current version",
         "tags": ["loyalty"]
       }
     },

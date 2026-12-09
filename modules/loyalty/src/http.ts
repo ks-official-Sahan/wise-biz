@@ -5,8 +5,10 @@ import { asRouteResponse, authorize, requireTenant, runCommand } from "@wise-biz
 
 import {
   adjustCommand,
+  createEarnRuleCommand,
   createRewardCommand,
   createTierCommand,
+  patchEarnRuleCommand,
   patchRewardCommand,
   patchTierCommand,
   putSettingsCommand,
@@ -14,6 +16,7 @@ import {
 import {
   getAccount,
   getSettings,
+  listEarnRules,
   listFlagged,
   listLedger,
   listRewards,
@@ -23,8 +26,11 @@ import { redeemCommand, resolveRedemptionCommand } from "./application/redemptio
 import {
   AdjustRequest,
   AdjustResponse,
+  CreateEarnRule,
   CreateReward,
   CreateTier,
+  EarnRule,
+  EarnRuleList,
   CustomerParam,
   FlaggedQuery,
   IdParam,
@@ -34,6 +40,7 @@ import {
   LoyaltyRedemption,
   LoyaltyReward,
   LoyaltyTier,
+  PatchEarnRule,
   PatchReward,
   PatchTier,
   RedemptionPage,
@@ -196,6 +203,33 @@ const routes = {
     request: { params: IdParam, ...body(PatchReward) },
     responses: ok(LoyaltyReward),
   }),
+  listEarnRules: createRoute({
+    method: "get",
+    path: "/v1/loyalty/earn-rules",
+    tags,
+    summary: "Earn rules (category and promotion multipliers), active first",
+    middleware: read,
+    responses: ok(EarnRuleList),
+  }),
+  createEarnRule: createRoute({
+    method: "post",
+    path: "/v1/loyalty/earn-rules",
+    tags,
+    summary:
+      "Create an earn rule: multiplierBps 10000..100000, optional window. One active rule per kind and target (409)",
+    middleware: write,
+    request: body(CreateEarnRule),
+    responses: created(EarnRule),
+  }),
+  patchEarnRule: createRoute({
+    method: "patch",
+    path: "/v1/loyalty/earn-rules/{id}",
+    tags,
+    summary: "Change or deactivate (active=false) an earn rule. If-Match: current version",
+    middleware: write,
+    request: { params: IdParam, ...body(PatchEarnRule) },
+    responses: ok(EarnRule),
+  }),
 };
 
 /**
@@ -302,6 +336,25 @@ export function mountRoutes(app: OpenAPIHono<AppEnv>, deps: ModuleDeps): void {
       permission: "loyalty:write",
       input: PatchReward,
       handler: (tx, b, ctx) => patchRewardCommand(tx, ctx, id, ifMatch, b),
+    }).then(asRouteResponse);
+  });
+  app.openapi(routes.listEarnRules, async (c) =>
+    c.json(as(EarnRuleList, await reading(c, listEarnRules)), 200),
+  );
+  app.openapi(routes.createEarnRule, (c) =>
+    runCommand(c, deps, {
+      permission: "loyalty:write",
+      input: CreateEarnRule,
+      handler: (tx, b, ctx) => createEarnRuleCommand(tx, ctx, b),
+    }).then(asRouteResponse),
+  );
+  app.openapi(routes.patchEarnRule, (c) => {
+    const { id } = c.req.valid("param");
+    const ifMatch = c.req.header("if-match");
+    return runCommand(c, deps, {
+      permission: "loyalty:write",
+      input: PatchEarnRule,
+      handler: (tx, b, ctx) => patchEarnRuleCommand(tx, ctx, id, ifMatch, b),
     }).then(asRouteResponse);
   });
 }

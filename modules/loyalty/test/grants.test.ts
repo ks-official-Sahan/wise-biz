@@ -48,3 +48,29 @@ describe("wb_app grants on loyalty gate tables", () => {
     });
   }
 });
+
+// Earn rules are operator configuration (wb_app writes the mutable columns, never deletes); variant_categories is a
+// projection only the consumer (wb_worker) writes.
+describe("wb_app grants on earn rules", () => {
+  const run = (sql: string) =>
+    withTenantTx(app, { tenantId: uuidv7(), requestId: "grant-test" }, (tx) => tx.query(sql)).then(
+      () => null,
+      (e: unknown) => e as Error,
+    );
+  it("cannot DELETE earn rules or write the variant projection", async () => {
+    expect((await run("delete from loyalty.earn_rules"))?.message).toMatch(
+      /permission denied for table earn_rules/,
+    );
+    expect((await run("insert into loyalty.variant_categories default values"))?.message).toMatch(
+      /permission denied for table variant_categories/,
+    );
+    expect(
+      (await run("update loyalty.variant_categories set category_ids = '{}'"))?.message,
+    ).toMatch(/permission denied for table variant_categories/);
+  });
+  it("cannot change a rule's identity columns", async () => {
+    expect((await run("update loyalty.earn_rules set kind = 'promotion'"))?.message).toMatch(
+      /permission denied for table earn_rules/,
+    );
+  });
+});

@@ -69,3 +69,48 @@ export const PatchReward = LoyaltyReward.omit({ id: true, version: true })
   .partial()
   .refine((v) => Object.keys(v).length > 0, "give at least one field")
   .meta({ id: "LoyaltyPatchReward" });
+
+const earnBps = z.number().int().min(10_000).max(100_000);
+const instant = z.iso.datetime({ offset: true });
+const windowOk = (v: {
+  startsAt?: string | null | undefined;
+  endsAt?: string | null | undefined;
+}) => v.startsAt == null || v.endsAt == null || Date.parse(v.endsAt) > Date.parse(v.startsAt);
+const WINDOW_MSG = "endsAt must be after startsAt";
+
+export const EarnRule = z
+  .object({
+    id: Uuid7,
+    kind: z.enum(["category", "promotion"]),
+    targetId: Uuid7,
+    multiplierBps: earnBps,
+    startsAt: instant.nullable(),
+    endsAt: instant.nullable(),
+    active: z.boolean(),
+    version: z.number().int().min(1),
+  })
+  .meta({ id: "LoyaltyEarnRule" });
+export const EarnRuleList = z
+  .object({ items: z.array(EarnRule) })
+  .meta({ id: "LoyaltyEarnRuleList" });
+export const CreateEarnRule = EarnRule.omit({ id: true, version: true })
+  .extend({
+    id: Uuid7.optional(),
+    startsAt: instant.nullable().default(null),
+    endsAt: instant.nullable().default(null),
+    active: z.boolean().default(true),
+  })
+  .strict()
+  .refine(windowOk, WINDOW_MSG)
+  .meta({ id: "LoyaltyCreateEarnRule" });
+export const PatchEarnRule = EarnRule.pick({
+  multiplierBps: true,
+  startsAt: true,
+  endsAt: true,
+  active: true,
+})
+  .partial()
+  .strict()
+  .refine((v) => Object.keys(v).length > 0, "give at least one field")
+  .refine(windowOk, WINDOW_MSG)
+  .meta({ id: "LoyaltyPatchEarnRule" });

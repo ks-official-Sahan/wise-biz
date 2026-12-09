@@ -68,6 +68,7 @@ export const loyaltyKeys = {
   tiers: (t: string) => [t, "loyalty", "tiers"] as const,
   rewards: (t: string) => [t, "loyalty", "rewards"] as const,
   flagged: (t: string) => [t, "loyalty", "flagged"] as const,
+  earnRules: (t: string) => [t, "loyalty", "earn-rules"] as const,
 };
 
 export const useLoyaltySettings = (t: string) =>
@@ -374,5 +375,167 @@ export function buildReward(
   return {
     ok: true,
     body: { name, costPoints: cost, valueMinor: parsed, currency, active: f.active },
+  };
+}
+
+// ---- earn rules (category and promotion multipliers; API: /v1/loyalty/earn-rules) ----
+
+export interface EarnRule {
+  readonly id: string;
+  readonly kind: "category" | "promotion";
+  readonly targetId: string;
+  /** 10000 is 1×, 15000 is 1.5×. The API accepts 1× to 10×. */
+  readonly multiplierBps: number;
+  readonly startsAt: string | null;
+  readonly endsAt: string | null;
+  readonly active: boolean;
+  readonly version: number;
+}
+
+export const useEarnRules = (t: string) =>
+  useQuery({
+    queryKey: loyaltyKeys.earnRules(t),
+    queryFn: ({ signal }) =>
+      api<{ items: EarnRule[] }>("GET", "/v1/loyalty/earn-rules", { signal }),
+    staleTime: STALE.list,
+    select: (d) => d.items,
+  });
+
+/** Basis points to the plain multiplier text: 10000 is "1", 12550 is "1.255". */
+export function bpsToMultiplier(bps: number): string {
+  return String(Number((bps / 10_000).toFixed(4)));
+}
+
+/** Basis points to the label people read: 20000 is "2×". */
+export function multiplierText(bps: number): string {
+  return `${bpsToMultiplier(bps)}×`;
+}
+
+/** Multiplier text ("2", "1.5") to basis points: 1× to 10×, at most four decimals; null otherwise. */
+export function multiplierToBps(input: string): number | null {
+  const raw = input.trim();
+  if (!/^\d+(\.\d{1,4})?$/.test(raw)) return null;
+  const bps = Math.round(Number(raw) * 10_000);
+  return bps >= 10_000 && bps <= 100_000 ? bps : null;
+}
+
+/** Local date-time input text ("2026-12-09T10:30") to an ISO instant, or null when blank or not a date. */
+export function localToIso(text: string): string | null {
+  if (text.trim() === "") return null;
+  const d = new Date(text);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+}
+
+/** An ISO instant to local date-time input text, for editing. Blank for null. */
+export function isoToLocal(iso: string | null): string {
+  if (iso === null) return "";
+  const d = new Date(iso);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${String(d.getFullYear())}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+/** Plain-words window: "Always" or "From … to …" in the viewer's locale. */
+export function windowText(r: Pick<EarnRule, "startsAt" | "endsAt">): string {
+  if (r.startsAt === null && r.endsAt === null) return "Always";
+  const at = (iso: string | null) =>
+    iso === null
+      ? "…"
+      : new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+  return `${at(r.startsAt)} to ${at(r.endsAt)}`;
+}
+
+/** Name of the category or promotion a rule points at. Falls back to a short id when the name is not loaded. */
+export function earnTargetName(
+  r: Pick<EarnRule, "targetId">,
+  names: ReadonlyMap<string, string>,
+): string {
+  return names.get(r.targetId) ?? `Unknown target (${r.targetId.slice(0, 8)})`;
+}
+
+export interface EarnRuleForm {
+  readonly kind: "category" | "promotion";
+  readonly targetId: string;
+  readonly multiplier: string;
+  /** Local date-time text; blank = no start. */
+  readonly startsAt: string;
+  /** Local date-time text; blank = no end. */
+  readonly endsAt: string;
+  readonly active: boolean;
+}
+
+export const EARN_RULE_FORM_EMPTY: EarnRuleForm = {
+  kind: "category",
+  targetId: "",
+  multiplier: "2",
+  startsAt: "",
+  endsAt: "",
+  active: true,
+};
+
+export function earnRuleForm(r: EarnRule): EarnRuleForm {
+  return {
+    kind: r.kind,
+    targetId: r.targetId,
+    multiplier: bpsToMultiplier(r.multiplierBps),
+    startsAt: isoToLocal(r.startsAt),
+    endsAt: isoToLocal(r.endsAt),
+    active: r.active,
+  };
+}
+
+export interface EarnRuleBody {
+  readonly kind: "category" | "promotion";
+  readonly targetId: string;
+  readonly multiplierBps: number;
+  readonly startsAt: string | null;
+  readonly endsAt: string | null;
+  readonly active: boolean;
+}
+
+/** One window end. Unchanged text keeps the stored instant, so an edit never moves a window by a rounding minute. */
+function windowPart(
+  text: string,
+  was: string | null,
+  key: string,
+  errors: Map<string, string>,
+): string | null {
+  if (text.trim() === "") return null;
+  if (text === isoToLocal(was)) return was;
+  const iso = localToIso(text);
+  if (iso === null) errors.set(key, "Enter a date and time, or leave it blank.");
+  return iso;
+}
+
+/**
+ * Create or edit body. `original` is the stored rule when editing: its window is kept unless the text changed. The API
+ * still decides (409 for a second active rule, 422 for a window that ends before it starts).
+ */
+export function buildEarnRule(
+  f: EarnRuleForm,
+  original: EarnRule | null = null,
+): Built<EarnRuleBody> {
+  const errors = new Map<string, string>();
+  const bps = multiplierToBps(f.multiplier);
+  if (bps === null)
+    errors.set(
+      "multiplierBps",
+      "Enter a multiplier from 1 to 10, with up to four decimals, such as 1.5.",
+    );
+  if (f.targetId.trim() === "") errors.set("targetId", "Choose a category or promotion.");
+  const startsAt = windowPart(f.startsAt, original?.startsAt ?? null, "startsAt", errors);
+  const endsAt = windowPart(f.endsAt, original?.endsAt ?? null, "endsAt", errors);
+  if (startsAt !== null && endsAt !== null && Date.parse(endsAt) <= Date.parse(startsAt))
+    errors.set("endsAt", "The end must be after the start.");
+  if (errors.size > 0 || bps === null) return { ok: false, errors };
+  return {
+    ok: true,
+    body: {
+      kind: f.kind,
+      targetId: f.targetId,
+      multiplierBps: bps,
+      startsAt,
+      endsAt,
+      active: f.active,
+    },
   };
 }

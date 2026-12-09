@@ -5,6 +5,7 @@ import { Suspense } from "react";
 
 import { SkeletonRows, Stack } from "@/components/ui.tsx";
 
+import { EarnRulesPanel } from "./earn-rules-panel.tsx";
 import { FlaggedPanel } from "./flagged-panel.tsx";
 import s from "./loyalty.module.css";
 import { RewardsPanel } from "./rewards-panel.tsx";
@@ -16,6 +17,7 @@ const TABS = [
   { id: "tiers", label: "Tiers" },
   { id: "rewards", label: "Rewards" },
   { id: "flagged", label: "Flagged" },
+  { id: "earn", label: "Earn rules" },
 ] as const;
 
 type TabId = (typeof TABS)[number]["id"];
@@ -62,6 +64,7 @@ function LoyaltyView() {
         {tab === "tiers" ? <TiersPanel /> : null}
         {tab === "rewards" ? <RewardsPanel /> : null}
         {tab === "flagged" ? <FlaggedPanel /> : null}
+        {tab === "earn" ? <EarnRulesPanel /> : null}
       </div>
     </Stack>
   );

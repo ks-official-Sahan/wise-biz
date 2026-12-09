@@ -251,3 +251,37 @@ export const rewardView = (r: {
   active: r.active,
   version: r.version,
 });
+
+export interface EarnRuleRow {
+  id: string;
+  kind: "category" | "promotion";
+  target_id: string;
+  multiplier_bps: number;
+  starts_at: Date | null;
+  ends_at: Date | null;
+  active: boolean;
+  version: number;
+}
+export const EARN_RULE_COLS =
+  "id, kind, target_id, multiplier_bps, starts_at, ends_at, active, version";
+
+export const earnRuleView = (r: EarnRuleRow) => ({
+  id: r.id,
+  kind: r.kind,
+  targetId: r.target_id,
+  multiplierBps: r.multiplier_bps,
+  startsAt: r.starts_at === null ? null : r.starts_at.toISOString(),
+  endsAt: r.ends_at === null ? null : r.ends_at.toISOString(),
+  active: r.active,
+  version: r.version,
+});
+
+/** Configuration list, capped at 200 like rewards: active first, then newest. Index: earn_rules_pkey (tenant first). */
+export async function listEarnRules(tx: TxHandle, tenantId: string) {
+  const r = await tx.query<EarnRuleRow>(
+    `select ${EARN_RULE_COLS} from loyalty.earn_rules where tenant_id = $1
+      order by active desc, created_at desc, id desc limit 200`,
+    [tenantId],
+  );
+  return { items: r.rows.map(earnRuleView) };
+}

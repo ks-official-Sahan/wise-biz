@@ -110,6 +110,10 @@ describe("permissions", () => {
       "procurement:read",
       "procurement:write",
       "procurement:receive",
+      "customers:merge",
+      "customers:erase",
+      "loyalty:write",
+      "loyalty:adjust",
     ]) {
       expect(KNOWN_PERMISSIONS.has(p)).toBe(true);
     }

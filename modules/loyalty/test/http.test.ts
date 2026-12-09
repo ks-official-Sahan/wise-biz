@@ -128,6 +128,9 @@ describe("authorization and tenant isolation", () => {
       ["GET", "/rewards"],
       ["POST", "/rewards", { nonsense: true }],
       ["PATCH", `/rewards/${c}`, {}],
+      ["GET", "/earn-rules"],
+      ["POST", "/earn-rules", { nonsense: true }],
+      ["PATCH", `/earn-rules/${c}`, {}],
     ];
     for (const [m, p, b] of cases) {
       expect((await call(t, "nobody", m, p, b)).status, `${m} ${p}`).toBe(404);
@@ -450,5 +453,145 @@ describe("tiers and rewards", () => {
         version: 2,
       }),
     ]);
+  });
+});
+
+describe("earn rules", () => {
+  const rule = (o: Record<string, unknown> = {}) => ({
+    kind: "category",
+    targetId: uuidv7(),
+    multiplierBps: 20_000,
+    ...o,
+  });
+
+  it("create, list, change with If-Match, deactivate; audited, one event per change with ids only", async () => {
+    const t = uuidv7();
+    const target = uuidv7();
+    const made = await mgr(t, "POST", "/earn-rules", rule({ targetId: target }));
+    expect(made.status).toBe(201);
+    expect(made.body).toMatchObject({
+      kind: "category",
+      targetId: target,
+      multiplierBps: 20_000,
+      startsAt: null,
+      endsAt: null,
+      active: true,
+      version: 1,
+    });
+    const path = `/earn-rules/${made.body.id}`;
+    expect((await mgr(t, "PATCH", path, { multiplierBps: 30_000 })).status).toBe(422); // no If-Match
+    const up = await mgr(t, "PATCH", path, { multiplierBps: 30_000 }, { "if-match": "1" });
+    expect(up.body).toMatchObject({ multiplierBps: 30_000, version: 2 });
+    expect((await mgr(t, "PATCH", path, { active: false }, { "if-match": "1" })).status).toBe(412);
+    const off = await mgr(t, "PATCH", path, { active: false }, { "if-match": "2" });
+    expect(off.body).toMatchObject({ active: false, version: 3 });
+    expect(
+      (await mgr(t, "PATCH", `/earn-rules/${uuidv7()}`, { active: false }, { "if-match": "1" }))
+        .status,
+    ).toBe(404);
+    expect((await mgr(t, "GET", "/earn-rules")).body.items).toEqual([
+      expect.objectContaining({ id: made.body.id, active: false, version: 3 }),
+    ]);
+    expect((await call(t, "reader", "GET", "/earn-rules")).status).toBe(200);
+
+    const audit = await admin.query<{ action: string }>(
+      "select action from audit.audit_log where tenant_id = $1 and entity_id = $2 order by at, id",
+      [t, made.body.id],
+    );
+    expect(audit.rows.map((r) => r.action)).toEqual([
+      "loyalty.earn_rule.created",
+      "loyalty.earn_rule.updated",
+      "loyalty.earn_rule.updated",
+    ]);
+    const ev = await admin.query<{ data: Record<string, unknown> }>(
+      "select payload->'data' as data from infra.outbox where tenant_id = $1 and type = 'loyalty.earn_rule.changed' order by id",
+      [t],
+    );
+    expect(ev.rows.map((r) => r.data)).toEqual([
+      { ruleId: made.body.id, kind: "category", targetId: target, active: true, version: 1 },
+      { ruleId: made.body.id, kind: "category", targetId: target, active: true, version: 2 },
+      { ruleId: made.body.id, kind: "category", targetId: target, active: false, version: 3 },
+    ]);
+  });
+
+  it("is idempotent by Idempotency-Key: the replay writes nothing more", async () => {
+    const t = uuidv7();
+    const h = { "idempotency-key": `k-${uuidv7()}` };
+    const body = rule();
+    const a = await mgr(t, "POST", "/earn-rules", body, h);
+    const b = await mgr(t, "POST", "/earn-rules", body, h);
+    expect(a.status).toBe(201);
+    expect(b.body).toEqual(a.body);
+    expect((await mgr(t, "GET", "/earn-rules")).body.items).toHaveLength(1);
+    const n = await admin.query<{ n: string }>(
+      "select count(*)::text n from infra.outbox where tenant_id = $1 and type = 'loyalty.earn_rule.changed'",
+      [t],
+    );
+    expect(n.rows[0]?.n).toBe("1");
+  });
+
+  it("validates: multiplier 10000..100000, window order, kind, unknown fields; 422 never 500", async () => {
+    const t = uuidv7();
+    for (const bad of [
+      { multiplierBps: 9_999 },
+      { multiplierBps: 100_001 },
+      { multiplierBps: 15_000.5 },
+      { kind: "brand" },
+      { targetId: "nope" },
+      { startsAt: "2026-03-02T00:00:00Z", endsAt: "2026-03-01T00:00:00Z" },
+      { startsAt: "2026-03-01T00:00:00Z", endsAt: "2026-03-01T00:00:00Z" },
+    ])
+      expect((await mgr(t, "POST", "/earn-rules", rule(bad))).status, JSON.stringify(bad)).toBe(
+        422,
+      );
+    const ok = await mgr(
+      t,
+      "POST",
+      "/earn-rules",
+      rule({ startsAt: "2026-03-01T00:00:00Z", endsAt: "2026-04-01T00:00:00Z" }),
+    );
+    expect(ok.status).toBe(201);
+    // a patch that leaves the stored window inverted is rejected by the database check: 422
+    const bad = await mgr(
+      t,
+      "PATCH",
+      `/earn-rules/${ok.body.id}`,
+      { endsAt: "2026-02-01T00:00:00Z" },
+      { "if-match": "1" },
+    );
+    expect(bad.status).toBe(422);
+    expect(
+      (await mgr(t, "PATCH", `/earn-rules/${ok.body.id}`, {}, { "if-match": "1" })).status,
+    ).toBe(422);
+  });
+
+  it("one active rule per target: a second is 409 until the first is deactivated", async () => {
+    const t = uuidv7();
+    const target = uuidv7();
+    const first = await mgr(t, "POST", "/earn-rules", rule({ targetId: target }));
+    expect((await mgr(t, "POST", "/earn-rules", rule({ targetId: target }))).status).toBe(409);
+    // same target, other kind is a different rule
+    expect(
+      (await mgr(t, "POST", "/earn-rules", rule({ targetId: target, kind: "promotion" }))).status,
+    ).toBe(201);
+    await mgr(t, "PATCH", `/earn-rules/${first.body.id}`, { active: false }, { "if-match": "1" });
+    const again = await mgr(t, "POST", "/earn-rules", rule({ targetId: target }));
+    expect(again.status).toBe(201);
+    // reactivating the old one now collides
+    expect(
+      (await mgr(t, "PATCH", `/earn-rules/${first.body.id}`, { active: true }, { "if-match": "2" }))
+        .status,
+    ).toBe(409);
+  });
+
+  it("another tenant sees none of this tenant's rules and cannot patch them", async () => {
+    const A = uuidv7();
+    const B = uuidv7();
+    const made = await mgr(A, "POST", "/earn-rules", rule());
+    expect((await mgr(B, "GET", "/earn-rules")).body.items).toEqual([]);
+    expect(
+      (await mgr(B, "PATCH", `/earn-rules/${made.body.id}`, { active: false }, { "if-match": "1" }))
+        .status,
+    ).toBe(404);
   });
 });

@@ -9,11 +9,13 @@ import {
   pendingExpiry,
   resolveLocked,
 } from "../ctx.ts";
+import { EarnRuleChangedV1 } from "../events.ts";
 import { post } from "../ledger.ts";
 
-import { getSettings, rewardView } from "./queries.ts";
+import { EARN_RULE_COLS, earnRuleView, getSettings, rewardView } from "./queries.ts";
 
 import type * as S from "../schemas.ts";
+import type { EarnRuleRow } from "./queries.ts";
 import type { AdjustRequest } from "@wise-biz/contracts";
 import type { TxHandle } from "@wise-biz/db";
 import type { CommandContext, CommandResult } from "@wise-biz/module-kit";
@@ -414,4 +416,119 @@ export async function patchRewardCommand(
     ],
     noEvents: true,
   };
+}
+
+const isCheck = (e: unknown) => (e as { code?: string } | null)?.code === "23514";
+
+/** Audit row and the one outbox event for a rule change; ids and flags only. */
+function earnRuleResult(ctx: CommandContext, row: EarnRuleRow, action: string, status: 200 | 201) {
+  const body = earnRuleView(row);
+  return {
+    status,
+    body,
+    audit: [{ action, entity: "loyalty.earn_rule", entityId: row.id, after: body }],
+    events: [
+      loyaltyEvent(
+        EarnRuleChangedV1,
+        {
+          tenantId: ctx.tenant.tenantId,
+          correlationId: ctx.requestId,
+          source: "api/loyalty",
+          actor: { type: "user", id: ctx.userId },
+          eventId: ctx.ids.uuidv7(),
+        },
+        row.id,
+        {
+          ruleId: row.id,
+          kind: row.kind,
+          targetId: row.target_id,
+          active: row.active,
+          version: row.version,
+        },
+        ctx.now,
+      ),
+    ],
+  } satisfies CommandResult;
+}
+
+export async function createEarnRuleCommand(
+  tx: TxHandle,
+  ctx: CommandContext,
+  b: z.infer<typeof S.CreateEarnRule>,
+): Promise<CommandResult> {
+  const id = b.id ?? ctx.ids.uuidv7();
+  let row: EarnRuleRow | undefined;
+  try {
+    const r = await tx.query<EarnRuleRow>(
+      `insert into loyalty.earn_rules (tenant_id, id, kind, target_id, multiplier_bps, starts_at, ends_at, active)
+       values ($1, $2, $3, $4, $5, $6, $7, $8) returning ${EARN_RULE_COLS}`,
+      [
+        ctx.tenant.tenantId,
+        id,
+        b.kind,
+        b.targetId,
+        b.multiplierBps,
+        b.startsAt,
+        b.endsAt,
+        b.active,
+      ],
+    );
+    row = r.rows[0];
+  } catch (e) {
+    if (isUnique(e))
+      throw conflict("an earn rule with this id, or an active one for this target, exists");
+    throw e;
+  }
+  if (row === undefined) throw new DomainError("INTERNAL", "earn rule was not created");
+  return earnRuleResult(ctx, row, "loyalty.earn_rule.created", 201);
+}
+
+const EARN_RULE_COLS_MAP = {
+  multiplierBps: "multiplier_bps",
+  startsAt: "starts_at",
+  endsAt: "ends_at",
+  active: "active",
+} as const;
+
+/** If-Match: current version. Deactivate with active = false. Reactivating onto a target with another active rule is a 409. */
+export async function patchEarnRuleCommand(
+  tx: TxHandle,
+  ctx: CommandContext,
+  id: string,
+  ifMatch: string | undefined,
+  b: z.infer<typeof S.PatchEarnRule>,
+): Promise<CommandResult> {
+  const tenantId = ctx.tenant.tenantId;
+  const version = parseIfMatch(ifMatch);
+  const params: unknown[] = [tenantId, id, version];
+  const sets: string[] = [];
+  for (const [k, col] of Object.entries(EARN_RULE_COLS_MAP)) {
+    const v = b[k as keyof typeof EARN_RULE_COLS_MAP];
+    if (v !== undefined) {
+      params.push(v);
+      sets.push(`${col} = $${String(params.length)}`);
+    }
+  }
+  let row: EarnRuleRow | undefined;
+  try {
+    const r = await tx.query<EarnRuleRow>(
+      `update loyalty.earn_rules set ${sets.join(", ")}, version = version + 1, updated_at = now()
+        where tenant_id = $1 and id = $2 and version = $3 returning ${EARN_RULE_COLS}`,
+      params,
+    );
+    row = r.rows[0];
+  } catch (e) {
+    if (isUnique(e)) throw conflict("another active earn rule exists for this target");
+    // The merged window (stored value + patch) is inverted: only the database sees both halves.
+    if (isCheck(e)) throw new DomainError("VALIDATION_FAILED", "endsAt must be after startsAt");
+    throw e;
+  }
+  if (row === undefined) {
+    const exists = await tx.query(
+      "select 1 from loyalty.earn_rules where tenant_id = $1 and id = $2",
+      [tenantId, id],
+    );
+    throw exists.rowCount === 1 ? stale() : notFound();
+  }
+  return earnRuleResult(ctx, row, "loyalty.earn_rule.updated", 200);
 }

@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  EARN_RULE_FORM_EMPTY,
   REWARD_FORM_EMPTY,
+  buildEarnRule,
+  multiplierText,
+  multiplierToBps,
+  localToIso,
+  isoToLocal,
   SETTINGS_FORM_EMPTY,
   bpsToPercent,
   buildReward,
@@ -196,5 +202,63 @@ describe("money text on edit", () => {
       version: 1,
     });
     expect(f.value).toBe("90071992547409.01");
+  });
+});
+
+describe("earn rule multipliers", () => {
+  it("shows basis points as a multiplier label", () => {
+    expect(multiplierText(10_000)).toBe("1×");
+    expect(multiplierText(20_000)).toBe("2×");
+    expect(multiplierText(12_550)).toBe("1.255×");
+  });
+
+  it("parses multiplier text to basis points from 1× to 10× only", () => {
+    expect(multiplierToBps("2")).toBe(20_000);
+    expect(multiplierToBps("1.5")).toBe(15_000);
+    expect(multiplierToBps("0.99")).toBeNull();
+    expect(multiplierToBps("10.01")).toBeNull();
+    expect(multiplierToBps("1.23456")).toBeNull();
+    expect(multiplierToBps("x")).toBeNull();
+  });
+});
+
+describe("earn rule windows", () => {
+  it("treats blank as no instant and rejects non-dates", () => {
+    expect(localToIso("")).toBeNull();
+    expect(localToIso("not a date")).toBeNull();
+    expect(isoToLocal(null)).toBe("");
+  });
+
+  it("keeps a stored window when its text is unchanged", () => {
+    const original = {
+      id: "0190f2a0-0000-7000-8000-000000000001",
+      kind: "category" as const,
+      targetId: "0190f2a0-0000-7000-8000-000000000002",
+      multiplierBps: 15_000,
+      startsAt: "2026-01-01T00:00:30.000Z",
+      endsAt: null,
+      active: true,
+      version: 3,
+    };
+    const f = {
+      ...EARN_RULE_FORM_EMPTY,
+      targetId: original.targetId,
+      startsAt: isoToLocal(original.startsAt),
+    };
+    const built = buildEarnRule(f, original);
+    expect(built.ok && built.body.startsAt).toBe(original.startsAt);
+  });
+
+  it("rejects an end that is not after the start, and a missing target", () => {
+    const bad = buildEarnRule({
+      ...EARN_RULE_FORM_EMPTY,
+      targetId: "0190f2a0-0000-7000-8000-000000000002",
+      startsAt: "2026-02-01T10:00",
+      endsAt: "2026-01-01T10:00",
+    });
+    expect(bad.ok).toBe(false);
+    expect(!bad.ok && bad.errors.get("endsAt")).toBeTruthy();
+    const noTarget = buildEarnRule(EARN_RULE_FORM_EMPTY);
+    expect(!noTarget.ok && noTarget.errors.has("targetId")).toBe(true);
   });
 });
