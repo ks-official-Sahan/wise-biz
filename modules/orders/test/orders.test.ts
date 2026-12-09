@@ -8,6 +8,7 @@ import {
   ADDRESS,
   appFor,
   balance,
+  posSale,
   BRANCH,
   call,
   CUSTOMER,
@@ -221,6 +222,38 @@ describe("orders", () => {
     expect((await call(app, "POST", `/orders/${o.body.id}/confirm`, none)).status).toBe(409);
     expect((await call(app, "GET", `/orders/${o.body.id}`)).body.status).toBe("pending");
     expect(await balance(h, T1, VARIANT_B)).toEqual({ qty: 1, reserved: 0 });
+  });
+
+  // Acceptance (P2-06): online orders racing for the last units never hold more than is on hand, while POS sales
+  // (the offline-first hot path, never blocked by holds) keep going; cancelling releases every hold.
+  it("concurrent confirms never over-reserve while POS sales continue; cancels release stock", async () => {
+    const V = VARIANT_B;
+    const start = await balance(h, T1, V);
+    await seedStock(h, T1, V, "5");
+    const app = owner();
+    const ids: string[] = [];
+    for (let i = 0; i < 5; i++) {
+      const o = await call(app, "POST", "/orders", orderBody({ lines: [line(V, "2")] }));
+      ids.push(o.body.id as string);
+    }
+    const before = await balance(h, T1, V);
+    const results = await Promise.all([
+      ...ids.map((id) => call(app, "POST", `/orders/${id}/confirm`, none).then((r) => r.status)),
+      posSale(h, T1, V, "1").then(() => "sale"),
+      posSale(h, T1, V, "1").then(() => "sale"),
+    ]);
+    expect(results.filter((r) => r === "sale")).toHaveLength(2);
+    const confirmed = ids.filter((_, i) => results[i] === 200);
+    expect(results.slice(0, ids.length).every((r) => r === 200 || r === 409)).toBe(true);
+    const after = await balance(h, T1, V);
+    expect(after.qty).toBe(before.qty - 2);
+    expect(after.reserved - before.reserved).toBe(2 * confirmed.length);
+    // 5 on hand: at most two orders of 2 can ever be held, whatever order the sales landed in.
+    expect(confirmed.length).toBeGreaterThanOrEqual(1);
+    expect(confirmed.length).toBeLessThanOrEqual(2);
+    for (const id of confirmed)
+      expect((await call(app, "POST", `/orders/${id}/cancel`, none)).status).toBe(200);
+    expect(await balance(h, T1, V)).toEqual({ qty: start.qty + 3, reserved: start.reserved });
   });
 
   it("cancel releases the hold and refunds what was paid", async () => {
