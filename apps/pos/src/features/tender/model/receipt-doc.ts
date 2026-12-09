@@ -19,6 +19,7 @@ const LABEL: Record<TenderEntry["kind"], string> = {
   card: "Card",
   voucher: "Voucher",
   store_credit: "Store credit",
+  loyalty: "Points",
 };
 
 /** The receipt of a committed sale, from the same numbers that were signed into the command. */

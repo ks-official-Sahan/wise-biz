@@ -1,6 +1,6 @@
 /** Tender arithmetic: remaining balance, cash with change, suggested amounts. Integer minor units only. */
 
-export type TenderKind = "cash" | "card" | "voucher" | "store_credit";
+export type TenderKind = "cash" | "card" | "voucher" | "store_credit" | "loyalty";
 
 export interface TenderEntry {
   readonly id: string;

@@ -133,6 +133,17 @@ export function createTenderSession(d: TenderDeps) {
       else emit();
     },
 
+    /** Loyalty points redeemed for `amountMinor` (already planned and capped by the caller); settled by the server after the sale. */
+    async addLoyalty(amountMinor: number): Promise<void> {
+      if (phase !== "tendering") return;
+      const amount = Math.min(Math.trunc(amountMinor), remaining(d.payableMinor, tenders));
+      if (amount <= 0) return;
+      tenders = [...tenders, { id: d.newId(), kind: "loyalty", amountMinor: amount }];
+      message = undefined;
+      if (remaining(d.payableMinor, tenders) === 0) await finish();
+      else emit();
+    },
+
     /** Charges the card for what is left (or `amountMinor` when splitting). */
     async takeCard(amountMinor?: number): Promise<void> {
       if (phase !== "tendering" || d.adapter === undefined || cardBlocked) return;

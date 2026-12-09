@@ -50,6 +50,7 @@ const KIND = {
   card: "Card",
   voucher: "Voucher",
   store_credit: "Store credit",
+  loyalty: "Points",
 } as const;
 
 /**

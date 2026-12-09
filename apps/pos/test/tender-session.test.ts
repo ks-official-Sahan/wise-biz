@@ -263,3 +263,17 @@ describe("review fixes", () => {
     });
   });
 });
+
+describe("loyalty", () => {
+  it("takes a loyalty tender like cash and finishes when fully paid", async () => {
+    const { session, committed } = setup(undefined);
+    await session.addLoyalty(1000);
+    expect(session.state()).toMatchObject({ phase: "tendering", remainingMinor: 985 });
+    await session.addCash(985);
+    expect(session.state().phase).toBe("done");
+    expect(committed[0]).toEqual([
+      { id: "t1", kind: "loyalty", amountMinor: 1000 },
+      { id: "t2", kind: "cash", amountMinor: 985, receivedMinor: 985 },
+    ]);
+  });
+});
