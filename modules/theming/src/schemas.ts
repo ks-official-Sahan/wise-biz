@@ -93,3 +93,52 @@ export const ReceiptQuerySchema = z.object({ branchId: uuid7.optional() });
 export const ReceiptTemplatesSchema = z
   .object({ templates: z.array(ReceiptTemplateSchema) })
   .meta({ id: "ReceiptTemplates" });
+
+/** Loyalty card blocks. `code` prints the WBC1 card code as a QR or Code128; `number` prints it as text. */
+export const CARD_BLOCK_TYPES = [
+  "logo",
+  "business",
+  "name",
+  "number",
+  "code",
+  "tier",
+  "text",
+] as const;
+
+export const CardBlockSchema = z.strictObject({
+  type: z.enum(CARD_BLOCK_TYPES),
+  /** Free text for a `text` block; a CR80 card has room for little. */
+  text: z.string().max(80).optional(),
+  align: z.enum(["left", "center", "right"]).optional(),
+});
+
+const cardSide = z.array(CardBlockSchema).max(8);
+
+export const CardTemplateSchema = z
+  .object({
+    id: z.string(),
+    version: z.number().int(),
+    code: z.enum(["qr", "code128"]),
+    front: z.array(CardBlockSchema),
+    back: z.array(CardBlockSchema),
+    updatedAt: z.string(),
+  })
+  .meta({ id: "CardTemplate" });
+
+export const SaveCardTemplateSchema = z
+  .object({
+    /** The version the designer loaded; a different stored version means someone else saved first. */
+    version: z.number().int().min(1).optional(),
+    code: z.enum(["qr", "code128"]),
+    front: cardSide,
+    back: cardSide,
+  })
+  .refine(
+    (t) => [...t.front, ...t.back].some((b) => b.type === "code"),
+    "A card needs the scannable code on one side.",
+  )
+  .meta({ id: "SaveCardTemplate" });
+
+export const CardTemplateStateSchema = z
+  .object({ template: CardTemplateSchema.nullable() })
+  .meta({ id: "CardTemplateState" });

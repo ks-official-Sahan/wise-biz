@@ -334,3 +334,78 @@ describe("receipt templates", () => {
     ).toEqual([]);
   });
 });
+
+describe("loyalty card template", () => {
+  const card = (over: Record<string, unknown> = {}) => ({
+    code: "qr",
+    front: [{ type: "logo" }, { type: "name" }, { type: "tier", align: "right" }],
+    back: [{ type: "code" }, { type: "number" }, { type: "text", text: "Show at the till" }],
+    ...over,
+  });
+  interface Card {
+    id: string;
+    version: number;
+    code: string;
+    front: { type: string }[];
+    back: { type: string; text?: string }[];
+  }
+
+  it("has no template until the first save, then bumps its version on each save", async () => {
+    const app = appFor(T1, "writer");
+    expect(
+      (await body<{ template: Card | null }>(await app.request("/v1/theming/card-template")))
+        .template,
+    ).toBeNull();
+    const first = await body<Card>(await send(app, "PUT", "/v1/theming/card-template", card()));
+    expect(first).toMatchObject({ version: 1, code: "qr" });
+    const second = await body<Card>(
+      await send(app, "PUT", "/v1/theming/card-template", card({ version: 1, code: "code128" })),
+    );
+    expect(second).toMatchObject({ id: first.id, version: 2, code: "code128" });
+    const read = await body<{ template: Card }>(await app.request("/v1/theming/card-template"));
+    expect(read.template.back[2]?.text).toBe("Show at the till");
+    const audit = await inTenant(
+      T1,
+      "select count(*)::int as n from audit.audit_log where action = 'theming.card_template.saved'",
+    );
+    expect(audit).toEqual([{ n: 2 }]);
+    const events = await asOwner(
+      T1,
+      "select count(*)::int as v from infra.outbox where type = 'theming.card_template.changed'",
+    );
+    expect(events).toEqual([{ v: 2 }]);
+  });
+
+  it("refuses a save without the loaded version or from an old one", async () => {
+    const app = appFor(T1, "writer");
+    expect((await send(app, "PUT", "/v1/theming/card-template", card())).status).toBe(409);
+    expect((await send(app, "PUT", "/v1/theming/card-template", card({ version: 1 }))).status).toBe(
+      409,
+    );
+  });
+
+  it("needs the card code on one side and only known blocks", async () => {
+    const app = appFor(T1, "writer");
+    const noCode = card({ version: 2, back: [{ type: "number" }] });
+    expect((await send(app, "PUT", "/v1/theming/card-template", noCode)).status).toBe(422);
+    const unknown = card({ version: 2, front: [{ type: "script" }] });
+    expect((await send(app, "PUT", "/v1/theming/card-template", unknown)).status).toBe(422);
+    const long = card({
+      version: 2,
+      back: [{ type: "code" }, { type: "text", text: "x".repeat(81) }],
+    });
+    expect((await send(app, "PUT", "/v1/theming/card-template", long)).status).toBe(422);
+  });
+
+  it("hides from a reader's writes and from another business", async () => {
+    const reader = appFor(T1, "reader");
+    expect(
+      (await send(reader, "PUT", "/v1/theming/card-template", card({ version: 2 }))).status,
+    ).toBe(404);
+    const other = appFor(uuidv7(), "writer");
+    expect(
+      (await body<{ template: unknown }>(await other.request("/v1/theming/card-template")))
+        .template,
+    ).toBeNull();
+  });
+});

@@ -250,3 +250,15 @@
   line-height: 1.25rem;
   font-variant-numeric: tabular-nums;
 }
+
+/* Paper gets the page content only: no sidebar column, no screen padding. */
+@media print {
+  .shell {
+    display: block;
+    min-height: 0;
+  }
+  .main {
+    padding: 0;
+    max-width: none;
+  }
+}

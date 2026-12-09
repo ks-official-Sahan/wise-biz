@@ -26,4 +26,14 @@ export const ReceiptTemplateChangedV1 = defineEvent(
   }),
 );
 
-export const THEMING_EVENTS = [ThemePublishedV1, ReceiptTemplateChangedV1] as const;
+export const CardTemplateChangedV1 = defineEvent(
+  "theming.card_template.changed",
+  1,
+  z.object({ templateId: z.string(), version: z.number().int().min(1) }),
+);
+
+export const THEMING_EVENTS = [
+  ThemePublishedV1,
+  ReceiptTemplateChangedV1,
+  CardTemplateChangedV1,
+] as const;

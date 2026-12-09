@@ -371,6 +371,78 @@
         ],
         "type": "object"
       },
+      "CardTemplate": {
+        "properties": {
+          "back": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "align": {
+                  "enum": ["left", "center", "right"],
+                  "type": "string"
+                },
+                "text": {
+                  "maxLength": 80,
+                  "type": "string"
+                },
+                "type": {
+                  "enum": ["logo", "business", "name", "number", "code", "tier", "text"],
+                  "type": "string"
+                }
+              },
+              "required": ["type"],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "code": {
+            "enum": ["qr", "code128"],
+            "type": "string"
+          },
+          "front": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "align": {
+                  "enum": ["left", "center", "right"],
+                  "type": "string"
+                },
+                "text": {
+                  "maxLength": 80,
+                  "type": "string"
+                },
+                "type": {
+                  "enum": ["logo", "business", "name", "number", "code", "tier", "text"],
+                  "type": "string"
+                }
+              },
+              "required": ["type"],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "id": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          }
+        },
+        "required": ["id", "version", "code", "front", "back", "updatedAt"],
+        "type": ["object", "null"]
+      },
+      "CardTemplateState": {
+        "properties": {
+          "template": {
+            "$ref": "#/components/schemas/CardTemplate"
+          }
+        },
+        "required": ["template"],
+        "type": "object"
+      },
       "Category": {
         "properties": {
           "id": {
@@ -5373,6 +5445,66 @@
           }
         },
         "required": ["groupBy", "rows"],
+        "type": "object"
+      },
+      "SaveCardTemplate": {
+        "properties": {
+          "back": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "align": {
+                  "enum": ["left", "center", "right"],
+                  "type": "string"
+                },
+                "text": {
+                  "maxLength": 80,
+                  "type": "string"
+                },
+                "type": {
+                  "enum": ["logo", "business", "name", "number", "code", "tier", "text"],
+                  "type": "string"
+                }
+              },
+              "required": ["type"],
+              "type": "object"
+            },
+            "maxItems": 8,
+            "type": "array"
+          },
+          "code": {
+            "enum": ["qr", "code128"],
+            "type": "string"
+          },
+          "front": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "align": {
+                  "enum": ["left", "center", "right"],
+                  "type": "string"
+                },
+                "text": {
+                  "maxLength": 80,
+                  "type": "string"
+                },
+                "type": {
+                  "enum": ["logo", "business", "name", "number", "code", "tier", "text"],
+                  "type": "string"
+                }
+              },
+              "required": ["type"],
+              "type": "object"
+            },
+            "maxItems": 8,
+            "type": "array"
+          },
+          "version": {
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": ["code", "front", "back"],
         "type": "object"
       },
       "SaveReceiptTemplate": {
@@ -17383,6 +17515,50 @@
         },
         "summary": "Create a business (tenant, roles, first branch, owner membership) and make it the active tenant",
         "tags": ["tenancy"]
+      }
+    },
+    "/v1/theming/card-template": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CardTemplateState"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "The business loyalty card design, or null before the first save",
+        "tags": ["theming"]
+      },
+      "put": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveCardTemplate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CardTemplate"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Create or replace the loyalty card design (optimistic version)",
+        "tags": ["theming"]
       }
     },
     "/v1/theming/receipt-templates": {

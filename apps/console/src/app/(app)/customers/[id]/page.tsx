@@ -69,6 +69,9 @@ export default function CustomerPage() {
           </p>
         </div>
         <div className={s.actions}>
+          <LinkButton variant="secondary" href={`/customers/${c.id}/card`}>
+            Print loyalty card
+          </LinkButton>
           <LinkButton variant="secondary" href="/customers">
             All customers
           </LinkButton>

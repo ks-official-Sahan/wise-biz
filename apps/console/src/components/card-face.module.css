@@ -1,0 +1,93 @@
+/* CR80 card (ISO/IEC 7810 ID-1): 85.6 x 54 mm, 3.18 mm corners. Colours come from the --pv-* theme variables. */
+.card {
+  box-sizing: border-box;
+  width: 85.6mm;
+  height: 54mm;
+  padding: 4mm;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 1.5mm;
+  overflow: hidden;
+  border-radius: 3.18mm;
+  border: 1px solid var(--pv-border, #ccc);
+  background: var(--pv-surface, #fff);
+  color: var(--pv-text, #111);
+  font-size: 3.2mm;
+  line-height: 1.2;
+  print-color-adjust: exact;
+  -webkit-print-color-adjust: exact;
+  page: cr80;
+}
+.front {
+  background: var(--pv-accent, #333);
+  color: var(--pv-text-on-accent, #fff);
+  border-color: var(--pv-accent, #333);
+}
+.left {
+  text-align: left;
+}
+.center {
+  text-align: center;
+}
+.right {
+  text-align: right;
+}
+.logo {
+  font-weight: 700;
+  font-size: 4.4mm;
+  letter-spacing: 0.02em;
+}
+.name {
+  font-weight: 600;
+  font-size: 4mm;
+}
+.number {
+  font-family: ui-monospace, monospace;
+  letter-spacing: 0.08em;
+}
+.tier {
+  font-size: 2.8mm;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+}
+/* Scanners need dark bars on white whatever the brand colours are. */
+.code {
+  align-self: center;
+  background: #fff;
+  padding: 1mm;
+  border-radius: 1mm;
+  line-height: 0;
+}
+.qr {
+  width: 24mm;
+  height: 24mm;
+}
+.bars {
+  width: 77mm;
+  height: 12mm;
+}
+
+@page cr80 {
+  size: 85.6mm 54mm;
+  margin: 0;
+}
+.sheet {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+}
+
+@media print {
+  .noPrint {
+    display: none !important;
+  }
+  .sheet {
+    display: block;
+  }
+  .card {
+    border: 0;
+    border-radius: 0;
+    break-after: page;
+  }
+}

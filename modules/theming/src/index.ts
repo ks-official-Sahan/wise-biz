@@ -6,7 +6,7 @@ import { definePermissions } from "@wise-biz/policy";
 import { THEMING_EVENTS } from "./events.ts";
 import { mountRoutes } from "./http.ts";
 
-export { ReceiptTemplateChangedV1, ThemePublishedV1 } from "./events.ts";
+export { CardTemplateChangedV1, ReceiptTemplateChangedV1, ThemePublishedV1 } from "./events.ts";
 export { contrastIssues } from "./application.ts";
 
 /** The look of the business: versioned themes (draft, publish, rollback) and receipt templates. */

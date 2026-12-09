@@ -1,9 +1,14 @@
 import { DomainError } from "@wise-biz/errors";
 import { PLATFORM_THEME, resolveTheme, validateTheme } from "@wise-biz/theme";
 
-import { ReceiptTemplateChangedV1, THEMING_TOPIC, ThemePublishedV1 } from "./events.ts";
+import {
+  CardTemplateChangedV1,
+  ReceiptTemplateChangedV1,
+  THEMING_TOPIC,
+  ThemePublishedV1,
+} from "./events.ts";
 
-import type { SaveReceiptTemplateSchema } from "./schemas.ts";
+import type { SaveCardTemplateSchema, SaveReceiptTemplateSchema } from "./schemas.ts";
 import type { TxHandle, OutboxEvent } from "@wise-biz/db";
 import type { CommandContext, CommandResult } from "@wise-biz/module-kit";
 import type { ThemeInput } from "@wise-biz/theme";
@@ -326,6 +331,85 @@ export async function saveTemplateCommand(
       themingEvent(ReceiptTemplateChangedV1, ctx, `receipt-template/${after.id}`, {
         templateId: after.id,
         branchId: after.branchId,
+        version: after.version,
+      }),
+    ],
+  };
+}
+
+interface CardRow {
+  id: string;
+  version: number;
+  code: "qr" | "code128";
+  front: z.infer<typeof SaveCardTemplateSchema>["front"];
+  back: z.infer<typeof SaveCardTemplateSchema>["back"];
+  updated_at: Date;
+}
+const CCOLUMNS = "id, version, code, front, back, updated_at";
+const toCard = (r: CardRow) => ({
+  id: r.id,
+  version: r.version,
+  code: r.code,
+  front: r.front,
+  back: r.back,
+  updatedAt: r.updated_at.toISOString(),
+});
+
+export async function loadCardTemplate(tx: TxHandle, tenantId: string) {
+  const r = await tx.query<CardRow>(
+    `select ${CCOLUMNS} from theming.card_templates where tenant_id = $1`,
+    [tenantId],
+  );
+  const row = r.rows[0];
+  return { template: row === undefined ? null : toCard(row) };
+}
+
+/** Create or replace the business loyalty card design, with an optimistic version. */
+export async function saveCardTemplateCommand(
+  tx: TxHandle,
+  ctx: CommandContext,
+  body: z.infer<typeof SaveCardTemplateSchema>,
+): Promise<CommandResult> {
+  const tenantId = ctx.tenant.tenantId;
+  const cur = await tx.query<CardRow>(
+    `select ${CCOLUMNS} from theming.card_templates where tenant_id = $1 for update`,
+    [tenantId],
+  );
+  const existing = cur.rows[0];
+  if (existing !== undefined && body.version !== existing.version)
+    throw new DomainError("CONFLICT", "Someone else changed this card. Reload and try again.");
+  const front = JSON.stringify(body.front);
+  const back = JSON.stringify(body.back);
+  const r =
+    existing === undefined
+      ? await tx.query<CardRow>(
+          `insert into theming.card_templates (id, tenant_id, code, front, back, updated_by, updated_at)
+           values ($1, $2, $3, $4::jsonb, $5::jsonb, $6, $7) returning ${CCOLUMNS}`,
+          [ctx.ids.uuidv7(), tenantId, body.code, front, back, ctx.userId, ctx.now],
+        )
+      : await tx.query<CardRow>(
+          `update theming.card_templates
+              set version = version + 1, code = $3, front = $4::jsonb, back = $5::jsonb,
+                  updated_by = $6, updated_at = $7
+            where tenant_id = $1 and id = $2 returning ${CCOLUMNS}`,
+          [tenantId, existing.id, body.code, front, back, ctx.userId, ctx.now],
+        );
+  const after = toCard(one(r.rows));
+  return {
+    status: 200,
+    body: after,
+    audit: [
+      {
+        action: "theming.card_template.saved",
+        entity: "theming.card_template",
+        entityId: after.id,
+        ...(existing === undefined ? {} : { before: toCard(existing) }),
+        after,
+      },
+    ],
+    events: [
+      themingEvent(CardTemplateChangedV1, ctx, `card-template/${after.id}`, {
+        templateId: after.id,
         version: after.version,
       }),
     ],

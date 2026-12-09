@@ -4,20 +4,25 @@ import { authorize, requireTenant, runCommand } from "@wise-biz/module-kit";
 
 import {
   listVersions,
+  loadCardTemplate,
   loadTemplates,
   loadTheme,
   raced,
   publishCommand,
   restoreCommand,
+  saveCardTemplateCommand,
   saveDraftCommand,
   saveTemplateCommand,
 } from "./application.ts";
 import {
+  CardTemplateSchema,
+  CardTemplateStateSchema,
   PublishSchema,
   ReceiptQuerySchema,
   ReceiptTemplateSchema,
   ReceiptTemplatesSchema,
   RestoreSchema,
+  SaveCardTemplateSchema,
   SaveDraftSchema,
   SaveReceiptTemplateSchema,
   ThemeStateSchema,
@@ -105,6 +110,23 @@ const routes = {
     request: body(SaveReceiptTemplateSchema),
     responses: ok(ReceiptTemplateSchema),
   }),
+  cardTemplate: createRoute({
+    method: "get",
+    path: "/v1/theming/card-template",
+    tags,
+    summary: "The business loyalty card design, or null before the first save",
+    middleware: read,
+    responses: ok(CardTemplateStateSchema),
+  }),
+  saveCardTemplate: createRoute({
+    method: "put",
+    path: "/v1/theming/card-template",
+    tags,
+    summary: "Create or replace the loyalty card design (optimistic version)",
+    middleware: write,
+    request: body(SaveCardTemplateSchema),
+    responses: ok(CardTemplateSchema),
+  }),
 };
 
 export function mountRoutes(app: OpenAPIHono<AppEnv>, deps: ModuleDeps): void {
@@ -118,6 +140,7 @@ export function mountRoutes(app: OpenAPIHono<AppEnv>, deps: ModuleDeps): void {
 
   app.openapi(routes.state, async (c) => c.json(await reading(c, loadTheme), 200));
   app.openapi(routes.versions, async (c) => c.json(await reading(c, listVersions), 200));
+  app.openapi(routes.cardTemplate, async (c) => c.json(await reading(c, loadCardTemplate), 200));
   app.openapi(routes.templates, async (c) => {
     const { branchId } = c.req.valid("query");
     return c.json(await reading(c, (tx, t) => loadTemplates(tx, t, branchId)), 200);
@@ -157,6 +180,15 @@ export function mountRoutes(app: OpenAPIHono<AppEnv>, deps: ModuleDeps): void {
         permission: "theming:write",
         input: SaveReceiptTemplateSchema,
         handler: (tx, b, ctx) => raced(() => saveTemplateCommand(tx, ctx, b)),
+      }) as never,
+  );
+  app.openapi(
+    routes.saveCardTemplate,
+    (c) =>
+      runCommand(c, deps, {
+        permission: "theming:write",
+        input: SaveCardTemplateSchema,
+        handler: (tx, b, ctx) => raced(() => saveCardTemplateCommand(tx, ctx, b)),
       }) as never,
   );
 }
