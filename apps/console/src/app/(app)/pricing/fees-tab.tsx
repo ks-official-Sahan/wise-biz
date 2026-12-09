@@ -28,6 +28,7 @@ import {
   pricingKeys,
   useFees,
 } from "@/lib/pricing.ts";
+import { useAttemptKey } from "@/lib/procurement.ts";
 import { useProfile } from "@/lib/queries.ts";
 import { useTenant } from "@/lib/tenant.tsx";
 
@@ -139,6 +140,7 @@ function FeeDialog({
   const { tenant } = useTenant();
   const t = tenant.tenantId;
   const qc = useQueryClient();
+  const keyFor = useAttemptKey();
   const [name, setName] = useState(fee?.name ?? "");
   const [kind, setKind] = useState<Fee["kind"]>(fee?.kind ?? "percent");
   const [value, setValue] = useState(
@@ -168,10 +170,17 @@ function FeeDialog({
     setError(null);
     try {
       const body = { name: name.trim(), kind, value: parsed, taxCategory: category.trim(), active };
-      if (fee === null) await api("POST", "/v1/pricing/fees", { body: { id: draftId, ...body } });
+      if (fee === null)
+        await api("POST", "/v1/pricing/fees", {
+          body: { id: draftId, ...body },
+          idempotencyKey: keyFor(`POST /v1/pricing/fees|${JSON.stringify([draftId, body])}`),
+        });
       else
         await api("PATCH", `/v1/pricing/fees/${fee.id}`, {
           body: { version: fee.version, ...body },
+          idempotencyKey: keyFor(
+            `PATCH /v1/pricing/fees/${fee.id}|${JSON.stringify([fee.version, body])}`,
+          ),
         });
       await qc.invalidateQueries({ queryKey: pricingKeys.fees(t) });
       onClose();

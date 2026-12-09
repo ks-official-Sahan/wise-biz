@@ -24,6 +24,7 @@ import {
   sha256Hex,
 } from "@/lib/catalog.ts";
 import { parseCsvAsync } from "@/lib/csv-client.ts";
+import { useAttemptKey } from "@/lib/procurement.ts";
 import { useTenant } from "@/lib/tenant.tsx";
 
 import s from "../catalog.module.css";
@@ -61,6 +62,9 @@ const STEPS = ["Choose file", "Match columns", "Check and import", "Result"] as 
 export default function ImportPage() {
   const { tenant } = useTenant();
   const qc = useQueryClient();
+  // One slot per call: a failed start must not rotate the create key, or a retry opens a second import.
+  const createKey = useAttemptKey();
+  const startKey = useAttemptKey();
   const [step, setStep] = useState(0);
   const [fileName, setFileName] = useState("");
   const [rows, setRows] = useState<string[][]>([]);
@@ -132,6 +136,9 @@ export default function ImportPage() {
       let current = await api<ImportDto>("POST", "/v1/catalog/imports", {
         body: { fileName, sizeBytes: bytes.length, sha256 },
         signal,
+        idempotencyKey: createKey(
+          `POST /v1/catalog/imports|${JSON.stringify([fileName, bytes.length, sha256])}`,
+        ),
       });
       if (current.status === "awaiting_upload" && current.upload !== null) {
         const put = await fetch(current.upload.url, {
@@ -145,6 +152,7 @@ export default function ImportPage() {
       if (current.status === "awaiting_upload")
         current = await api<ImportDto>("POST", `/v1/catalog/imports/${current.id}/start`, {
           signal,
+          idempotencyKey: startKey(`POST /v1/catalog/imports/${current.id}/start`),
         });
       setStep(2);
       setJob(current);

@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "./api.ts";
+import { useAttemptKey } from "./procurement.ts";
 import { STALE } from "./queries.ts";
 
 // ---- shapes (mirror modules/reporting/src/schemas.ts) ----
@@ -211,16 +212,23 @@ export const useExports = (t: string) =>
 
 export function useRequestExport(t: string) {
   const qc = useQueryClient();
+  const keyFor = useAttemptKey();
   return useMutation({
-    mutationFn: (f: ReportFilter) =>
-      api<ExportRow>("POST", "/v1/reporting/exports", {
-        body: {
-          kind: "sales_lines",
-          from: f.from,
-          to: f.to,
-          ...(f.branchId ? { branchId: f.branchId } : {}),
-        },
-      }),
+    mutationFn: (f: ReportFilter) => {
+      const body = {
+        kind: "sales_lines",
+        from: f.from,
+        to: f.to,
+        ...(f.branchId ? { branchId: f.branchId } : {}),
+      };
+      return api<ExportRow>("POST", "/v1/reporting/exports", {
+        body,
+        idempotencyKey: keyFor(`POST /v1/reporting/exports|${JSON.stringify(body)}`),
+      });
+    },
+    onSuccess: () => {
+      keyFor.done();
+    },
     onSettled: () => qc.invalidateQueries({ queryKey: exportsKey(t) }),
   });
 }

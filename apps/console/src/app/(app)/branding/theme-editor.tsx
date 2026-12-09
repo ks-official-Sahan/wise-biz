@@ -30,6 +30,7 @@ import {
   useThemeState,
   useThemeVersions,
 } from "@/lib/branding.ts";
+import { useAttemptKey } from "@/lib/procurement.ts";
 import { useTenant } from "@/lib/tenant.tsx";
 
 import s from "./branding.module.css";
@@ -124,6 +125,7 @@ function Editor({
   const { tenant } = useTenant();
   const t = tenant.tenantId;
   const qc = useQueryClient();
+  const keyFor = useAttemptKey();
   const [input, setInput] = useState<ThemeInput>(initial);
   const [previewMode, setPreviewMode] = useState<"light" | "dark">(initial.modes.default);
   const [seedDraft, setSeedDraft] = useState(seedText(initial.brand.seed));
@@ -153,7 +155,11 @@ function Editor({
     setBusy(true);
     setError(null);
     try {
-      await api("PUT", "/v1/theming/theme/draft", { body: { input } });
+      await api("PUT", "/v1/theming/theme/draft", {
+        body: { input },
+        idempotencyKey: keyFor(`PUT /v1/theming/theme/draft|${JSON.stringify(input)}`),
+      });
+      keyFor.done();
       return true;
     } catch (e) {
       setError(e instanceof Error ? e.message : "Saving failed.");
@@ -172,7 +178,11 @@ function Editor({
     setBusy(true);
     setError(null);
     try {
-      await api("POST", "/v1/theming/theme/publish", { body: {} });
+      await api("POST", "/v1/theming/theme/publish", {
+        body: {},
+        idempotencyKey: keyFor(`POST /v1/theming/theme/publish|${JSON.stringify(input)}`),
+      });
+      keyFor.done();
       onNotice("Published. Terminals pick it up within seconds.");
       await refresh();
     } catch (e) {
@@ -191,7 +201,11 @@ function Editor({
     setBusy(true);
     setError(null);
     try {
-      await api("POST", "/v1/theming/theme/restore", { body: { version } });
+      await api("POST", "/v1/theming/theme/restore", {
+        body: { version },
+        idempotencyKey: keyFor(`POST /v1/theming/theme/restore|${String(version)}`),
+      });
+      keyFor.done();
       onNotice(
         `Version ${String(version)} is now your draft. Review it, then publish to roll back.`,
       );

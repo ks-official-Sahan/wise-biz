@@ -29,6 +29,7 @@ import {
   useDevices,
   useHeartbeats,
 } from "@/lib/devices.ts";
+import { useAttemptKey } from "@/lib/procurement.ts";
 import { enrollmentPayload, qrMatrix, qrPath } from "@/lib/qr.ts";
 import { useBranches } from "@/lib/queries.ts";
 import { useTenant } from "@/lib/tenant.tsx";
@@ -446,6 +447,7 @@ function ActionDialog({
   const { tenant } = useTenant();
   const t = tenant.tenantId;
   const qc = useQueryClient();
+  const keyFor = useAttemptKey();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -453,7 +455,10 @@ function ActionDialog({
     setBusy(true);
     setError(null);
     try {
-      await api("PATCH", `/v1/devices/${device.deviceId}`, { body: { status: action.status } });
+      await api("PATCH", `/v1/devices/${device.deviceId}`, {
+        body: { status: action.status },
+        idempotencyKey: keyFor(`PATCH /v1/devices/${device.deviceId}|${action.status}`),
+      });
       await qc.invalidateQueries({ queryKey: deviceKeys.all(t) });
       onClose();
     } catch (err) {
@@ -495,6 +500,7 @@ function EditDialog({ device, onClose }: { device: Device; onClose: () => void }
   const { tenant } = useTenant();
   const t = tenant.tenantId;
   const qc = useQueryClient();
+  const keyFor = useAttemptKey();
   const branches = useBranches(t);
   const [name, setName] = useState(device.name);
   const [branchId, setBranchId] = useState(device.branchId);
@@ -514,7 +520,10 @@ function EditDialog({ device, onClose }: { device: Device; onClose: () => void }
     setBusy(true);
     setError(null);
     try {
-      await api("PATCH", `/v1/devices/${device.deviceId}`, { body });
+      await api("PATCH", `/v1/devices/${device.deviceId}`, {
+        body,
+        idempotencyKey: keyFor(`PATCH /v1/devices/${device.deviceId}|${JSON.stringify(body)}`),
+      });
       await qc.invalidateQueries({ queryKey: deviceKeys.all(t) });
       onClose();
     } catch (err) {

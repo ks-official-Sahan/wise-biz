@@ -29,6 +29,7 @@ import {
   useTags,
   useUnits,
 } from "@/lib/catalog.ts";
+import { useAttemptKey } from "@/lib/procurement.ts";
 import { useTenant } from "@/lib/tenant.tsx";
 
 import s from "../catalog.module.css";
@@ -108,6 +109,7 @@ export default function ProductEditorPage() {
   const t = tenant.tenantId;
   const router = useRouter();
   const qc = useQueryClient();
+  const keyFor = useAttemptKey();
   const product = useProduct(t, id);
   const categories = useCategories(t);
   const tags = useTags(t);
@@ -224,6 +226,9 @@ export default function ProductEditorPage() {
             tagIds: edited.tagIds,
             variants: edited.variants.map((v, i) => variantBody(v, i)),
           },
+          idempotencyKey: keyFor(
+            `POST /v1/catalog/products|${minted.current.product}|${JSON.stringify(edited)}`,
+          ),
         });
         await qc.invalidateQueries({ queryKey: catalogKeys.all(t) });
         router.replace(`/catalog/${created.id}` as never);
@@ -247,12 +252,20 @@ export default function ProductEditorPage() {
             categoryId: edited.categoryId,
             tagIds: edited.tagIds,
           },
+          idempotencyKey: keyFor(
+            `PATCH /v1/catalog/products/${id}|${JSON.stringify([current.version, edited])}`,
+          ),
         });
       }
       for (const [i, v] of edited.variants.entries()) {
         const old = v.id === null ? undefined : before?.variants.find((x) => x.id === v.id);
         if (old === undefined || v.id === null) {
-          await api("POST", `/v1/catalog/products/${id}/variants`, { body: variantBody(v, i) });
+          await api("POST", `/v1/catalog/products/${id}/variants`, {
+            body: variantBody(v, i),
+            idempotencyKey: keyFor(
+              `POST /v1/catalog/products/${id}/variants|${JSON.stringify(variantBody(v, i))}`,
+            ),
+          });
           continue;
         }
         if (
@@ -271,15 +284,22 @@ export default function ProductEditorPage() {
               tracksBatches: v.tracksBatches,
               taxCategory: v.taxCategory,
             },
+            idempotencyKey: keyFor(
+              `PATCH /v1/catalog/variants/${v.id}|${JSON.stringify([old.version, v])}`,
+            ),
           });
         }
         if (old.barcodes.join("|") !== v.barcodes.join("|")) {
           await api("PUT", `/v1/catalog/variants/${v.id}/barcodes`, {
             body: { barcodes: v.barcodes.map((code) => ({ code })) },
+            idempotencyKey: keyFor(
+              `PUT /v1/catalog/variants/${v.id}/barcodes|${JSON.stringify(v.barcodes)}`,
+            ),
           });
         }
       }
       await qc.invalidateQueries({ queryKey: catalogKeys.all(t) });
+      keyFor.done();
       setLoadedVersion(null);
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) setConflict(true);
@@ -318,6 +338,9 @@ export default function ProductEditorPage() {
     try {
       await api("PATCH", `/v1/catalog/products/${id}`, {
         body: { version: product.data.version, archived },
+        idempotencyKey: keyFor(
+          `PATCH /v1/catalog/products/${id}|${JSON.stringify([product.data.version, archived])}`,
+        ),
       });
       await qc.invalidateQueries({ queryKey: catalogKeys.all(t) });
       setLoadedVersion(null);

@@ -20,6 +20,7 @@ import {
 } from "@/components/ui.tsx";
 import { ApiError, api } from "@/lib/api.ts";
 import { newId, pricingKeys, usePriceLists, useTaxRegions } from "@/lib/pricing.ts";
+import { useAttemptKey } from "@/lib/procurement.ts";
 import { useProfile } from "@/lib/queries.ts";
 import { useTenant } from "@/lib/tenant.tsx";
 
@@ -112,6 +113,7 @@ function CreateListDialog({ open, onClose }: { open: boolean; onClose: () => voi
   const { tenant } = useTenant();
   const t = tenant.tenantId;
   const qc = useQueryClient();
+  const keyFor = useAttemptKey();
   const regions = useTaxRegions(t);
   const [name, setName] = useState("");
   const profile = useProfile(t);
@@ -143,6 +145,9 @@ function CreateListDialog({ open, onClose }: { open: boolean; onClose: () => voi
           taxRegionId,
           ...(group.trim() === "" ? {} : { customerGroup: group.trim() }),
         },
+        idempotencyKey: keyFor(
+          `POST /v1/pricing/price-lists|${JSON.stringify([draftId, name, currency, taxRegionId, group])}`,
+        ),
       });
       await qc.invalidateQueries({ queryKey: pricingKeys.lists(t) });
       setName("");

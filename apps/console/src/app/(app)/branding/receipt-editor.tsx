@@ -23,6 +23,7 @@ import {
   templateProblems,
   useReceiptTemplates,
 } from "@/lib/branding.ts";
+import { useAttemptKey } from "@/lib/procurement.ts";
 import { useTenant } from "@/lib/tenant.tsx";
 
 import s from "./branding.module.css";
@@ -70,6 +71,7 @@ function Editor({
   const { tenant } = useTenant();
   const t = tenant.tenantId;
   const qc = useQueryClient();
+  const keyFor = useAttemptKey();
   const [paper, setPaper] = useState<"58" | "80">(stored?.paper ?? "80");
   const [prefix, setPrefix] = useState(stored?.invoicePrefix ?? "");
   const [footer, setFooter] = useState(stored?.footerText ?? "");
@@ -99,6 +101,9 @@ function Editor({
           footerText: footer,
           blocks,
         },
+        idempotencyKey: keyFor(
+          `PUT /v1/theming/receipt-templates|${JSON.stringify([stored?.version, paper, prefix, footer, blocks])}`,
+        ),
       });
       onNotice("Saved. Terminals use it after their next sync.");
       await qc.invalidateQueries({ queryKey: brandingKeys.receipts(t) });

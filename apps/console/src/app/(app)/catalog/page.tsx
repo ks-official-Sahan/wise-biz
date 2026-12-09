@@ -29,6 +29,7 @@ import {
   useProducts,
   useTags,
 } from "@/lib/catalog.ts";
+import { useAttemptKey } from "@/lib/procurement.ts";
 import { useTenant } from "@/lib/tenant.tsx";
 
 import s from "./catalog.module.css";
@@ -76,6 +77,7 @@ function BulkDialog({
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(0);
   const [failed, setFailed] = useState<string[]>([]);
+  const keyFor = useAttemptKey();
   // Cancel stops the loop: products already changed stay changed, the rest are left alone.
   const cancelled = useRef(false);
   const isCancelled = (): boolean => cancelled.current;
@@ -91,6 +93,9 @@ function BulkDialog({
       try {
         await api("PATCH", `/v1/catalog/products/${p.id}`, {
           body: { version: p.version, archived: action === "archive" },
+          idempotencyKey: keyFor(
+            `PATCH /v1/catalog/products/${p.id}|${JSON.stringify([p.version, action])}`,
+          ),
         });
       } catch (e) {
         bad.push(

@@ -588,12 +588,17 @@ export function actionErrorText(err: unknown, fallback: string): string {
  * One idempotency key per request body, as the receive form does: a retry of the same body replays on the server, a
  * changed body is a new request. Call it from the submit handler, never during render.
  */
-export function useAttemptKey(): (signature: string) => string {
+export function useAttemptKey(): ((signature: string) => string) & { readonly done: () => void } {
   const attempt = useRef<{ readonly id: string; readonly sig: string } | null>(null);
-  return (signature) => {
+  function keyFor(signature: string): string {
     if (attempt.current?.sig !== signature) attempt.current = { id: newId(), sig: signature };
     return attempt.current.id;
+  }
+  // Call after a success on a screen that stays mounted, so repeating the same action later is a new request.
+  keyFor.done = (): void => {
+    attempt.current = null;
   };
+  return keyFor;
 }
 
 /**

@@ -21,6 +21,7 @@ import {
 } from "@/components/ui.tsx";
 import { ApiError, api } from "@/lib/api.ts";
 import { describePromotion, newId, pricingKeys, usePromotions } from "@/lib/pricing.ts";
+import { useAttemptKey } from "@/lib/procurement.ts";
 import { useProfile } from "@/lib/queries.ts";
 import { useTenant } from "@/lib/tenant.tsx";
 
@@ -141,6 +142,7 @@ function CreateDialog({ onClose }: { onClose: () => void }) {
   const { tenant } = useTenant();
   const t = tenant.tenantId;
   const qc = useQueryClient();
+  const keyFor = useAttemptKey();
   const router = useRouter();
   const [name, setName] = useState("");
   const [id] = useState(newId);
@@ -159,6 +161,7 @@ function CreateDialog({ onClose }: { onClose: () => void }) {
           target: { kind: "cart" },
           effect: { kind: "percent", bps: 1000 },
         },
+        idempotencyKey: keyFor(`POST /v1/pricing/promotions|${JSON.stringify([id, name])}`),
       });
       await qc.invalidateQueries({ queryKey: pricingKeys.all(t) });
       router.push(`/pricing/promotions/${id}`);

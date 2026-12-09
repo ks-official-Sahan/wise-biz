@@ -31,6 +31,7 @@ import {
   usePricePages,
   useVariantNames,
 } from "@/lib/pricing.ts";
+import { useAttemptKey } from "@/lib/procurement.ts";
 import { useTenant } from "@/lib/tenant.tsx";
 
 import s from "../../pricing.module.css";
@@ -61,6 +62,7 @@ export default function PriceListPage() {
   const { tenant } = useTenant();
   const t = tenant.tenantId;
   const qc = useQueryClient();
+  const keyFor = useAttemptKey();
   const list = usePriceList(t, id);
   const pages = usePricePages(t, id);
   const [edited, setEdited] = useState<ReadonlyMap<string, string>>(new Map());
@@ -125,6 +127,9 @@ export default function PriceListPage() {
             version,
             prices: batch.map((c) => ({ variantId: c.variantId, priceMinor: c.to })),
           },
+          idempotencyKey: keyFor(
+            `PUT /v1/pricing/price-lists/${id}/prices|${JSON.stringify([version, batch])}`,
+          ),
         });
         version = res.version;
         for (const c of batch) done.push(c.variantId);

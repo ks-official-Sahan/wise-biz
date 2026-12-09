@@ -19,6 +19,7 @@ import {
 } from "@/components/ui.tsx";
 import { ApiError, api } from "@/lib/api.ts";
 import { bpsText, newId, parsePercent, pricingKeys, useTaxRegions } from "@/lib/pricing.ts";
+import { useAttemptKey } from "@/lib/procurement.ts";
 import { useTenant } from "@/lib/tenant.tsx";
 
 import s from "./pricing.module.css";
@@ -132,6 +133,7 @@ function RegionDialog({ region, onClose }: { region: TaxRegion | null; onClose: 
   const { tenant } = useTenant();
   const t = tenant.tenantId;
   const qc = useQueryClient();
+  const keyFor = useAttemptKey();
   const [code, setCode] = useState(region?.code ?? "");
   const [name, setName] = useState(region?.name ?? "");
   const [inclusive, setInclusive] = useState(region?.inclusive ?? false);
@@ -192,10 +194,16 @@ function RegionDialog({ region, onClose }: { region: TaxRegion | null; onClose: 
       if (region === null)
         await api("POST", "/v1/pricing/tax-regions", {
           body: { id: draftId, code: code.trim().toLowerCase(), ...body },
+          idempotencyKey: keyFor(
+            `POST /v1/pricing/tax-regions|${JSON.stringify([draftId, code, body])}`,
+          ),
         });
       else
         await api("PUT", `/v1/pricing/tax-regions/${region.id}`, {
           body: { version: region.version, ...body },
+          idempotencyKey: keyFor(
+            `PUT /v1/pricing/tax-regions/${region.id}|${JSON.stringify([region.version, body])}`,
+          ),
         });
       await qc.invalidateQueries({ queryKey: pricingKeys.regions(t) });
       onClose();

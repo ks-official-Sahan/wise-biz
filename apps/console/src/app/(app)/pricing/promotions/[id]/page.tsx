@@ -34,6 +34,7 @@ import {
   usePromotion,
   useVariantNames,
 } from "@/lib/pricing.ts";
+import { useAttemptKey } from "@/lib/procurement.ts";
 import { useProfile } from "@/lib/queries.ts";
 import { useTenant } from "@/lib/tenant.tsx";
 
@@ -113,6 +114,7 @@ function Editor({
   const { tenant } = useTenant();
   const t = tenant.tenantId;
   const qc = useQueryClient();
+  const keyFor = useAttemptKey();
   const categories = useCategories(t);
   const draft = promo.status === "draft";
   const [form, setForm] = useState<PromotionForm>(() => formFromPromotion(promo, currency));
@@ -153,6 +155,9 @@ function Editor({
     try {
       const saved = await api<Promotion>("PATCH", `/v1/pricing/promotions/${promo.id}`, {
         body: { version: promo.version, ...built.body },
+        idempotencyKey: keyFor(
+          `PATCH /v1/pricing/promotions/${promo.id}|${JSON.stringify([promo.version, built.body])}`,
+        ),
       });
       return saved;
     } catch (e) {
@@ -192,7 +197,12 @@ function Editor({
     setError(null);
     onFailure(null);
     try {
-      await api("POST", `/v1/pricing/promotions/${promo.id}/publish`, { body: { version } });
+      await api("POST", `/v1/pricing/promotions/${promo.id}/publish`, {
+        body: { version },
+        idempotencyKey: keyFor(
+          `POST /v1/pricing/promotions/${promo.id}/publish|${String(version)}`,
+        ),
+      });
       setPublishing(false);
       await refresh();
     } catch (e) {
@@ -213,6 +223,9 @@ function Editor({
     try {
       await api("POST", `/v1/pricing/promotions/${promo.id}/archive`, {
         body: { version: promo.version },
+        idempotencyKey: keyFor(
+          `POST /v1/pricing/promotions/${promo.id}/archive|${String(promo.version)}`,
+        ),
       });
       await refresh();
     } catch (e) {
@@ -634,6 +647,7 @@ function Coupons({ promotionId }: { promotionId: string }) {
   const { tenant } = useTenant();
   const t = tenant.tenantId;
   const qc = useQueryClient();
+  const keyFor = useAttemptKey();
   const coupons = useCoupons(t, promotionId, true);
   const [code, setCode] = useState("");
   const [maxUses, setMaxUses] = useState("");
@@ -655,6 +669,9 @@ function Coupons({ promotionId }: { promotionId: string }) {
           code: code.trim(),
           ...(maxUses.trim() === "" ? {} : { maxUses: Number(maxUses) }),
         },
+        idempotencyKey: keyFor(
+          `POST /v1/pricing/promotions/${promotionId}/coupons|${JSON.stringify([couponId, code, maxUses])}`,
+        ),
       });
       setCode("");
       setMaxUses("");
