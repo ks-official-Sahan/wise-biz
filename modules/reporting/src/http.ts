@@ -6,7 +6,16 @@ import { z } from "zod";
 
 import { rebuild } from "./apply.ts";
 import { mountExportRoutes } from "./http-exports.ts";
-import { hours, operators, payments, products, salesSummary, tax, toCsv } from "./queries.ts";
+import {
+  hours,
+  operators,
+  payments,
+  products,
+  salesSummary,
+  tax,
+  taxRates,
+  toCsv,
+} from "./queries.ts";
 import {
   HoursReportSchema,
   OperatorsReportSchema,
@@ -18,6 +27,7 @@ import {
   RebuildSchema,
   SalesQuerySchema,
   SalesReportSchema,
+  TaxRatesReportSchema,
   TaxReportSchema,
 } from "./schemas.ts";
 
@@ -103,6 +113,15 @@ const routes = {
     middleware: read,
     request: { query: RangeQuerySchema },
     responses: ok(TaxReportSchema),
+  }),
+  taxRates: createRoute({
+    method: "get",
+    path: "/v1/reporting/tax/rates",
+    tags,
+    summary: "Tax collected per rule and rate",
+    middleware: read,
+    request: { query: RangeQuerySchema },
+    responses: ok(TaxRatesReportSchema),
   }),
   salesCsv: createRoute({
     method: "get",
@@ -194,6 +213,10 @@ export function mountRoutes(app: OpenAPIHono<AppEnv>, deps: ModuleDeps, store: O
   app.openapi(routes.tax, async (c) => {
     const range = scoped(c, c.req.valid("query"));
     return c.json({ rows: await reading(c, (tx, t) => tax(tx, t, range)) }, 200);
+  });
+  app.openapi(routes.taxRates, async (c) => {
+    const range = scoped(c, c.req.valid("query"));
+    return c.json({ rows: await reading(c, (tx, t) => taxRates(tx, t, range)) }, 200);
   });
   app.openapi(routes.salesCsv, async (c) => {
     const { groupBy, ...q } = c.req.valid("query");

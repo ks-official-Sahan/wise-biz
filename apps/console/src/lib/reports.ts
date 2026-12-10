@@ -52,6 +52,15 @@ export interface TaxRow {
   readonly payableMinor: number;
   readonly netOfTaxMinor: number;
 }
+export interface TaxRateRow {
+  readonly currency: string;
+  readonly ruleId: string;
+  readonly name: string;
+  readonly rateBps: number;
+  readonly baseMinor: number;
+  readonly taxMinor: number;
+  readonly salesCount: number;
+}
 
 export interface OperatorRow {
   readonly operatorId: string;
@@ -77,6 +86,7 @@ export const reportKeys = {
   products: (t: string, f: ReportFilter) => [t, "reports", "products", f] as const,
   payments: (t: string, f: ReportFilter) => [t, "reports", "payments", f] as const,
   tax: (t: string, f: ReportFilter) => [t, "reports", "tax", f] as const,
+  taxRates: (t: string, f: ReportFilter) => [t, "reports", "tax-rates", f] as const,
   hours: (t: string, f: ReportFilter) => [t, "reports", "hours", f] as const,
   operators: (t: string, f: ReportFilter) => [t, "reports", "operators", f] as const,
 };
@@ -244,6 +254,15 @@ export const useTaxReport = (t: string, f: ReportFilter) =>
     queryKey: reportKeys.tax(t, f),
     queryFn: ({ signal }) =>
       api<{ rows: TaxRow[] }>("GET", `/v1/reporting/tax?${reportQuery(f)}`, { signal }),
+    staleTime: STALE.list,
+    select: (d) => d.rows,
+  });
+
+export const useTaxRatesReport = (t: string, f: ReportFilter) =>
+  useQuery({
+    queryKey: reportKeys.taxRates(t, f),
+    queryFn: ({ signal }) =>
+      api<{ rows: TaxRateRow[] }>("GET", `/v1/reporting/tax/rates?${reportQuery(f)}`, { signal }),
     staleTime: STALE.list,
     select: (d) => d.rows,
   });

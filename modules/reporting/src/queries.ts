@@ -146,7 +146,7 @@ export async function hours(q: Q, tenantId: string, r: Range) {
   }));
 }
 
-/** Tax collected per day (rollup_day carries the sale-level tax; per-rate lines are a later rollup). */
+/** Tax collected per day (rollup_day carries the sale-level tax; per rate is `taxRates`). */
 export async function tax(q: Q, tenantId: string, r: Range) {
   const res = await q.query(
     `select business_date::text as day, currency, sum(tax_minor) as tax_minor, sum(payable_minor) as payable_minor
@@ -162,6 +162,32 @@ export async function tax(q: Q, tenantId: string, r: Range) {
     payableMinor: n(x.payable_minor),
     netOfTaxMinor: n(x.payable_minor) - n(x.tax_minor),
   }));
+}
+
+/**
+ * Tax collected per rule and rate over the range. Sales from before taxes were split by rule count only in `tax`, so
+ * these rows can add up to less than the day totals for old ranges. The name shown is the latest one used.
+ */
+export async function taxRates(q: Q, tenantId: string, r: Range) {
+  const res = await q.query(
+    `select currency, rule_id, rate_bps, (array_agg(name order by business_date desc))[1] as name,
+            sum(base_minor) as base_minor, sum(tax_minor) as tax_minor, sum(sales_count) as sales_count
+       from reporting.rollup_tax_day
+      where tenant_id = $1 and business_date between $2 and $3 and ($4::uuid[] is null or branch_id = any($4::uuid[]))
+      group by currency, rule_id, rate_bps order by currency, rule_id, rate_bps`,
+    [tenantId, r.from, r.to, r.branchIds === undefined ? null : [...r.branchIds]],
+  );
+  return res.rows
+    .map((x) => ({
+      currency: String(x.currency),
+      ruleId: String(x.rule_id),
+      name: String(x.name),
+      rateBps: n(x.rate_bps),
+      baseMinor: n(x.base_minor),
+      taxMinor: n(x.tax_minor),
+      salesCount: n(x.sales_count),
+    }))
+    .filter((x) => x.salesCount !== 0 || x.taxMinor !== 0);
 }
 
 /** One CSV cell: quoted when needed, and a leading = + - @ is defused so a spreadsheet never runs it as a formula. */

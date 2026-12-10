@@ -119,11 +119,28 @@ export const CompleteSaleSchema = z
     discountMinor: minor,
     feeMinor: minor,
     taxMinor: minor,
+    /** Tax by rule, from the engine's `byRule` (reports: tax collected by rate). Old devices send none. */
+    taxes: z
+      .array(
+        z.object({
+          ruleId: z.string().min(1).max(64),
+          name: z.string().trim().min(1).max(60),
+          rateBps: z.number().int().min(0).max(100_000),
+          baseMinor: minor,
+          amountMinor: minor,
+        }),
+      )
+      .max(20)
+      .default([]),
     totalMinor: minor,
     cashRoundingMinor: signedMinor,
     payableMinor: minor,
     meta: CommandMetaSchema,
   })
+  .refine(
+    (s) => s.taxes.length === 0 || s.taxes.reduce((a, t) => a + t.amountMinor, 0) === s.taxMinor,
+    { path: ["taxes"], message: "taxes by rule must add up to the tax amount" },
+  )
   .refine((s) => s.tenders.reduce((a, t) => a + t.amountMinor, 0) === s.payableMinor, {
     path: ["tenders"],
     message: "tenders must add up to the payable amount",

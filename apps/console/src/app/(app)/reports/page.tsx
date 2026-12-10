@@ -37,6 +37,7 @@ import {
   usePaymentsReport,
   useProductsReport,
   useSalesReport,
+  useTaxRatesReport,
   useTaxReport,
 } from "@/lib/reports.ts";
 import { useOperatorNames } from "@/lib/sales.ts";
@@ -44,7 +45,7 @@ import { useTenant } from "@/lib/tenant.tsx";
 
 import s from "../ops.module.css";
 
-import type { GroupBy, PresetId, ReportFilter } from "@/lib/reports.ts";
+import type { GroupBy, PresetId, ReportFilter, TaxRateRow } from "@/lib/reports.ts";
 
 const TABS = [
   { id: "sales", label: "Sales" },
@@ -592,6 +593,7 @@ function StaffTab({ filter, currency }: { filter: ReportFilter; currency: string
 function TaxTab({ filter, currency }: { filter: ReportFilter; currency: string }) {
   const { tenant } = useTenant();
   const report = useTaxReport(tenant.tenantId, filter);
+  const rates = useTaxRatesReport(tenant.tenantId, filter);
   const m = (minor: number) => formatPrice(minor, currency);
   if (report.isPending) return <SkeletonRows label="Loading tax" />;
   if (report.isError)
@@ -638,6 +640,47 @@ function TaxTab({ filter, currency }: { filter: ReportFilter; currency: string }
           </tbody>
         </table>
       </div>
+      <TaxRatesTable rows={(rates.data ?? []).filter((r) => r.currency === currency)} m={m} />
     </Stack>
+  );
+}
+
+/** Tax by rule and rate. Sales recorded before rates were kept count only in the day totals. */
+function TaxRatesTable({ rows, m }: { rows: readonly TaxRateRow[]; m: (minor: number) => string }) {
+  if (rows.length === 0) return null;
+  return (
+    <div className={styles.tableWrap}>
+      <table className={styles.table}>
+        <caption className="sr-only">Tax by rate</caption>
+        <thead>
+          <tr>
+            <th scope="col">Tax</th>
+            <th scope="col" className={s.num}>
+              Rate
+            </th>
+            <th scope="col" className={s.num}>
+              Taxable
+            </th>
+            <th scope="col" className={s.num}>
+              Tax
+            </th>
+            <th scope="col" className={s.num}>
+              Sales
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={`${r.ruleId}:${String(r.rateBps)}`}>
+              <th scope="row">{r.name}</th>
+              <td className={s.num}>{`${(r.rateBps / 100).toFixed(2)}%`}</td>
+              <td className={s.num}>{m(r.baseMinor)}</td>
+              <td className={s.num}>{m(r.taxMinor)}</td>
+              <td className={s.num}>{r.salesCount}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }

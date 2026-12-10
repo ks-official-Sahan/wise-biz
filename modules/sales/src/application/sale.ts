@@ -396,6 +396,7 @@ export async function completeSale(
       discountMinor: cmd.discountMinor,
       feeMinor: cmd.feeMinor,
       taxMinor: cmd.taxMinor,
+      taxes: cmd.taxes,
       totalMinor: cmd.totalMinor,
       cashRoundingMinor: cmd.cashRoundingMinor,
       payableMinor: cmd.payableMinor,

@@ -30,6 +30,18 @@ export const SaleCompletedV1 = defineEvent(
     discountMinor: int,
     feeMinor: int,
     taxMinor: int,
+    /** Tax by rule (additive: events before it carry none). */
+    taxes: z
+      .array(
+        z.object({
+          ruleId: z.string(),
+          name: z.string(),
+          rateBps: int,
+          baseMinor: int,
+          amountMinor: int,
+        }),
+      )
+      .default([]),
     totalMinor: int,
     cashRoundingMinor: int,
     payableMinor: int,

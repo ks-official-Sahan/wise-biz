@@ -66,8 +66,22 @@ describe("CompleteSale", () => {
     ["a non-v7 id", { id: id(3).replace("-7abc", "-4abc") }],
     ["oversized line detail", { lines: [{ ...line, detail: { t: "x".repeat(3000) } }] }],
     ["bad base64 in meta", { meta: { ...meta, hash: "not base64!" } }],
+    [
+      "taxes by rule not adding up",
+      { taxes: [{ ruleId: "vat", name: "VAT", rateBps: 1500, baseMinor: 1000, amountMinor: 150 }] },
+    ],
   ])("rejects %s", (_name, over) => {
     expect(CompleteSaleSchema.safeParse({ ...sale, ...over }).success).toBe(false);
+  });
+  it("accepts taxes by rule that add up to the tax amount", () => {
+    const taxes = [
+      { ruleId: "vat", name: "VAT", rateBps: 1500, baseMinor: 800, amountMinor: 120 },
+      { ruleId: "ssc", name: "SSCL", rateBps: 250, baseMinor: 800, amountMinor: 20 },
+    ];
+    expect(
+      CompleteSaleSchema.parse({ ...sale, taxMinor: 140, totalMinor: 1000, taxes }).taxes,
+    ).toEqual(taxes);
+    expect(CompleteSaleSchema.parse(sale).taxes).toEqual([]);
   });
   it("accepts a card tender with masked card data only", () => {
     const card = { provider: "acme", last4: "4242", brand: "visa", authCode: "A1" };

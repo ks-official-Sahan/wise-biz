@@ -4025,6 +4025,50 @@
         ],
         "type": "object"
       },
+      "OrderMessagePage": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "body": {
+                  "type": "string"
+                },
+                "createdAt": {
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "kind": {
+                  "enum": [
+                    "quote_sent",
+                    "order_confirmed",
+                    "order_ready",
+                    "order_completed",
+                    "order_cancelled"
+                  ],
+                  "type": "string"
+                },
+                "sentAt": {
+                  "type": ["string", "null"]
+                },
+                "status": {
+                  "enum": ["pending", "sending", "sent", "failed", "skipped"],
+                  "type": "string"
+                },
+                "subject": {
+                  "type": "string"
+                }
+              },
+              "required": ["id", "kind", "subject", "body", "status", "createdAt", "sentAt"],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["items"],
+        "type": "object"
+      },
       "OrderPage": {
         "properties": {
           "items": {
@@ -7344,7 +7388,16 @@
             "type": ["string", "null"]
           },
           "dataset": {
-            "enum": ["catalog", "prices", "tax", "promotions", "stock_branch", "loyalty"],
+            "enum": [
+              "catalog",
+              "prices",
+              "tax",
+              "promotions",
+              "stock_branch",
+              "loyalty",
+              "theme",
+              "receipt_template"
+            ],
             "type": "string"
           },
           "entityCount": {
@@ -7397,7 +7450,16 @@
             "type": "array"
           },
           "dataset": {
-            "enum": ["catalog", "prices", "tax", "promotions", "stock_branch", "loyalty"],
+            "enum": [
+              "catalog",
+              "prices",
+              "tax",
+              "promotions",
+              "stock_branch",
+              "loyalty",
+              "theme",
+              "receipt_template"
+            ],
             "type": "string"
           },
           "hasMore": {
@@ -7531,6 +7593,50 @@
           }
         },
         "required": ["id", "name"],
+        "type": "object"
+      },
+      "TaxRatesReport": {
+        "properties": {
+          "rows": {
+            "items": {
+              "properties": {
+                "baseMinor": {
+                  "type": "integer"
+                },
+                "currency": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "rateBps": {
+                  "type": "integer"
+                },
+                "ruleId": {
+                  "type": "string"
+                },
+                "salesCount": {
+                  "type": "integer"
+                },
+                "taxMinor": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "currency",
+                "ruleId",
+                "name",
+                "rateBps",
+                "baseMinor",
+                "taxMinor",
+                "salesCount"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["rows"],
         "type": "object"
       },
       "TaxRegion": {
@@ -8136,6 +8242,9 @@
           "createdAt": {
             "type": "string"
           },
+          "displayName": {
+            "type": ["string", "null"]
+          },
           "membershipId": {
             "minLength": 1,
             "type": "string"
@@ -8155,7 +8264,15 @@
             "type": "string"
           }
         },
-        "required": ["membershipId", "userId", "status", "roles", "branchIds", "createdAt"],
+        "required": [
+          "membershipId",
+          "userId",
+          "displayName",
+          "status",
+          "roles",
+          "branchIds",
+          "createdAt"
+        ],
         "type": "object"
       },
       "TenancyMemberList": {
@@ -14802,6 +14919,35 @@
         "tags": ["orders"]
       }
     },
+    "/v1/orders/orders/{id}/messages": {
+      "get": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderMessagePage"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Customer messages queued for an order, oldest first, with send status",
+        "tags": ["orders"]
+      }
+    },
     "/v1/orders/orders/{id}/payments": {
       "post": {
         "parameters": [
@@ -15096,6 +15242,35 @@
           }
         },
         "summary": "Turn a sent or accepted quote into an order at its frozen prices",
+        "tags": ["orders"]
+      }
+    },
+    "/v1/orders/quotes/{id}/messages": {
+      "get": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderMessagePage"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Customer messages queued for a quote, oldest first, with send status",
         "tags": ["orders"]
       }
     },
@@ -17354,6 +17529,53 @@
         "tags": ["reporting"]
       }
     },
+    "/v1/reporting/tax/rates": {
+      "get": {
+        "parameters": [
+          {
+            "in": "query",
+            "name": "from",
+            "required": true,
+            "schema": {
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to",
+            "required": true,
+            "schema": {
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "branchId",
+            "required": false,
+            "schema": {
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaxRatesReport"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Tax collected per rule and rate",
+        "tags": ["reporting"]
+      }
+    },
     "/v1/sales/sales": {
       "get": {
         "parameters": [
@@ -18010,7 +18232,16 @@
             "name": "dataset",
             "required": true,
             "schema": {
-              "enum": ["catalog", "prices", "tax", "promotions", "stock_branch", "loyalty"],
+              "enum": [
+                "catalog",
+                "prices",
+                "tax",
+                "promotions",
+                "stock_branch",
+                "loyalty",
+                "theme",
+                "receipt_template"
+              ],
               "type": "string"
             }
           }
@@ -18039,7 +18270,16 @@
             "name": "dataset",
             "required": true,
             "schema": {
-              "enum": ["catalog", "prices", "tax", "promotions", "stock_branch", "loyalty"],
+              "enum": [
+                "catalog",
+                "prices",
+                "tax",
+                "promotions",
+                "stock_branch",
+                "loyalty",
+                "theme",
+                "receipt_template"
+              ],
               "type": "string"
             }
           },

@@ -561,6 +561,97 @@ describe("rollups equal an independent aggregation of random data", () => {
     expect(totals.rows[0]).toEqual({ n: 0 });
   });
 
+  it("collects tax by rate; a void takes it back out and a rebuild reproduces it", async () => {
+    const t = uuidv7();
+    const branchId = uuidv7();
+    const terminalId = uuidv7();
+    const shiftId = uuidv7();
+    await asWorker(t, (q) =>
+      onShiftOpened(q, {
+        tenantId: t,
+        data: { shiftId, branchId, terminalId, businessDate: "2026-11-05", currency: "USD" },
+      }),
+    );
+    const base = { branchId, terminalId, businessDate: "2026-11-05", shiftId };
+    const taxed = (vat: number, sscl: number) => {
+      const s: GenSale = { saleId: uuidv7(), ...base, lines: [], tenders: [], voided: false };
+      const env = saleEnvelope(t, s);
+      return {
+        ...env,
+        data: {
+          ...env.data,
+          taxMinor: vat + sscl,
+          // Listed SSCL first, so the sort runs.
+          taxes: [
+            { ruleId: "sscl", name: "SSCL", rateBps: 250, baseMinor: sscl * 40, amountMinor: sscl },
+            {
+              ruleId: "vat",
+              name: "VAT",
+              rateBps: 1500,
+              baseMinor: (vat * 20) / 3,
+              amountMinor: vat,
+            },
+          ],
+        },
+      };
+    };
+    const one = taxed(150, 25);
+    const two = taxed(300, 50);
+    const old = saleEnvelope(t, {
+      saleId: uuidv7(),
+      ...base,
+      lines: [],
+      tenders: [],
+      voided: false,
+    });
+    for (const e of [one, two, one, old]) await asWorker(t, (q) => onSaleCompleted(q, e));
+    const rates = () =>
+      asApp(t, (q) =>
+        q.query(
+          `select rule_id, rate_bps, name, base_minor::int as base, tax_minor::int as tax, sales_count
+             from reporting.rollup_tax_day order by rule_id`,
+        ),
+      ).then((r) => r.rows);
+    const want = [
+      { rule_id: "sscl", rate_bps: 250, name: "SSCL", base: 3000, tax: 75, sales_count: 2 },
+      { rule_id: "vat", rate_bps: 1500, name: "VAT", base: 3000, tax: 450, sales_count: 2 },
+    ];
+    expect(await rates()).toEqual(want);
+    await asWorker(t, (q) => rebuild(q, t, "2026-11-05", "2026-11-05"));
+    expect(await rates()).toEqual(want);
+    await asWorker(t, (q) => onSaleVoided(q, { tenantId: t, data: { saleId: two.data.saleId } }));
+    expect(await rates()).toEqual([
+      { rule_id: "sscl", rate_bps: 250, name: "SSCL", base: 1000, tax: 25, sales_count: 1 },
+      { rule_id: "vat", rate_bps: 1500, name: "VAT", base: 1000, tax: 150, sales_count: 1 },
+    ]);
+    const res = await appFor(t, "analyst").request(
+      "/v1/reporting/tax/rates?from=2026-11-05&to=2026-11-05",
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      rows: [
+        {
+          currency: "USD",
+          ruleId: "sscl",
+          name: "SSCL",
+          rateBps: 250,
+          baseMinor: 1000,
+          taxMinor: 25,
+          salesCount: 1,
+        },
+        {
+          currency: "USD",
+          ruleId: "vat",
+          name: "VAT",
+          rateBps: 1500,
+          baseMinor: 1000,
+          taxMinor: 150,
+          salesCount: 1,
+        },
+      ],
+    });
+  });
+
   it("one business never sees another's rollups", async () => {
     const a = uuidv7();
     const b = uuidv7();

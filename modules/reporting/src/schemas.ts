@@ -140,6 +140,22 @@ export const TaxReportSchema = z
   })
   .meta({ id: "TaxReport" });
 
+export const TaxRatesReportSchema = z
+  .object({
+    rows: z.array(
+      z.object({
+        currency: z.string(),
+        ruleId: z.string(),
+        name: z.string(),
+        rateBps: z.number().int(),
+        baseMinor: money,
+        taxMinor: money,
+        salesCount: z.number().int(),
+      }),
+    ),
+  })
+  .meta({ id: "TaxRatesReport" });
+
 export const RebuildResultSchema = z
   .object({ sales: z.number().int(), returns: z.number().int() })
   .meta({ id: "RebuildResult" });

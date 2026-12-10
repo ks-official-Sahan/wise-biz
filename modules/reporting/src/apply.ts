@@ -56,6 +56,18 @@ export const SaleCompleted = z.object({
       }),
     ),
     tenders: z.array(tender),
+    /** Tax by rule; events from before it was added carry none. */
+    taxes: z
+      .array(
+        z.object({
+          ruleId: z.string().min(1).max(64),
+          name: z.string().max(60),
+          rateBps: int,
+          baseMinor: int,
+          amountMinor: int,
+        }),
+      )
+      .default([]),
   }),
 });
 export const SaleVoided = z.object({
@@ -88,6 +100,13 @@ interface Tender {
   kind: string;
   amountMinor: number;
 }
+interface TaxByRule {
+  ruleId: string;
+  name: string;
+  rateBps: number;
+  baseMinor: number;
+  amountMinor: number;
+}
 export interface SaleFact {
   tenantId: string;
   saleId: string;
@@ -106,6 +125,7 @@ export interface SaleFact {
   payableMinor: number;
   lines: Line[];
   tenders: Tender[];
+  taxes: TaxByRule[];
 }
 export interface ReturnFact {
   tenantId: string;
@@ -327,6 +347,29 @@ async function applySale(q: Q, f: SaleFact, sign: 1 | -1): Promise<void> {
          sales_minor = reporting.rollup_tender_day.sales_minor + excluded.sales_minor`,
       [f.tenantId, f.businessDate, f.branchId, f.currency, JSON.stringify(kinds)],
     );
+  // Sorted by key, like the others, so two transactions never lock the same rows in opposite order.
+  const taxes = [...f.taxes]
+    .sort((a, b) => (a.ruleId === b.ruleId ? a.rateBps - b.rateBps : a.ruleId < b.ruleId ? -1 : 1))
+    .map((t) => ({
+      rule_id: t.ruleId,
+      rate_bps: t.rateBps,
+      name: t.name,
+      base: sign * t.baseMinor,
+      tax: sign * t.amountMinor,
+    }));
+  if (taxes.length > 0)
+    await q.query(
+      `insert into reporting.rollup_tax_day
+         (tenant_id, business_date, branch_id, currency, rule_id, rate_bps, name, base_minor, tax_minor, sales_count)
+       select $1, $2, $3, $4, r.rule_id, r.rate_bps, r.name, r.base, r.tax, $6
+         from jsonb_to_recordset($5::jsonb) as r(rule_id text, rate_bps int, name text, base bigint, tax bigint)
+       on conflict (tenant_id, business_date, branch_id, currency, rule_id, rate_bps) do update set
+         name = excluded.name,
+         base_minor = reporting.rollup_tax_day.base_minor + excluded.base_minor,
+         tax_minor = reporting.rollup_tax_day.tax_minor + excluded.tax_minor,
+         sales_count = reporting.rollup_tax_day.sales_count + excluded.sales_count`,
+      [f.tenantId, f.businessDate, f.branchId, f.currency, JSON.stringify(taxes), sign],
+    );
 }
 
 async function applyReturn(q: Q, f: ReturnFact): Promise<void> {
@@ -405,8 +448,8 @@ export async function onSaleCompleted(
   const r = await q.query(
     `insert into reporting.sale_facts
        (tenant_id, sale_id, branch_id, terminal_id, business_date, currency, subtotal_minor, discount_minor,
-        fee_minor, tax_minor, payable_minor, lines, tenders, operator_id, completed_at, local_hour)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13::jsonb, $14, $15, $16)
+        fee_minor, tax_minor, payable_minor, lines, tenders, operator_id, completed_at, local_hour, taxes)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13::jsonb, $14, $15, $16, $17::jsonb)
      on conflict do nothing`,
     [
       e.tenantId,
@@ -425,6 +468,7 @@ export async function onSaleCompleted(
       d.operatorId ?? null,
       d.completedAt ?? null,
       hour ?? null,
+      JSON.stringify(d.taxes),
     ],
   );
   if (r.rowCount !== 1) return false;
@@ -518,7 +562,7 @@ export async function onReturnCompleted(q: Q, payload: unknown): Promise<boolean
 async function loadSale(q: Q, tenantId: string, saleId: string): Promise<SaleFact> {
   const r = await q.query(
     `select branch_id, terminal_id, business_date::text as business_date, currency, subtotal_minor, discount_minor,
-            fee_minor, tax_minor, payable_minor, lines, tenders, operator_id, local_hour
+            fee_minor, tax_minor, payable_minor, lines, tenders, operator_id, local_hour, taxes
        from reporting.sale_facts where tenant_id = $1 and sale_id = $2`,
     [tenantId, saleId],
   );
@@ -540,6 +584,7 @@ const toSale = (tenantId: string, saleId: string, r: Record<string, unknown>): S
   payableMinor: Number(r.payable_minor),
   lines: r.lines as Line[],
   tenders: r.tenders as Tender[],
+  taxes: r.taxes as TaxByRule[],
 });
 
 /**
@@ -560,6 +605,7 @@ export async function rebuild(
     "rollup_tender_day",
     "rollup_operator_day",
     "rollup_hour",
+    "rollup_tax_day",
   ]) {
     await q.query(
       `delete from reporting.${table} where tenant_id = $1 and business_date between $2 and $3`,
@@ -568,7 +614,7 @@ export async function rebuild(
   }
   const sales = await q.query(
     `select sale_id, status, branch_id, terminal_id, business_date::text as business_date, currency, subtotal_minor,
-            discount_minor, fee_minor, tax_minor, payable_minor, lines, tenders, operator_id, local_hour
+            discount_minor, fee_minor, tax_minor, payable_minor, lines, tenders, operator_id, local_hour, taxes
        from reporting.sale_facts
       where tenant_id = $1 and business_date between $2 and $3 order by business_date, sale_id`,
     [tenantId, from, to],

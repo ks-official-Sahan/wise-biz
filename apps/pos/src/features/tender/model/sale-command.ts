@@ -100,6 +100,13 @@ export function buildCompleteSale(
     discountMinor: priced.discountMinor,
     feeMinor: priced.feeMinor,
     taxMinor: priced.taxMinor,
+    taxes: priced.taxes.map((t) => ({
+      ruleId: t.ruleId,
+      name: t.name,
+      rateBps: t.rateBps,
+      baseMinor: t.baseMinor,
+      amountMinor: t.amountMinor,
+    })),
     totalMinor: priced.totalMinor,
     cashRoundingMinor: priced.cashRoundingMinor,
     payableMinor: priced.payableMinor,
