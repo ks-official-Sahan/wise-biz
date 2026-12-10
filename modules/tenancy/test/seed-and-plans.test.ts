@@ -54,6 +54,10 @@ describe("seedDemoTenant", () => {
       q("select count(*)::int as n from audit.audit_log where action = 'tenancy.demo.seeded'"),
     );
     expect((audit as { n: number }[])[0]?.n).toBe(1);
+    const onboarded = await inTenant(migrator, tenantId, async (q) =>
+      q("select onboarded_at is not null as done from tenancy.tenants"),
+    );
+    expect(onboarded).toEqual([{ done: true }]);
   });
 });
 

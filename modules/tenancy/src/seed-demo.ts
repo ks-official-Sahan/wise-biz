@@ -52,6 +52,8 @@ export async function seedDemoTenant(
       { ownerUserId: input.ownerUserId, nextId: () => input.ids.uuidv7(), now },
     );
     await repo.insertBusiness(tx, rows);
+    // A seeded business is set up already: the demo owner lands on the console, not the setup wizard.
+    await repo.markOnboarded(tx, tenantId, now);
     const warehouseId = input.ids.uuidv7();
     await repo.insertBranch(tx, {
       tenantId,
