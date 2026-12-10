@@ -85,6 +85,7 @@ export const useReceiptTemplates = (t: string) =>
 // ---- theme editing ----
 
 export const BODY_FONT_OPTIONS = [
+  { value: "archivo", label: "Archivo" },
   { value: "geist", label: "Geist" },
   { value: "inter", label: "Inter" },
   { value: "ibm-plex-sans", label: "IBM Plex Sans" },

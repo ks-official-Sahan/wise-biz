@@ -6,10 +6,11 @@ import { parseThemeInput } from "./schema.ts";
 import { validateTheme } from "./validate.ts";
 
 describe("defaults", () => {
-  it("PLATFORM_THEME is a valid input with the Counter and Workshop seeds", () => {
+  it("PLATFORM_THEME is a valid input with one brand hue for both modes (ADR 0031)", () => {
     expect(() => parseThemeInput(PLATFORM_THEME)).not.toThrow();
     expect(PLATFORM_THEME.brand.seed).toBe("#0E7C66");
-    expect(PLATFORM_THEME.overrides?.dark?.seed).toBe("#C98A12");
+    expect(PLATFORM_THEME.overrides).toBeUndefined();
+    expect(PLATFORM_THEME.font.body).toBe("archivo");
     expect(validateTheme(resolveTheme({ platform: PLATFORM_THEME }))).toEqual([]);
   });
 

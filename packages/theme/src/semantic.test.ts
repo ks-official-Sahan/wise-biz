@@ -11,7 +11,11 @@ import { COLOR_NAMES } from "./tokens.ts";
 import type { ThemeInput } from "./schema.ts";
 
 const make = (patch: Partial<ThemeInput> = {}): ThemeInput =>
-  parseThemeInput({ ...structuredClone(PLATFORM_THEME), ...patch });
+  parseThemeInput({
+    ...structuredClone(PLATFORM_THEME),
+    overrides: { dark: { seed: "#C98A12" } },
+    ...patch,
+  });
 
 const withoutOverrides = (patch: Partial<ThemeInput> = {}): ThemeInput => {
   const input = make(patch);

@@ -8,9 +8,8 @@ export const PLATFORM_THEME: ThemeInput = deepFreeze({
   name: "wise-biz",
   modes: { available: ["light", "dark"], default: "light" },
   brand: { seed: "#0E7C66" },
-  font: { body: "geist", numeric: "geist-mono" },
+  font: { body: "archivo", numeric: "geist-mono" },
   density: "comfortable",
-  overrides: { dark: { seed: "#C98A12" } },
 });
 
 /**

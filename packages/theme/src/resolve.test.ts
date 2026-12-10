@@ -5,7 +5,11 @@ import { resolveTheme } from "./resolve.ts";
 
 import type { BranchOverride, TerminalPrefs, ThemeInput } from "./schema.ts";
 
-const platform = (): ThemeInput => structuredClone(PLATFORM_THEME);
+// Fixture: the platform theme plus a dark seed override, to exercise per-mode seeds.
+const platform = (): ThemeInput => ({
+  ...structuredClone(PLATFORM_THEME),
+  overrides: { dark: { seed: "#C98A12" } },
+});
 
 const sample = (index: number): ThemeInput => {
   const theme = SAMPLE_THEMES[index];
@@ -37,7 +41,7 @@ describe("resolveTheme", () => {
     });
     expect(theme.density).toBe("compact");
     expect(theme.leftHanded).toBe(true);
-    expect(theme.scales.control.control).toBe(44);
+    expect(theme.scales.control.control).toBe(48);
     expect(theme.seeds.light).toBe("#0e7c66");
   });
 

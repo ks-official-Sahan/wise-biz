@@ -8,7 +8,11 @@ import {
   safeParseThemeInput,
 } from "./schema.ts";
 
-const base = () => structuredClone(PLATFORM_THEME);
+// Fixture: the platform theme plus a dark seed override.
+const base = () => ({
+  ...structuredClone(PLATFORM_THEME),
+  overrides: { dark: { seed: "#C98A12" } },
+});
 
 describe("theme schema", () => {
   it("rejects a default mode that is not available", () => {

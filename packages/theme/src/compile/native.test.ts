@@ -24,7 +24,7 @@ describe("toNativeTheme", () => {
     const native = toNativeTheme(theme, "dark");
     expect(Object.isFrozen(native)).toBe(true);
     expect(native.mode).toBe("dark");
-    expect(native.fontFamily).toEqual({ body: "Geist", numeric: "Geist Mono" });
+    expect(native.fontFamily).toEqual({ body: "Archivo", numeric: "Geist Mono" });
     expect(native.target.min).toBe(48);
     expect(native.control).toEqual({ control: 52, key: 56 });
     expect(native.color.overlayOpacity).toBe(0.6);

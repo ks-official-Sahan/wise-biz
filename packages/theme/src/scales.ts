@@ -8,7 +8,7 @@ const BASE = {
   fontSize: { xs: 12, sm: 14, md: 16, lg: 20, xl: 24, "2xl": 32, "3xl": 40, "4xl": 48 },
   total: { sm: 32, lg: 48 },
   lineHeight: { heading: 1.25, body: 1.5 },
-  weight: { regular: 400, medium: 500 },
+  weight: { regular: 400, medium: 500, semibold: 600, bold: 800 },
   target: { min: 48, minPointer: 24, gap: 8 },
   motion: {
     press: 140,
@@ -25,7 +25,7 @@ interface ControlMetrics {
 }
 
 const CONTROLS: Readonly<Record<Density, ControlMetrics>> = {
-  compact: { control: 44, key: 48 },
+  compact: { control: 48, key: 48 },
   comfortable: { control: 52, key: 56 },
 };
 
@@ -46,12 +46,13 @@ const SCALES: Readonly<Record<Density, Scales>> = {
   comfortable: makeScales("comfortable"),
 };
 
-/** Non-color tokens for a density. Keys and controls are never below `target.min`. */
+/** Non-color tokens for a density. Keys and controls are never below `target.min` (ADR 0031). */
 export function scalesFor(density: Density): Scales {
   return SCALES[density];
 }
 
 export const BODY_FONT_FAMILY: Readonly<Record<BodyFont, string>> = {
+  archivo: "Archivo",
   geist: "Geist",
   inter: "Inter",
   "ibm-plex-sans": "IBM Plex Sans",

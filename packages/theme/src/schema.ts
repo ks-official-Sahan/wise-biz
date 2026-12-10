@@ -5,7 +5,7 @@ import { ColorInputSchema } from "./color.ts";
 export const MODES = ["light", "dark"] as const;
 export type Mode = (typeof MODES)[number];
 
-export const BODY_FONTS = ["geist", "inter", "ibm-plex-sans", "noto-sans"] as const;
+export const BODY_FONTS = ["archivo", "geist", "inter", "ibm-plex-sans", "noto-sans"] as const;
 export type BodyFont = (typeof BODY_FONTS)[number];
 
 export const NUMERIC_FONTS = ["geist-mono", "ibm-plex-mono", "jetbrains-mono"] as const;
