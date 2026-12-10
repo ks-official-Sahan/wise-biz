@@ -73,6 +73,9 @@ describe("dates", () => {
 describe("staff labels", () => {
   it("shows the end of the id, and says so for sales from before staff were recorded", () => {
     expect(operatorLabel("0190a000-0000-7000-8000-00000000abcd")).toBe("Staff …00abcd");
+    const named = new Map([["0190a000-0000-7000-8000-00000000abcd", "Nimal Perera"]]);
+    expect(operatorLabel("0190a000-0000-7000-8000-00000000abcd", named)).toBe("Nimal Perera");
+    expect(operatorLabel("0190a000-0000-7000-8000-00000000ffff", named)).toBe("Staff …00ffff");
     expect(operatorLabel("00000000-0000-0000-0000-000000000000")).toBe(
       "Before staff were recorded",
     );

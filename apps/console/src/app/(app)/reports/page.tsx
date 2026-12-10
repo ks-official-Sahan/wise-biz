@@ -39,6 +39,7 @@ import {
   useSalesReport,
   useTaxReport,
 } from "@/lib/reports.ts";
+import { useOperatorNames } from "@/lib/sales.ts";
 import { useTenant } from "@/lib/tenant.tsx";
 
 import s from "../ops.module.css";
@@ -531,8 +532,9 @@ function HoursTab({ filter, currency }: { filter: ReportFilter; currency: string
 }
 
 function StaffTab({ filter, currency }: { filter: ReportFilter; currency: string }) {
-  const { tenant } = useTenant();
+  const { tenant, userId } = useTenant();
   const report = useOperatorsReport(tenant.tenantId, filter);
+  const names = useOperatorNames(tenant.tenantId, userId);
   const m = (minor: number) => formatPrice(minor, currency);
   if (report.isPending) return <SkeletonRows label="Loading staff sales" />;
   if (report.isError)
@@ -573,7 +575,7 @@ function StaffTab({ filter, currency }: { filter: ReportFilter; currency: string
         <tbody>
           {rows.map((r) => (
             <tr key={r.operatorId}>
-              <th scope="row">{operatorLabel(r.operatorId)}</th>
+              <th scope="row">{operatorLabel(r.operatorId, names)}</th>
               <td className={s.num}>{r.salesCount}</td>
               <td className={s.num}>{m(r.payableMinor)}</td>
               <td className={s.num}>{m(r.averageMinor)}</td>
