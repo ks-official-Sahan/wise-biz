@@ -18,6 +18,7 @@ import {
 import { api } from "@/lib/api.ts";
 import { useCommand } from "@/lib/command.ts";
 import {
+  addressText,
   buildAddress,
   customerKeys,
   type AddressForm,
@@ -99,11 +100,7 @@ export function AddressesPanel({
                       </>
                     ) : null}
                     <br />
-                    <span className={styles.muted}>
-                      {[a.line1, a.line2, a.city, a.region, a.postalCode, a.country]
-                        .filter(Boolean)
-                        .join(", ")}
-                    </span>
+                    <span className={styles.muted}>{addressText(a)}</span>
                   </span>
                   <Button
                     variant="secondary"

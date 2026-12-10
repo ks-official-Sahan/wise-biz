@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   CONSENT_LABEL,
+  addressText,
   buildAddress,
   buildAdjust,
   buildGroupName,
@@ -124,6 +125,21 @@ describe("profile patch", () => {
 });
 
 describe("addresses, groups, adjustments", () => {
+  it("writes an address on one line, skipping blank parts", () => {
+    expect(
+      addressText({
+        id: ID,
+        label: "Home",
+        line1: "1 Main St",
+        line2: "",
+        city: "Colombo",
+        postalCode: "00100",
+        country: "LK",
+        isDefault: true,
+      }),
+    ).toBe("1 Main St, Colombo, 00100, LK");
+  });
+
   it("needs a line, a city and a two-letter country, and upper-cases the country", () => {
     const ok = buildAddress({
       label: "Home",

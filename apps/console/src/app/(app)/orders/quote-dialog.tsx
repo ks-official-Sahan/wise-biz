@@ -11,9 +11,11 @@ import { newId, usePriceLists } from "@/lib/pricing.ts";
 import { useAttemptKey } from "@/lib/procurement.ts";
 import { useTenant } from "@/lib/tenant.tsx";
 
+import { CustomerPicker } from "./customer-fields.tsx";
 import s from "./orders.module.css";
 import { LinesEditor, PlaceFields, usePlaces } from "./shared.tsx";
 
+import type { PickedCustomer } from "./customer-fields.tsx";
 import type { Hit } from "@/components/variant-picker.tsx";
 import type { Quote, QuoteForm } from "@/lib/orders.ts";
 import type { SubmitEvent } from "react";
@@ -36,6 +38,7 @@ export function NewQuoteDialog({ onClose }: { readonly onClose: () => void }) {
   const router = useRouter();
   const keyFor = useAttemptKey();
   const [form, setForm] = useState<QuoteForm>(EMPTY);
+  const [customer, setCustomer] = useState<PickedCustomer | null>(null);
   const [titles, setTitles] = useState<ReadonlyMap<string, string>>(new Map());
   const [errors, setErrors] = useState<ReadonlyMap<string, string>>(new Map());
   const [busy, setBusy] = useState(false);
@@ -114,13 +117,14 @@ export function NewQuoteDialog({ onClose }: { readonly onClose: () => void }) {
             patch({ priceListId: e.target.value });
           }}
         />
-        <TextField
-          label="Customer ID (optional)"
+        <CustomerPicker
+          t={t}
+          value={customer}
           help="Leave blank for a quote without a customer."
-          value={form.customerId}
           error={errors.get("customerId")}
-          onChange={(e) => {
-            patch({ customerId: e.target.value });
+          onChange={(c) => {
+            setCustomer(c);
+            patch({ customerId: c?.id ?? "" });
           }}
         />
         <TextField

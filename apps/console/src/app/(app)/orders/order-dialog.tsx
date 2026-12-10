@@ -19,9 +19,11 @@ import { newId, usePriceLists } from "@/lib/pricing.ts";
 import { useAttemptKey } from "@/lib/procurement.ts";
 import { useTenant } from "@/lib/tenant.tsx";
 
+import { CustomerPicker, DeliveryAddressField } from "./customer-fields.tsx";
 import s from "./orders.module.css";
 import { LinesEditor, PlaceFields, usePlaces } from "./shared.tsx";
 
+import type { PickedCustomer } from "./customer-fields.tsx";
 import type { Hit } from "@/components/variant-picker.tsx";
 import type { Channel, Fulfilment, Order, OrderForm, OrderKind, PayMethod } from "@/lib/orders.ts";
 import type { SubmitEvent } from "react";
@@ -54,6 +56,7 @@ export function NewOrderDialog({ onClose }: { readonly onClose: () => void }) {
   const router = useRouter();
   const keyFor = useAttemptKey();
   const [form, setForm] = useState<OrderForm>(EMPTY);
+  const [customer, setCustomer] = useState<PickedCustomer | null>(null);
   const [titles, setTitles] = useState<ReadonlyMap<string, string>>(new Map());
   const [errors, setErrors] = useState<ReadonlyMap<string, string>>(new Map());
   const [busy, setBusy] = useState(false);
@@ -172,24 +175,33 @@ export function NewOrderDialog({ onClose }: { readonly onClose: () => void }) {
             patch({ priceListId: e.target.value });
           }}
         />
-        <TextField
-          label="Customer ID (optional)"
+        <CustomerPicker
+          t={t}
+          value={customer}
           help="Leave blank for a walk-in sale."
-          value={form.customerId}
           error={errors.get("customerId")}
-          onChange={(e) => {
-            patch({ customerId: e.target.value });
+          onChange={(c) => {
+            setCustomer(c);
+            // A new customer means the old one's address no longer applies.
+            patch({ customerId: c?.id ?? "", deliveryAddressId: "" });
           }}
         />
         {form.fulfilment === "delivery" ? (
-          <TextField
-            label="Delivery address ID"
-            value={form.deliveryAddressId}
-            error={errors.get("deliveryAddressId")}
-            onChange={(e) => {
-              patch({ deliveryAddressId: e.target.value });
-            }}
-          />
+          customer === null ? (
+            <Alert tone={errors.has("deliveryAddressId") ? "danger" : "info"}>
+              Choose a customer to deliver to.
+            </Alert>
+          ) : (
+            <DeliveryAddressField
+              t={t}
+              customerId={customer.id}
+              value={form.deliveryAddressId}
+              error={errors.get("deliveryAddressId")}
+              onChange={(deliveryAddressId) => {
+                patch({ deliveryAddressId });
+              }}
+            />
+          )
         ) : null}
         <TextField
           label="Notes (optional)"

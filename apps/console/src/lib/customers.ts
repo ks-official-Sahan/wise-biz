@@ -207,6 +207,11 @@ export const useLoyaltyLedger = (t: string, id: string) =>
 // ---- words ----
 
 /** Plain words for the contact details a customer has. */
+/** One-line address for lists and pickers; blank parts are skipped. */
+export function addressText(a: CustomerAddress): string {
+  return [a.line1, a.line2, a.city, a.region, a.postalCode, a.country].filter(Boolean).join(", ");
+}
+
 export function contactText(c: Pick<CustomerSummary, "hasPhone" | "hasEmail">): string {
   if (c.hasPhone && c.hasEmail) return "Phone and email";
   if (c.hasPhone) return "Phone only";
