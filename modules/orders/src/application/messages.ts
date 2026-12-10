@@ -1,6 +1,6 @@
 import { formatMoney } from "../pdf.ts";
 
-import { orderRef, quoteRef } from "./shared.ts";
+import { iso, notFound, orderRef, quoteRef } from "./shared.ts";
 
 import type { DocsPort } from "../port.ts";
 import type { TxHandle } from "@wise-biz/db";
@@ -88,4 +88,61 @@ export async function enqueueMessage(
       ctx.now,
     ],
   );
+}
+
+export interface MessageView {
+  readonly id: string;
+  readonly kind: MessageKind;
+  readonly subject: string;
+  readonly body: string;
+  readonly status: "pending" | "sending" | "sent" | "failed" | "skipped";
+  readonly createdAt: string;
+  readonly sentAt: string | null;
+}
+
+const HISTORY_SQL = {
+  order: `with doc as (select id from orders.orders where tenant_id = $1 and id = $2)
+          select m.id, m.kind, m.subject, m.body, m.status, m.created_at, m.sent_at
+          from doc left join orders.customer_messages m on m.tenant_id = $1 and m.order_id = doc.id
+          order by m.created_at, m.id limit 200`,
+  quote: `with doc as (select id from orders.quotes where tenant_id = $1 and id = $2)
+          select m.id, m.kind, m.subject, m.body, m.status, m.created_at, m.sent_at
+          from doc left join orders.customer_messages m on m.tenant_id = $1 and m.quote_id = doc.id
+          order by m.created_at, m.id limit 200`,
+} as const;
+
+/**
+ * Messages queued for one order or quote, oldest first, in one query: an unknown document is 404 and a known one
+ * with no messages is an empty list. Rows hold business facts only (see migration 0002), never the customer's contact.
+ */
+export async function listMessages(
+  tx: TxHandle,
+  tenantId: string,
+  doc: keyof typeof HISTORY_SQL,
+  id: string,
+): Promise<{ items: MessageView[] }> {
+  const r = await tx.query<{
+    id: string | null;
+    kind: MessageKind;
+    subject: string;
+    body: string;
+    status: MessageView["status"];
+    created_at: Date;
+    sent_at: Date | null;
+  }>(HISTORY_SQL[doc], [tenantId, id]);
+  if (r.rows.length === 0) notFound();
+  const items: MessageView[] = [];
+  for (const m of r.rows) {
+    if (m.id === null) continue;
+    items.push({
+      id: m.id,
+      kind: m.kind,
+      subject: m.subject,
+      body: m.body,
+      status: m.status,
+      createdAt: m.created_at.toISOString(),
+      sentAt: iso(m.sent_at),
+    });
+  }
+  return { items };
 }

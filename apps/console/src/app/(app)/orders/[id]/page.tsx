@@ -41,6 +41,7 @@ import { useAttemptKey, useReturnFocus } from "@/lib/procurement.ts";
 import { useLocations } from "@/lib/queries.ts";
 import { useTenant } from "@/lib/tenant.tsx";
 
+import { MessageHistory } from "../message-history.tsx";
 import s from "../orders.module.css";
 
 import { PaymentDialog } from "./payment-dialog.tsx";
@@ -351,6 +352,8 @@ export default function OrderPage() {
           </div>
         </>
       ) : null}
+
+      <MessageHistory t={t} doc="order" id={x.id} docRef={x.orderRef} />
 
       {dialog === "pay" ? <PaymentDialog order={x} onClose={close} /> : null}
       {dialog === "complete" ? (

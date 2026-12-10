@@ -282,3 +282,26 @@ export const TerminalQuoteSchema = z
     lines: z.array(TerminalLine),
   })
   .meta({ id: "TerminalQuote" });
+
+/** Customer message history for one order or quote (console timeline). No contact details: see migration 0002. */
+export const MessagePageSchema = z
+  .object({
+    items: z.array(
+      z.object({
+        id: z.string(),
+        kind: z.enum([
+          "quote_sent",
+          "order_confirmed",
+          "order_ready",
+          "order_completed",
+          "order_cancelled",
+        ]),
+        subject: z.string(),
+        body: z.string(),
+        status: z.enum(["pending", "sending", "sent", "failed", "skipped"]),
+        createdAt: z.string(),
+        sentAt: z.string().nullable(),
+      }),
+    ),
+  })
+  .meta({ id: "OrderMessagePage" });

@@ -9,6 +9,7 @@ import {
   runCommand,
 } from "@wise-biz/module-kit";
 
+import { listMessages } from "./application/messages.ts";
 import {
   advanceOrderCommand,
   cancelOrderCommand,
@@ -39,6 +40,7 @@ import {
   CreateQuoteSchema,
   EmptyBody,
   IdParam,
+  MessagePageSchema,
   OrderListQuery,
   OrderPageSchema,
   OrderSchema,
@@ -149,6 +151,15 @@ const routes = {
     request: params,
     responses: ok(QuoteSchema),
   }),
+  quoteMessages: createRoute({
+    method: "get",
+    path: `${base}/quotes/{id}/messages`,
+    tags,
+    summary: "Customer messages queued for a quote, oldest first, with send status",
+    middleware: read,
+    request: params,
+    responses: ok(MessagePageSchema),
+  }),
   quotePdf: createRoute({
     method: "get",
     path: `${base}/quotes/{id}/pdf`,
@@ -225,6 +236,15 @@ const routes = {
     middleware: read,
     request: params,
     responses: ok(OrderSchema),
+  }),
+  orderMessages: createRoute({
+    method: "get",
+    path: `${base}/orders/{id}/messages`,
+    tags,
+    summary: "Customer messages queued for an order, oldest first, with send status",
+    middleware: read,
+    request: params,
+    responses: ok(MessagePageSchema),
   }),
   confirmOrder: act(
     "/orders/{id}/confirm",
@@ -368,6 +388,14 @@ export function mountRoutes(app: OpenAPIHono<AppEnv>, deps: ModuleDeps, ports: O
   app.openapi(routes.getOrder, async (c) => {
     const { id } = c.req.valid("param");
     return c.json(await reading(c, (tx, t) => getOrder(tx, t, id)), 200);
+  });
+  app.openapi(routes.orderMessages, async (c) => {
+    const { id } = c.req.valid("param");
+    return c.json(await reading(c, (tx, t) => listMessages(tx, t, "order", id)), 200);
+  });
+  app.openapi(routes.quoteMessages, async (c) => {
+    const { id } = c.req.valid("param");
+    return c.json(await reading(c, (tx, t) => listMessages(tx, t, "quote", id)), 200);
   });
   app.openapi(routes.getSettings, async (c) =>
     c.json(await reading(c, (tx, t) => getSettings(tx, t)), 200),

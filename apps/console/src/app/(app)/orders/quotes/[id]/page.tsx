@@ -31,6 +31,7 @@ import { formatPrice, useVariantNames } from "@/lib/pricing.ts";
 import { useReturnFocus } from "@/lib/procurement.ts";
 import { useTenant } from "@/lib/tenant.tsx";
 
+import { MessageHistory } from "../../message-history.tsx";
 import s from "../../orders.module.css";
 
 import { ConvertQuoteDialog } from "./convert-dialog.tsx";
@@ -211,6 +212,8 @@ export default function QuotePage() {
           </tbody>
         </table>
       </div>
+
+      <MessageHistory t={t} doc="quote" id={x.id} docRef={x.quoteRef} />
 
       {dialog === "send" ? (
         <ConfirmAction

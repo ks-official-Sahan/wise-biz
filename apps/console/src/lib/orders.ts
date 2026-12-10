@@ -109,6 +109,9 @@ export const ordersKeys = {
   order: (t: string, id: string) => [t, "orders", "order", id] as const,
   quotes: (t: string, status: QuoteStatus | "") => [t, "orders", "quotes", status] as const,
   quote: (t: string, id: string) => [t, "orders", "quote", id] as const,
+  /** Under the document's key, so invalidating the order or quote refreshes its history too. */
+  messages: (t: string, doc: "order" | "quote", id: string) =>
+    [t, "orders", doc, id, "messages"] as const,
 };
 
 const PAGE_SIZE = "50";
@@ -165,6 +168,32 @@ export const useQuote = (t: string, id: string) =>
     queryKey: ordersKeys.quote(t, id),
     queryFn: ({ signal }) =>
       api<Quote>("GET", `/v1/orders/quotes/${encodeURIComponent(id)}`, { signal }),
+    staleTime: STALE.live,
+  });
+
+export type MessageKind =
+  "quote_sent" | "order_confirmed" | "order_ready" | "order_completed" | "order_cancelled";
+export type MessageStatus = "pending" | "sending" | "sent" | "failed" | "skipped";
+export interface CustomerMessage {
+  readonly id: string;
+  readonly kind: MessageKind;
+  readonly subject: string;
+  readonly body: string;
+  readonly status: MessageStatus;
+  readonly createdAt: string;
+  readonly sentAt: string | null;
+}
+
+/** Customer emails queued for one order or quote, oldest first. Needs orders:read, like the document. */
+export const useMessages = (t: string, doc: "order" | "quote", id: string) =>
+  useQuery({
+    queryKey: ordersKeys.messages(t, doc, id),
+    queryFn: ({ signal }) =>
+      api<{ items: CustomerMessage[] }>(
+        "GET",
+        `/v1/orders/${doc === "order" ? "orders" : "quotes"}/${encodeURIComponent(id)}/messages`,
+        { signal },
+      ),
     staleTime: STALE.live,
   });
 

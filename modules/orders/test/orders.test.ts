@@ -609,6 +609,40 @@ describe("customer messages", () => {
   });
 });
 
+describe("message history", () => {
+  it("lists an order's and a quote's messages oldest first, for its tenant only", async () => {
+    await seedStock(h, T1, VARIANT_A, "10");
+    const app = owner();
+    const o = await call(app, "POST", "/orders", orderBody({ customerId: CUSTOMER }));
+    const id = o.body.id as string;
+    expect((await call(app, "GET", `/orders/${id}/messages`)).body).toEqual({ items: [] });
+    await call(app, "POST", `/orders/${id}/confirm`, none);
+    await call(app, "POST", `/orders/${id}/cancel`, none);
+    const res = await call(app, "GET", `/orders/${id}/messages`);
+    expect(res.status).toBe(200);
+    const items = res.body.items as {
+      kind: string;
+      status: string;
+      subject: string;
+      body: string;
+    }[];
+    expect(items.map((m) => [m.kind, m.status])).toEqual([
+      ["order_confirmed", "pending"],
+      ["order_cancelled", "pending"],
+    ]);
+    expect(items[0]?.subject).toMatch(/O-\d{6}/);
+
+    const q = await call(app, "POST", "/quotes", quoteBody({ customerId: CUSTOMER }));
+    await call(app, "POST", `/quotes/${q.body.id}/send`, none);
+    const qm = await call(app, "GET", `/quotes/${q.body.id}/messages`);
+    expect((qm.body.items as { kind: string }[]).map((m) => m.kind)).toEqual(["quote_sent"]);
+
+    expect((await call(owner(T2), "GET", `/orders/${id}/messages`)).status).toBe(404);
+    expect((await call(owner(T2), "GET", `/quotes/${q.body.id}/messages`)).status).toBe(404);
+    expect((await call(appFor(h, T1, "nobody"), "GET", `/orders/${id}/messages`)).status).toBe(404);
+  });
+});
+
 describe("quote pdf", () => {
   it("renders a quote PDF for its tenant only", async () => {
     const app = owner();
