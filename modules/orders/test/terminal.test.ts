@@ -19,6 +19,7 @@ import {
   orderBody,
   OTHER_BRANCH,
   PRICE_LIST,
+  salesById,
   seedStock,
   SELLER,
   T1,
@@ -165,9 +166,16 @@ describe("terminal quote redeem", () => {
     return q.body.id as string;
   }
 
+  /** A completed sale at the till's branch, as sales would have stored it first in the device chain. */
+  function sale(branchId = BRANCH) {
+    const id = uuidv7();
+    salesById.set(id, branchId);
+    return id;
+  }
+
   it("marks the quote converted with the sale that carried it", async () => {
     const quoteId = await sentQuote();
-    const saleId = uuidv7();
+    const saleId = sale();
     const out = await run(T1, (tx) =>
       terminal.redeemQuote(tx, tctx(), { quoteId, saleId, operatorId: SELLER, meta: meta() }),
     );
@@ -181,14 +189,30 @@ describe("terminal quote redeem", () => {
 
   it("replays the same sale and refuses a different one", async () => {
     const quoteId = await sentQuote();
-    const saleId = uuidv7();
+    const saleId = sale();
     const cmd = { quoteId, saleId, operatorId: SELLER, meta: meta() };
     await run(T1, (tx) => terminal.redeemQuote(tx, tctx(), cmd));
     const again = await run(T1, (tx) => terminal.redeemQuote(tx, tctx(), cmd));
     expect(again).toMatchObject({ replayed: true, body: { status: "converted" } });
     await expect(
-      run(T1, (tx) => terminal.redeemQuote(tx, tctx(), { ...cmd, saleId: uuidv7() })),
+      run(T1, (tx) => terminal.redeemQuote(tx, tctx(), { ...cmd, saleId: sale() })),
     ).rejects.toMatchObject({ code: "CONFLICT" });
+  });
+
+  it("refuses a sale that does not exist or was rung at another branch", async () => {
+    const quoteId = await sentQuote();
+    for (const saleId of [uuidv7(), sale(OTHER_BRANCH)]) {
+      await expect(
+        run(T1, (tx) =>
+          terminal.redeemQuote(tx, tctx(), { quoteId, saleId, operatorId: SELLER, meta: meta() }),
+        ),
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+    }
+    const r = await h.admin.query<{ status: string }>(
+      "select status from orders.quotes where id = $1",
+      [quoteId],
+    );
+    expect(r.rows[0]?.status).toBe("sent");
   });
 
   it("refuses an expired quote", async () => {

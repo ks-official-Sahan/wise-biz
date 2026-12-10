@@ -97,10 +97,16 @@ export interface OperatorPort {
   can(tx: TxHandle, tenantId: string, userId: string, permission: string): Promise<boolean>;
 }
 
+export interface SalesPort {
+  /** Branch of a completed (not voided) sale, or null when there is none. Redeem checks the sale it names. */
+  saleBranch(tx: TxHandle, tenantId: string, saleId: string): Promise<string | null>;
+}
+
 export interface OrdersDeps {
   readonly inventory: InventoryPort;
   readonly pricing: PricingPort;
   readonly refs: RefsPort;
   readonly docs: DocsPort;
   readonly operators: OperatorPort;
+  readonly sales: SalesPort;
 }

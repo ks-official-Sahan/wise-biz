@@ -39,4 +39,14 @@ export const ordersPorts: OrdersDeps = {
       return op?.active === true && (op.permissions === "all" || op.permissions.has(permission));
     },
   },
+  sales: {
+    // Primary key lookup (tenant_id, id); voided sales do not carry a quote.
+    saleBranch: async (tx, tenantId, saleId) => {
+      const r = await tx.query<{ branch_id: string }>(
+        "select branch_id from sales.sales where tenant_id = $1 and id = $2 and status = 'completed'",
+        [tenantId, saleId],
+      );
+      return r.rows[0]?.branch_id ?? null;
+    },
+  },
 };

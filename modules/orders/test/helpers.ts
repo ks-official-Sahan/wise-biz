@@ -95,7 +95,13 @@ const operators: OrdersDeps["operators"] = {
     Promise.resolve(grants.get(userId)?.has(permission) ?? false),
 };
 
-const built = createOrders({ inventory, pricing, refs, docs, operators });
+/** Completed sales by id, with their branch (the sales stand-in). Tests add the sale a redeem names. */
+export const salesById = new Map<string, string>();
+const sales: OrdersDeps["sales"] = {
+  saleBranch: (_tx, _t, saleId) => Promise.resolve(salesById.get(saleId) ?? null),
+};
+
+const built = createOrders({ inventory, pricing, refs, docs, operators, sales });
 export const orders = built.module;
 /** The till's entry points (what sync calls), with the same rules as the console routes. */
 export const terminal = built.terminal;

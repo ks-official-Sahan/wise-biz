@@ -134,6 +134,9 @@ export async function redeemQuoteFromTerminal(
   if (now === "expired") throw conflict("This quote has expired.");
   if (now !== "sent" && now !== "accepted")
     throw conflict(`A quote that is ${now} cannot be redeemed.`);
+  // The device chain applies complete_sale before redeem_quote, so the sale must already be here, at this branch.
+  if ((await deps.sales.saleBranch(tx, t.tenantId, cmd.saleId)) !== t.branchId)
+    throw conflict("The sale for this quote was not found.");
   await tx.query(
     `update orders.quotes set status = 'converted', converted_sale_id = $3, version = version + 1, updated_at = $4
       where tenant_id = $1 and id = $2`,
