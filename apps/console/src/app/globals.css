@@ -1,7 +1,20 @@
 /*
  * Console base styles. Every color, size and duration comes from the --wb-* tokens that the theme engine emits
- * (layout.tsx injects them with the CSP nonce). Rules: docs/design/ui-principles.md.
+ * (layout.tsx injects them with the CSP nonce). World: shelf-edge price labels, docs/design/DESIGN.md
+ * and ADR 0031. Rules: docs/design/ui-principles.md.
  */
+:root {
+  /* Signage colors are fixed: shoppers read yellow as "promo" and red as "clearance" in every store. */
+  --wb-sign-promo: #ffd500;
+  --wb-sign-on-promo: #111418;
+  --wb-sign-clear: #d7261e;
+  --wb-sign-on-clear: #ffffff;
+  --wb-font-body: "Archivo", system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif;
+  --wb-font-narrow:
+    "Archivo Narrow", "Archivo", "Roboto Condensed", "Arial Narrow", system-ui, sans-serif;
+  --wb-weight-semibold: 600;
+  --wb-weight-bold: 800;
+}
 *,
 *::before,
 *::after {
@@ -18,14 +31,7 @@ body {
   min-height: 100dvh;
   background: var(--wb-color-canvas);
   color: var(--wb-color-text);
-  font-family:
-    "Geist",
-    system-ui,
-    -apple-system,
-    "Segoe UI",
-    Roboto,
-    "Noto Sans",
-    sans-serif;
+  font-family: var(--wb-font-body);
   font-size: var(--wb-font-size-md);
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
@@ -34,20 +40,22 @@ body {
 strong,
 b,
 th {
-  font-weight: 500;
+  font-weight: var(--wb-weight-semibold);
 }
 
 h1,
 h2,
 h3 {
   margin: 0;
-  line-height: 1.25;
-  font-weight: 500;
+  line-height: 1.2;
+  font-weight: var(--wb-weight-bold);
+  letter-spacing: -0.01em;
   text-wrap: balance;
 }
 
 h1 {
-  font-size: var(--wb-font-size-xl);
+  font-size: 28px;
+  line-height: 32px;
 }
 
 h2 {
@@ -56,6 +64,8 @@ h2 {
 
 h3 {
   font-size: var(--wb-font-size-md);
+  font-weight: var(--wb-weight-semibold);
+  letter-spacing: 0;
 }
 
 p {
@@ -68,7 +78,6 @@ a {
 }
 
 .num {
-  font-family: "Geist Mono", "Geist", ui-monospace, monospace;
   font-variant-numeric: tabular-nums;
 }
 
@@ -79,6 +88,13 @@ a {
 
 ::selection {
   background: var(--wb-color-accent-subtle);
+  color: var(--wb-color-text);
+}
+
+html {
+  accent-color: var(--wb-color-accent);
+  caret-color: var(--wb-color-accent);
+  scrollbar-color: var(--wb-color-border-strong) transparent;
 }
 
 .sr-only {

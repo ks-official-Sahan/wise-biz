@@ -168,6 +168,19 @@ export default function CatalogPage() {
   // The API decides what a person may change (an unauthorised write answers 404); the screen offers the actions.
   const canWrite = useMemo(() => true, []);
   const [filter, setFilter] = useState<ProductFilter>({ archived: "false" });
+  // Filters stay open on wide screens; below 900px they fold behind one "Filters" control.
+  const [filtersOpen, setFiltersOpen] = useState(true);
+  useEffect(() => {
+    const wide = window.matchMedia("(min-width: 900px)");
+    const sync = () => {
+      setFiltersOpen(wide.matches);
+    };
+    sync();
+    wide.addEventListener("change", sync);
+    return () => {
+      wide.removeEventListener("change", sync);
+    };
+  }, []);
   const [query, setQuery] = useState("");
   const q = useDebounced(query.trim(), 250);
   const [views, setViews] = useState<SavedView[]>([]);
@@ -297,69 +310,83 @@ export default function CatalogPage() {
             }}
           />
         </div>
-        <SelectField
-          label="Category"
-          value={filter.categoryId ?? ""}
-          options={[
-            { value: "", label: "All categories" },
-            ...(categories.data ?? []).map((c) => ({ value: c.id, label: c.path.join(" › ") })),
-          ]}
-          onChange={(e) => {
-            setFilter({
-              ...filter,
-              categoryId: e.target.value === "" ? undefined : e.target.value,
-            });
-          }}
-        />
-        <SelectField
-          label="Tag"
-          value={filter.tagId ?? ""}
-          options={[
-            { value: "", label: "Any tag" },
-            ...(tags.data ?? []).map((x) => ({ value: x.id, label: x.name })),
-          ]}
-          onChange={(e) => {
-            setFilter({ ...filter, tagId: e.target.value === "" ? undefined : e.target.value });
-          }}
-        />
-        <SelectField
-          label="Status"
-          value={filter.archived ?? "false"}
-          options={[
-            { value: "false", label: "Active" },
-            { value: "true", label: "Archived" },
-            { value: "all", label: "All" },
-          ]}
-          onChange={(e) => {
-            setFilter({ ...filter, archived: e.target.value as "false" | "true" | "all" });
-          }}
-        />
-        <SelectField
-          label="Saved views"
-          value=""
-          options={[
-            { value: "", label: views.length === 0 ? "None saved" : "Choose a view" },
-            ...views.map((v) => ({ value: v.name, label: v.name })),
-          ]}
-          onChange={(e) => {
-            const v = views.find((x) => x.name === e.target.value);
-            if (v !== undefined) setFilter(v.filter);
-          }}
-        />
-        <Button variant="secondary" onClick={saveView}>
-          Save view
-        </Button>
-        {views.length === 0 ? null : (
-          <Button
-            variant="ghost"
-            onClick={() => {
-              storeSavedViews([]);
-              setViews([]);
+        <details className={s.filters} open={filtersOpen}>
+          <summary
+            className={s.filtersToggle}
+            onClick={(e) => {
+              // React owns `open`; the native toggle would race the media-query sync.
+              e.preventDefault();
+              setFiltersOpen((o) => !o);
             }}
           >
-            Clear views
-          </Button>
-        )}
+            Filters
+          </summary>
+          <div className={s.filterBody}>
+            <SelectField
+              label="Category"
+              value={filter.categoryId ?? ""}
+              options={[
+                { value: "", label: "All categories" },
+                ...(categories.data ?? []).map((c) => ({ value: c.id, label: c.path.join(" › ") })),
+              ]}
+              onChange={(e) => {
+                setFilter({
+                  ...filter,
+                  categoryId: e.target.value === "" ? undefined : e.target.value,
+                });
+              }}
+            />
+            <SelectField
+              label="Tag"
+              value={filter.tagId ?? ""}
+              options={[
+                { value: "", label: "Any tag" },
+                ...(tags.data ?? []).map((x) => ({ value: x.id, label: x.name })),
+              ]}
+              onChange={(e) => {
+                setFilter({ ...filter, tagId: e.target.value === "" ? undefined : e.target.value });
+              }}
+            />
+            <SelectField
+              label="Status"
+              value={filter.archived ?? "false"}
+              options={[
+                { value: "false", label: "Active" },
+                { value: "true", label: "Archived" },
+                { value: "all", label: "All" },
+              ]}
+              onChange={(e) => {
+                setFilter({ ...filter, archived: e.target.value as "false" | "true" | "all" });
+              }}
+            />
+            <SelectField
+              label="Saved views"
+              value=""
+              options={[
+                { value: "", label: views.length === 0 ? "None saved" : "Choose a view" },
+                ...views.map((v) => ({ value: v.name, label: v.name })),
+              ]}
+              onChange={(e) => {
+                const v = views.find((x) => x.name === e.target.value);
+                if (v !== undefined) setFilter(v.filter);
+              }}
+            />
+            <Button variant="secondary" onClick={saveView}>
+              Save view
+            </Button>
+            {views.length === 0 ? null : (
+              <Button
+                variant="ghost"
+                onClick={() => {
+                  storeSavedViews([]);
+                  setViews([]);
+                }}
+              >
+                Clear views
+              </Button>
+            )}
+          </div>
+        </details>
       </div>
 
       {q !== "" ? (

@@ -1,17 +1,17 @@
-/* Console primitives. Tokens only (--wb-*); 48px targets on touch, 8px gaps, one focus ring (globals.css). */
+/* Console primitives. Shelf-edge world (ADR 0031): 48px controls everywhere, 8pt grid, one focus ring (globals.css). */
 
 .button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: var(--wb-space-3);
-  min-height: 44px;
-  padding: 0 var(--wb-space-5);
+  min-height: 48px;
+  padding: 0 24px;
   border: 1px solid transparent;
   border-radius: var(--wb-radius-control);
   font: inherit;
-  font-weight: 500;
-  font-size: var(--wb-font-size-sm);
+  font-weight: var(--wb-weight-semibold);
+  font-size: 16px;
   cursor: pointer;
   text-decoration: none;
   transition:
@@ -54,12 +54,6 @@
 @media (prefers-reduced-motion: reduce) {
   .button[aria-busy="true"]::before {
     animation-duration: 2.4s;
-  }
-}
-
-@media (pointer: coarse) {
-  .button {
-    min-height: 48px;
   }
 }
 
@@ -109,11 +103,11 @@
 
 .label {
   font-size: var(--wb-font-size-sm);
-  font-weight: 500;
+  font-weight: var(--wb-weight-semibold);
 }
 
 .input {
-  min-height: 44px;
+  min-height: 48px;
   width: 100%;
   padding: 0 var(--wb-space-4);
   border: 1px solid var(--wb-color-border-strong);
@@ -125,6 +119,12 @@
 
 .input:focus {
   border-color: var(--wb-color-accent);
+}
+
+/* Sign-in and other single-purpose forms: 56px fields, 16px between, 32px before the action. */
+.inputLarge {
+  min-height: 56px;
+  font-size: 17px;
 }
 
 .input[aria-invalid="true"] {
@@ -207,7 +207,7 @@ select.input {
   padding: 0 var(--wb-space-3);
   border-radius: var(--wb-radius-pill);
   font-size: var(--wb-font-size-xs);
-  font-weight: 500;
+  font-weight: var(--wb-weight-semibold);
   background: var(--wb-color-surface-sunken);
   color: var(--wb-color-text);
 }
@@ -225,21 +225,189 @@ select.input {
 .table {
   width: 100%;
   border-collapse: collapse;
-  font-size: var(--wb-font-size-sm);
+  font-size: var(--wb-font-size-md);
+  font-variant-numeric: tabular-nums;
 }
 
 .table th {
   text-align: left;
-  font-weight: 500;
+  font-family: var(--wb-font-narrow);
+  font-size: var(--wb-font-size-sm);
+  font-weight: var(--wb-weight-semibold);
   color: var(--wb-color-text-muted);
   padding: var(--wb-space-3) var(--wb-space-4);
   border-bottom: 1px solid var(--wb-color-border);
 }
 
 .table td {
-  padding: var(--wb-space-3) var(--wb-space-4);
+  height: 48px;
+  padding: var(--wb-space-2) var(--wb-space-4);
   border-bottom: 1px solid var(--wb-color-border);
-  vertical-align: top;
+  vertical-align: middle;
+}
+
+/* Amount columns: right-aligned so digits line up, semibold so the number is the row's anchor. */
+.table .numCell {
+  text-align: right;
+  font-weight: var(--wb-weight-semibold);
+  white-space: nowrap;
+}
+
+/* Shelf-tag chips: the store's own signage for status. Yellow = act soon, red = act now. */
+.tag {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 0 12px 0 22px;
+  font-family: var(--wb-font-narrow);
+  font-size: var(--wb-font-size-sm);
+  font-weight: var(--wb-weight-semibold);
+  white-space: nowrap;
+  clip-path: polygon(10px 0, 100% 0, 100% 100%, 10px 100%, 0 50%);
+  background: var(--wb-color-surface-sunken);
+  color: var(--wb-color-text);
+}
+
+.tag::before {
+  content: "";
+  position: absolute;
+  left: 9px;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  margin-top: -3px;
+  border-radius: 50%;
+  background: var(--wb-color-surface);
+}
+
+.tagPromo {
+  background: var(--wb-sign-promo);
+  color: var(--wb-sign-on-promo);
+}
+
+.tagClear {
+  background: var(--wb-sign-clear);
+  color: var(--wb-sign-on-clear);
+}
+
+/* Shelf-edge label card: the 4px accent strip is the world's signature; whole card is one target. */
+.labelCard {
+  display: grid;
+  gap: var(--wb-space-3);
+  align-content: start;
+  padding: var(--wb-space-5) 20px 20px;
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--wb-color-border);
+  border-radius: var(--wb-radius-card);
+  background: var(--wb-color-surface);
+  color: var(--wb-color-text);
+  text-decoration: none;
+  transition:
+    border-color var(--wb-motion-press) var(--wb-motion-ease-out),
+    transform var(--wb-motion-press) var(--wb-motion-ease-out);
+}
+
+/* The strip is a clipped layer, not a border, so it follows the card's rounded corners. */
+.labelCard::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 4px;
+  background: var(--wb-color-accent);
+}
+
+a.labelCard:active {
+  transform: scale(0.98);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  a.labelCard:hover {
+    border-color: var(--wb-color-border-strong);
+  }
+
+  a.labelCard:hover::before {
+    background: var(--wb-color-accent-hover);
+  }
+}
+
+.labelTitle {
+  margin: 0;
+  font-size: 15px;
+  font-weight: var(--wb-weight-semibold);
+  line-height: 1.3;
+}
+
+.price {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  margin: 0;
+  font-size: 44px;
+  line-height: 52px;
+  font-weight: var(--wb-weight-bold);
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.priceCur {
+  font-size: 16px;
+  line-height: 28px;
+  font-weight: var(--wb-weight-semibold);
+  letter-spacing: 0;
+}
+
+.unit {
+  padding: var(--wb-space-2) var(--wb-space-3);
+  border-radius: calc(var(--wb-radius-card) - 4px);
+  background: var(--wb-color-surface-sunken);
+  font-size: var(--wb-font-size-sm);
+  color: var(--wb-color-text-muted);
+}
+
+.unit strong {
+  color: var(--wb-color-text);
+}
+
+/* List cascade: rows arrive 20ms apart (capped at 10) so a fresh list reads top-down. */
+.cascade > * {
+  animation: rise var(--wb-motion-enter) var(--wb-motion-ease-out) both;
+}
+
+.cascade > :nth-child(2) {
+  animation-delay: 20ms;
+}
+.cascade > :nth-child(3) {
+  animation-delay: 40ms;
+}
+.cascade > :nth-child(4) {
+  animation-delay: 60ms;
+}
+.cascade > :nth-child(5) {
+  animation-delay: 80ms;
+}
+.cascade > :nth-child(6) {
+  animation-delay: 100ms;
+}
+.cascade > :nth-child(7) {
+  animation-delay: 120ms;
+}
+.cascade > :nth-child(8) {
+  animation-delay: 140ms;
+}
+.cascade > :nth-child(9) {
+  animation-delay: 160ms;
+}
+.cascade > :nth-child(n + 10) {
+  animation-delay: 180ms;
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -370,6 +538,14 @@ select.input {
 
   .skeleton {
     animation: none;
+  }
+
+  .cascade > * {
+    animation-name: fadeIn;
+  }
+
+  a.labelCard:active {
+    transform: none;
   }
 
   .dialog,

@@ -104,11 +104,31 @@ export default function HomePage() {
         <p className="muted">Welcome back</p>
         <h1>{profile.data?.name ?? tenant.name}</h1>
       </div>
-      <div className={s.tiles}>
+      {currency === "" ? null : (
+        // The one figure an owner opens the console for gets the label strip; the counts below stay quiet.
+        <Link href={"/reports"} className={cx(styles.labelCard, s.hero)}>
+          <h2 className={styles.labelTitle}>Net sales today</h2>
+          {sales.isPending ? (
+            <SkeletonRows rows={1} label="Loading today's sales" />
+          ) : sales.isError ? (
+            <p className="muted">Today's sales could not be loaded.</p>
+          ) : (
+            <div aria-live="polite" className={s.heroBody}>
+              <p className={styles.price}>{formatPrice(nowSum.netMinor, currency)}</p>
+              <p className={styles.unit}>
+                <strong className="num">{`${String(nowSum.salesCount)} sales`}</strong>
+                {`. ${describeDelta(netDelta, "Same weekday last week")}`}
+              </p>
+            </div>
+          )}
+          <span className={s.go}>Open reports</span>
+        </Link>
+      )}
+      <ul className={s.tiles} aria-label="At a glance">
         {tiles.map((tile) => (
-          <Card key={tile.label}>
-            <Stack>
-              <h2 className={s.tileLabel}>{tile.label}</h2>
+          <li key={tile.label}>
+            <Link href={tile.href as never} className={s.tile}>
+              <span className={s.tileLabel}>{tile.label}</span>
               {tile.pending ? (
                 <SkeletonRows rows={1} label={`Loading ${tile.label.toLowerCase()}`} />
               ) : tile.failed ? (
@@ -121,33 +141,10 @@ export default function HomePage() {
                   {tile.value}
                 </span>
               )}
-              <Link href={tile.href as never}>Open {tile.label.toLowerCase()}</Link>
-            </Stack>
-          </Card>
+            </Link>
+          </li>
         ))}
-      </div>
-      {currency === "" ? null : (
-        <Card>
-          <Stack>
-            <h2>Today</h2>
-            {sales.isPending ? (
-              <SkeletonRows rows={1} label="Loading today's sales" />
-            ) : sales.isError ? (
-              <p className="muted">Today's sales could not be loaded.</p>
-            ) : (
-              <div aria-live="polite">
-                <Stack>
-                  <span className={cx(s.kpi, "num")}>{formatPrice(nowSum.netMinor, currency)}</span>
-                  <span className="muted">
-                    {`${String(nowSum.salesCount)} sales. ${describeDelta(netDelta, "Same weekday last week")}`}
-                  </span>
-                </Stack>
-              </div>
-            )}
-            <Link href={"/reports"}>Open reports</Link>
-          </Stack>
-        </Card>
-      )}
+      </ul>
       {currency === "" ? null : (
         <Card>
           <Stack>
@@ -160,12 +157,14 @@ export default function HomePage() {
               <p className="muted">No items sold yet today.</p>
             ) : (
               <>
-                <ol className={s.topList}>
+                <ol className={cx(s.topList, styles.cascade)}>
                   {top.map((r) => (
                     <li key={r.variantId} className={s.topRow}>
                       <span className={s.topName}>{productLabel(r)}</span>
                       <span className="muted num">{`${r.qty} sold`}</span>
-                      <span className="num">{formatPrice(r.netMinor, currency)}</span>
+                      <span className={cx(s.topNet, "num")}>
+                        {formatPrice(r.netMinor, currency)}
+                      </span>
                     </li>
                   ))}
                 </ol>

@@ -8,13 +8,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Button, ErrorState, SkeletonRows, cx } from "@/components/ui.tsx";
 import { ApiError, api } from "@/lib/api.ts";
 import { useApprovals } from "@/lib/approvals.ts";
-import { NAV } from "@/lib/nav.ts";
+import { NAV, NAV_GROUPS } from "@/lib/nav.ts";
 import { badgeText, unreadLabel, useUnreadCount } from "@/lib/notifications.ts";
 import { keys, useMyTenants } from "@/lib/queries.ts";
 import { useSession, useSignOut } from "@/lib/session.ts";
 import { TenantProvider } from "@/lib/tenant.tsx";
 
-import { CommandPalette } from "./command-palette.tsx";
+import { CommandPalette, OPEN_PALETTE } from "./command-palette.tsx";
 import s from "./shell.module.css";
 
 import type { ReactNode } from "react";
@@ -37,6 +37,7 @@ export default function AppLayout({ children }: { readonly children: ReactNode }
   const qc = useQueryClient();
   const autoSwitching = useRef(false);
   const [switchError, setSwitchError] = useState<string | null>(null);
+  const moreRef = useRef<HTMLDialogElement>(null);
   /** Activates a business on the session and drops every cached query of the previous one. */
   const switchTenant = useCallback(
     async (tenantId: string): Promise<void> => {
@@ -106,21 +107,10 @@ export default function AppLayout({ children }: { readonly children: ReactNode }
       <div className={s.shell}>
         <nav className={s.side} aria-label="Main">
           <div className={s.brand}>
-            <span aria-hidden className={s.mark} />
-            wise-biz
+            {active.name}
+            <span className={s.brandSub}>wise-biz console</span>
           </div>
-          {NAV.map((n) => (
-            <Link
-              key={n.href}
-              href={n.href}
-              prefetch
-              className={s.link}
-              aria-current={pathname === n.href ? "page" : undefined}
-            >
-              {n.label}
-              {n.href === "/approvals" ? <ApprovalsCount tenantId={active.tenantId} /> : null}
-            </Link>
-          ))}
+          <NavGroups pathname={pathname} tenantId={active.tenantId} />
         </nav>
         <header className={s.top}>
           <label className="sr-only" htmlFor="tenant-switcher">
@@ -152,9 +142,12 @@ export default function AppLayout({ children }: { readonly children: ReactNode }
             ))}
           </select>
           <span className={s.grow} />
-          <span className={cx(s.kbd, s.hideSmall)} aria-hidden>
-            Ctrl K
-          </span>
+          <button type="button" className={cx(s.search, s.hideSmall)} onClick={openPalette}>
+            Search
+            <span className={s.kbd} aria-hidden>
+              Ctrl K
+            </span>
+          </button>
           <Bell tenantId={active.tenantId} />
           <Button
             variant="ghost"
@@ -186,11 +179,73 @@ export default function AppLayout({ children }: { readonly children: ReactNode }
               {n.label}
             </Link>
           ))}
+          <button type="button" className={s.link} onClick={openPalette}>
+            Search
+          </button>
+          <button
+            type="button"
+            className={s.link}
+            aria-haspopup="dialog"
+            onClick={() => moreRef.current?.showModal()}
+          >
+            More
+          </button>
         </nav>
+        <dialog
+          ref={moreRef}
+          className={s.more}
+          aria-label="All sections"
+          onClick={(e) => {
+            // Backdrop click or any link inside closes the sheet.
+            if (e.target === e.currentTarget || (e.target as Element).closest("a") !== null) {
+              e.currentTarget.close();
+            }
+          }}
+        >
+          <NavGroups pathname={pathname} tenantId={active.tenantId} />
+        </dialog>
         <CommandPalette />
       </div>
     </TenantProvider>
   );
+}
+
+function openPalette(): void {
+  window.dispatchEvent(new Event(OPEN_PALETTE));
+}
+
+/** Every section, grouped under its heading; used by the rail and the phone "More" sheet. */
+function NavGroups({
+  pathname,
+  tenantId,
+}: {
+  readonly pathname: string;
+  readonly tenantId: string;
+}) {
+  return NAV_GROUPS.map((g) => {
+    const items = NAV.filter((n) => n.group === g.id);
+    return (
+      <div key={g.id} className={s.group} role="group" aria-label={g.label ?? undefined}>
+        {g.label === null ? null : (
+          <span className={s.groupLabel} aria-hidden>
+            {g.label}
+          </span>
+        )}
+        {items.map((n) => (
+          <Link
+            key={n.href}
+            href={n.href}
+            prefetch
+            className={s.link}
+            aria-current={pathname === n.href ? "page" : undefined}
+          >
+            {n.label}
+            {n.href === "/approvals" ? <ApprovalsCount tenantId={tenantId} /> : null}
+          </Link>
+        ))}
+      </div>
+    );
+  });
 }
 
 /** How many things wait for a decision, next to the Approvals link; nothing is drawn when nothing waits. */

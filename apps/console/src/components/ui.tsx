@@ -99,10 +99,14 @@ export const cx = (...names: (string | false | null | undefined)[]): string =>
 const describedBy = (id: string, help?: string, error?: string): string | undefined =>
   error !== undefined ? `${id}-error` : help !== undefined ? `${id}-help` : undefined;
 
-export type TextFieldProps = FieldShell & Omit<InputHTMLAttributes<HTMLInputElement>, "id">;
+export type TextFieldProps = FieldShell &
+  Omit<InputHTMLAttributes<HTMLInputElement>, "id"> & {
+    /** 56px field for single-purpose forms such as sign-in. */
+    readonly large?: boolean;
+  };
 
 export const TextField = forwardRef<HTMLInputElement, TextFieldProps>(function TextField(
-  { label, help, error, required, ...input },
+  { label, help, error, required, large = false, ...input },
   ref,
 ) {
   const id = useId();
@@ -111,7 +115,7 @@ export const TextField = forwardRef<HTMLInputElement, TextFieldProps>(function T
       <input
         ref={ref}
         id={id}
-        className={s.input}
+        className={cx(s.input, large && s.inputLarge)}
         aria-invalid={error !== undefined || undefined}
         aria-describedby={describedBy(id, help, error)}
         required={required}

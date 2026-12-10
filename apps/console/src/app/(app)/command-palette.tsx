@@ -3,9 +3,12 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState } from "react";
 
-import { filterCommands } from "@/lib/nav.ts";
+import { filterCommands, highlightMatches } from "@/lib/nav.ts";
 
 import s from "./shell.module.css";
+
+/** Event any control dispatches on `window` to open the palette (header search, phone Search tab). */
+export const OPEN_PALETTE = "wb:palette";
 
 /** Ctrl/Cmd+K palette over the navigation + actions registry. Native <dialog>: focus trap and Escape for free. */
 export function CommandPalette() {
@@ -17,22 +20,25 @@ export function CommandPalette() {
   const results = filterCommands(query);
 
   useEffect(() => {
+    const open = (): void => {
+      const el = ref.current;
+      if (el === null || el.open) return;
+      setQuery("");
+      setActive(0);
+      el.showModal();
+    };
     const onKey = (e: KeyboardEvent): void => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        const el = ref.current;
-        if (el === null) return;
-        if (el.open) el.close();
-        else {
-          setQuery("");
-          setActive(0);
-          el.showModal();
-        }
+        if (ref.current?.open === true) ref.current.close();
+        else open();
       }
     };
     window.addEventListener("keydown", onKey);
+    window.addEventListener(OPEN_PALETTE, open);
     return () => {
       window.removeEventListener("keydown", onKey);
+      window.removeEventListener(OPEN_PALETTE, open);
     };
   }, []);
 
@@ -97,11 +103,31 @@ export function CommandPalette() {
                 go(c.href);
               }}
             >
-              {c.label}
+              <span>
+                {highlightMatches(c.label, query).map((r, j) =>
+                  r.hit ? <mark key={j}>{r.text}</mark> : <span key={j}>{r.text}</span>,
+                )}
+              </span>
+              {i === active ? (
+                <span className={s.paletteHint} aria-hidden>
+                  Enter
+                </span>
+              ) : null}
             </li>
           ))
         )}
       </ul>
+      <p className={s.paletteFoot} aria-hidden>
+        <span>
+          <kbd>Up</kbd> <kbd>Down</kbd> move
+        </span>
+        <span>
+          <kbd>Enter</kbd> open
+        </span>
+        <span>
+          <kbd>Esc</kbd> close
+        </span>
+      </p>
     </dialog>
   );
 }

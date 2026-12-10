@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { buildCsp, generateNonce, parseUploadOrigin, SECURITY_HEADERS } from "./csp.ts";
 import { diffJson, show } from "./diff.ts";
-import { COMMANDS, filterCommands, NAV } from "./nav.ts";
+import { COMMANDS, filterCommands, highlightMatches, NAV, NAV_GROUPS } from "./nav.ts";
 import { diffGrants, KNOWN_PERMISSIONS } from "./permissions.ts";
 import { safeNext } from "./safe-next.ts";
 
@@ -48,9 +48,25 @@ describe("csp", () => {
 });
 
 describe("nav and command palette", () => {
-  it("every nav item has a palette command; phone bar fits five", () => {
+  it("every nav item has a palette command; phone bar fits three plus Search and More", () => {
     for (const n of NAV) expect(COMMANDS.some((c) => c.href === n.href)).toBe(true);
-    expect(NAV.filter((n) => n.primary).length).toBeLessThanOrEqual(5);
+    expect(NAV.filter((n) => n.primary).length).toBeLessThanOrEqual(3);
+  });
+
+  it("every nav item sits in a known group", () => {
+    const ids = new Set(NAV_GROUPS.map((g) => g.id));
+    for (const n of NAV) expect(ids.has(n.group)).toBe(true);
+  });
+
+  it("highlights every matched run, case-insensitive", () => {
+    expect(highlightMatches("Go to Stock counts", "st co")).toEqual([
+      { text: "Go to ", hit: false },
+      { text: "St", hit: true },
+      { text: "ock ", hit: false },
+      { text: "co", hit: true },
+      { text: "unts", hit: false },
+    ]);
+    expect(highlightMatches("Sales", "")).toEqual([{ text: "Sales", hit: false }]);
   });
 
   it("matches label and keywords, case-insensitive, all words required", () => {

@@ -10,6 +10,43 @@
 .search {
   flex: 1 1 16rem;
 }
+.filters {
+  flex: 3 1 30rem;
+}
+.filterBody {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--wb-space-3);
+  align-items: flex-end;
+}
+.filterBody > * {
+  min-width: 10rem;
+}
+.filtersToggle {
+  display: none;
+}
+@media (max-width: 899.98px) {
+  .filters {
+    flex-basis: 100%;
+  }
+  .filtersToggle {
+    display: flex;
+    align-items: center;
+    min-height: 48px;
+    padding: 0 var(--wb-space-5);
+    border: 1px solid var(--wb-color-border-strong);
+    border-radius: var(--wb-radius-control);
+    font-weight: var(--wb-weight-semibold, 600);
+    cursor: pointer;
+    list-style: none;
+  }
+  .filtersToggle::-webkit-details-marker {
+    display: none;
+  }
+  .filters[open] .filtersToggle {
+    margin-bottom: var(--wb-space-3);
+  }
+}
 .bulk {
   display: flex;
   flex-wrap: wrap;

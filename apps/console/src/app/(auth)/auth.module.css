@@ -45,3 +45,13 @@
 .full {
   width: 100%;
 }
+
+/* Single-purpose forms: 16px between fields, 32px before the main action. */
+.form {
+  display: grid;
+  gap: var(--wb-space-5);
+}
+
+.form > button[type="submit"] {
+  margin-top: var(--wb-space-5);
+}

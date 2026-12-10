@@ -79,8 +79,9 @@ export default function SignUpPage() {
         <h1>Create your account</h1>
         <p className="muted">You set up your business right after this.</p>
         {error === null ? null : <Alert tone="danger">{error}</Alert>}
-        <form onSubmit={(e) => void submit(e)} className={s.panel}>
+        <form onSubmit={(e) => void submit(e)} className={s.form}>
           <TextField
+            large
             label="Your name"
             autoComplete="name"
             required
@@ -91,6 +92,7 @@ export default function SignUpPage() {
             }}
           />
           <TextField
+            large
             label="Email"
             type="email"
             autoComplete="email"
@@ -101,6 +103,7 @@ export default function SignUpPage() {
             }}
           />
           <TextField
+            large
             label="Password"
             type="password"
             autoComplete="new-password"

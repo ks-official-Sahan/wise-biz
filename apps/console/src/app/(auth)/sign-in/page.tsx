@@ -116,8 +116,9 @@ function SignInForm() {
         ) : null}
         {error === null ? null : <Alert tone="danger">{error}</Alert>}
         {step === "password" ? (
-          <form onSubmit={(e) => void submitPassword(e)} className={s.panel} noValidate={false}>
+          <form onSubmit={(e) => void submitPassword(e)} className={s.form} noValidate={false}>
             <TextField
+              large
               label="Email"
               type="email"
               autoComplete="username webauthn"
@@ -128,6 +129,7 @@ function SignInForm() {
               }}
             />
             <TextField
+              large
               label="Password"
               type="password"
               autoComplete="current-password"
@@ -146,9 +148,10 @@ function SignInForm() {
             </Button>
           </form>
         ) : (
-          <form onSubmit={(e) => void submitCode(e)} className={s.panel}>
+          <form onSubmit={(e) => void submitCode(e)} className={s.form}>
             <p>We emailed a 6-digit code to {email}. It expires in a few minutes.</p>
             <TextField
+              large
               label="Code"
               inputMode="numeric"
               autoComplete="one-time-code"
