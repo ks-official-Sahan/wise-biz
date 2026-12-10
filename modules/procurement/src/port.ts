@@ -51,7 +51,12 @@ export interface StockPort {
   recordMovements(
     tx: TxHandle,
     ctx: CommandContext,
-    source: { readonly type: string; readonly id: string; readonly occurredAt: Date },
+    source: {
+      readonly type: string;
+      readonly id: string;
+      readonly occurredAt: Date;
+      readonly currency?: string;
+    },
     movements: readonly StockMovement[],
   ): Promise<{ readonly events: readonly OutboxEvent[] }>;
 }

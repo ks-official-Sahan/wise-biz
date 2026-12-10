@@ -34,6 +34,11 @@ export interface Source {
   readonly id: string;
   /** The document's time: part of the idempotency key, so a replay must send the same instant. */
   readonly occurredAt: Date;
+  /**
+   * ISO 4217 code of the `unitCostMinor` on this document's receive lines. When set, those costs update the
+   * `receive_costs` projection that valuation and cost lookups read (newest document wins).
+   */
+  readonly currency?: string;
 }
 
 export interface Balance {
@@ -66,6 +71,56 @@ const toBalance = (r: BalanceRow): Balance => ({
   qty: normQty(r.qty),
   reserved: normQty(r.reserved),
 });
+
+/**
+ * Latest-cost projection: one row per location and variant. Within a document the last line wins (the ledger's id
+ * order); across documents the newest (occurred_at, document id) wins, so a backdated receipt never replaces a newer
+ * cost.
+ */
+async function recordReceiveCosts(
+  tx: TxHandle,
+  ctx: CommandContext,
+  source: Source,
+  currency: string,
+  rows: readonly {
+    location_id: string;
+    variant_id: string;
+    reason: string;
+    unit_cost_minor: number | null;
+  }[],
+): Promise<void> {
+  const costs = new Map<
+    string,
+    { location_id: string; variant_id: string; unit_cost_minor: number }
+  >();
+  for (const m of rows) {
+    if (m.reason !== "receive" || m.unit_cost_minor === null) continue;
+    costs.set(`${m.location_id}|${m.variant_id}`, {
+      location_id: m.location_id,
+      variant_id: m.variant_id,
+      unit_cost_minor: m.unit_cost_minor,
+    });
+  }
+  if (costs.size === 0) return;
+  await tx.query(
+    `insert into inventory.receive_costs as rc (tenant_id, location_id, variant_id, unit_cost_minor, currency,
+       received_at, receipt_id, updated_at)
+     select $1, c.location_id, c.variant_id, c.unit_cost_minor, $2, $3, $4, $5
+     from jsonb_to_recordset($6::jsonb) as c(location_id uuid, variant_id uuid, unit_cost_minor bigint)
+     on conflict (tenant_id, location_id, variant_id) do update
+       set unit_cost_minor = excluded.unit_cost_minor, currency = excluded.currency,
+           received_at = excluded.received_at, receipt_id = excluded.receipt_id, updated_at = excluded.updated_at
+       where (excluded.received_at, excluded.receipt_id) > (rc.received_at, rc.receipt_id)`,
+    [
+      ctx.tenant.tenantId,
+      currency,
+      source.occurredAt,
+      source.id,
+      ctx.now,
+      JSON.stringify([...costs.values()]),
+    ],
+  );
+}
 
 /**
  * Call once per document per transaction (lock order is guaranteed within one statement).
@@ -149,6 +204,8 @@ export async function recordMovements(
   const inserted = Number(r.rows[0]?.inserted ?? 0);
   const balances = r.rows.map(toBalance);
   if (inserted === 0) return { inserted, balances, events: [] };
+  if (source.currency !== undefined)
+    await recordReceiveCosts(tx, ctx, source, source.currency, rows);
   const occurredAt = source.occurredAt.toISOString();
   const variantIds = [...new Set(rows.map((m) => m.variant_id))].sort();
   const events: OutboxEvent[] = [

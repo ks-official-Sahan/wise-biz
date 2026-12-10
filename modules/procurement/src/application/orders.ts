@@ -586,7 +586,7 @@ export async function receivePoCommand(
   const stock = await deps.stock.recordMovements(
     tx,
     ctx,
-    { type: "purchase_order_receipt", id: receiptId, occurredAt: ctx.now },
+    { type: "purchase_order_receipt", id: receiptId, occurredAt: ctx.now, currency: po.currency },
     incoming.map((l) => ({
       locationId: po.location_id,
       variantId: l.variantId,

@@ -959,6 +959,36 @@ describe("valuation", () => {
     ]);
   });
 
+  it("another module's receive document with a currency sets the receive cost", async () => {
+    const LOC6 = uuidv7();
+    locations.add(LOC6);
+    const v = await variant(false);
+    const po = { type: "purchase_order_receipt", occurredAt: new Date(), currency: "LKR" };
+    const line = {
+      locationId: LOC6,
+      variantId: v,
+      qty: "1",
+      reason: "receive",
+      sourceLine: 1,
+    } as const;
+    await inTx((tx) =>
+      recordMovements(tx, ctxFor(), { ...po, id: uuidv7() }, [
+        { ...line, unitCostMinor: 300 },
+        { ...line, sourceLine: 2, unitCostMinor: 310 },
+      ]),
+    );
+    // no currency: the document's costs cannot be compared, so the projection keeps the last known cost
+    await inTx((tx) =>
+      recordMovements(tx, ctxFor(), { type: "transfer_in", id: uuidv7(), occurredAt: new Date() }, [
+        { ...line, unitCostMinor: 999 },
+      ]),
+    );
+    // 3 x 310: within one document the last line wins
+    expect((await valuation(`locationId=${LOC6}`)).items).toEqual([
+      { locationId: LOC6, currency: "LKR", qty: "3", valueMinor: 930, variants: 1 },
+    ]);
+  });
+
   it("rounds a fractional line half away from zero", async () => {
     const LOC4 = uuidv7();
     locations.add(LOC4);
