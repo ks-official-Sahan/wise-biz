@@ -101,7 +101,8 @@ export async function commitSale(deps: CommitDeps, input: CommitInput): Promise<
       newId: deps.newId,
     });
     await tx.enqueue("complete_sale", command);
-    if (input.quoteId) {
+    // Only a quote the sale still holds lines of; a stale id from the caller redeems nothing.
+    if (input.quoteId && input.cart.some((l) => l.quoteId === input.quoteId)) {
       await tx.enqueue("redeem_quote", {
         quoteId: input.quoteId,
         saleId,

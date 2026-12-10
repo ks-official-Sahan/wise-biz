@@ -13,6 +13,7 @@ import {
   parseQueue,
 } from "../src/features/orders/model/orders.ts";
 import { commitSale } from "../src/features/tender/model/commit.ts";
+import { cartSlice } from "../src/state/slices.ts";
 
 import { ids, linesOf, setup } from "./support/pos-fixture.ts";
 
@@ -310,6 +311,33 @@ describe("redeeming a quote at tender", () => {
       lines: { detail?: Record<string, unknown> }[];
     };
     expect(complete.lines[0]?.detail).toEqual({ quoteId: q.id });
+  });
+
+  it("redeems nothing once every quoted line has left the cart", async () => {
+    const { db, model, store, deps } = await setup();
+    const q = {
+      id: uuidv7(),
+      currency: "USD",
+      lines: [{ variantId: ids.tea, qty: 2, unitPriceMinor: 450, name: "Green Tea" }],
+    };
+    await model.loadQuote(q);
+    store.dispatch(cartSlice.actions.lineRemoved(linesOf(store)[0]!.id));
+    await model.addVariant(ids.tea, "1");
+    // The quote is released with its last line, so another quote can load into this sale.
+    expect(store.getState().cart.quoteId).toBeNull();
+    const pricing = model.pricing()!;
+    await commitSale(deps, {
+      pricing,
+      cart: linesOf(store),
+      tenders: [{ id: uuidv7(), kind: "cash", amountMinor: pricing.priced!.payableMinor }],
+      customerId: null,
+      approvals: [],
+      quoteId: q.id, // a stale id from the caller must not redeem a quote the sale no longer holds
+    });
+    const types = (await db.all<{ type: string }>("SELECT type FROM device_outbox")).map(
+      (r) => r.type,
+    );
+    expect(types).not.toContain("redeem_quote");
   });
 
   it("queues no redeem for an ordinary sale", async () => {

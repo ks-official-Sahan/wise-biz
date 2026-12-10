@@ -198,6 +198,12 @@ export const cartSlice = createSlice({
     },
     lineRemoved(state, a: PayloadAction<string>) {
       cartAdapter.removeOne(state, a.payload);
+      // The quote leaves with its last line: the sale no longer redeems it, and another quote may load.
+      if (
+        state.quoteId !== null &&
+        !Object.values(state.entities).some((l) => l.quoteId === state.quoteId)
+      )
+        state.quoteId = null;
     },
     customerSet(state, a: PayloadAction<string | null>) {
       state.customerId = a.payload;
