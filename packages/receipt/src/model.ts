@@ -10,6 +10,15 @@ export interface ReceiptLine {
   readonly note?: string | undefined;
 }
 
+/** One block of a console receipt template. The order of the list is the order on the paper. */
+export interface ReceiptBlock {
+  readonly type:
+    "logo" | "business" | "sale-info" | "lines" | "totals" | "payments" | "text" | "qr" | "barcode";
+  /** Free text for a `text` block. */
+  readonly text?: string | undefined;
+  readonly align?: "left" | "center" | "right" | undefined;
+}
+
 export interface ReceiptDoc {
   readonly currency: string;
   readonly locale: string;
@@ -39,6 +48,10 @@ export interface ReceiptDoc {
   readonly footer?: readonly string[] | undefined;
   /** Digital receipt shortlink: printed as a QR and as text. */
   readonly qrUrl?: string | undefined;
+  /** Printed as Code128 by a `barcode` block, e.g. the sale number the returns screen looks up. */
+  readonly barcode?: string | undefined;
+  /** The template's block order; absent prints the fixed layout. The footer always closes the receipt. */
+  readonly blocks?: readonly ReceiptBlock[] | undefined;
   /** Opens the cash drawer after printing (a cash tender). */
   readonly openDrawer?: boolean | undefined;
 }

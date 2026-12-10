@@ -313,6 +313,7 @@ export function SellScreen({
                             name: storeName,
                             invoicePrefix: layout.invoicePrefix,
                             ...(layout.footer === undefined ? {} : { footer: layout.footer }),
+                            ...(layout.blocks === undefined ? {} : { blocks: layout.blocks }),
                           },
                           ...(RECEIPT_BASE === undefined ? {} : { receiptBaseUrl: RECEIPT_BASE }),
                           locale,

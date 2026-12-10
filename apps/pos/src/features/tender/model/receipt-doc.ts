@@ -14,6 +14,8 @@ export interface StoreInfo {
   readonly footer?: readonly string[];
   /** From the console's receipt template; leads the receipt number. */
   readonly invoicePrefix?: string;
+  /** The template's block order; absent prints the fixed layout. */
+  readonly blocks?: ReceiptDoc["blocks"];
 }
 
 const LABEL: Record<TenderEntry["kind"], string> = {
@@ -81,6 +83,9 @@ export function buildReceiptDoc(o: {
     changeMinor: change,
     ...(o.note === null || o.note === undefined ? {} : { note: o.note }),
     ...(o.store.footer === undefined ? {} : { footer: o.store.footer }),
+    ...(o.store.blocks === undefined ? {} : { blocks: o.store.blocks }),
+    // The returns screen finds a sale by this number.
+    barcode: String(o.sale.saleNo).padStart(6, "0"),
     ...(o.receiptBaseUrl === undefined
       ? {}
       : { qrUrl: `${o.receiptBaseUrl}${receiptCode(o.sale.saleId)}` }),

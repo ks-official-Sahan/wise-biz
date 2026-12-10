@@ -160,6 +160,40 @@ describe("ESC/POS", () => {
     expect(q.slice(at + 3, at + 6)).toEqual([97, 98, 99]);
   });
 
+  it("prints the template's blocks in its order, with its text, the footer last", () => {
+    const t = view(
+      encodeEscPos({
+        ...doc,
+        blocks: [
+          { type: "totals" },
+          { type: "text", text: "Wifi: guest", align: "center" },
+          { type: "lines" },
+          { type: "business" },
+        ],
+      }),
+    );
+    const at = (s: string) => t.indexOf(s);
+    expect(at("TOTAL")).toBeGreaterThan(-1);
+    expect(at("TOTAL")).toBeLessThan(at("Wifi: guest"));
+    expect(at("Wifi: guest")).toBeLessThan(at("Green Tea"));
+    expect(at("Green Tea")).toBeLessThan(at("Cafe Wise"));
+    expect(at("Cafe Wise")).toBeLessThan(at("No returns without receipt"));
+    // Blocks the template leaves out are not printed.
+    expect(t).not.toContain("Receipt 000123");
+    expect(t).not.toContain("Cash");
+    expect(t).not.toContain("abc123");
+  });
+
+  it("prints a Code128 barcode block only when the receipt has a barcode", () => {
+    const code128 = [0x1d, 0x6b, 73, 8, 0x7b, 0x42, ...Buffer.from("000123")];
+    const has = (b: Uint8Array) => Buffer.from(b).includes(Buffer.from(code128));
+    expect(has(encodeEscPos({ ...doc, barcode: "000123", blocks: [{ type: "barcode" }] }))).toBe(
+      true,
+    );
+    expect(has(encodeEscPos({ ...doc, blocks: [{ type: "barcode" }] }))).toBe(false);
+    expect(has(encodeEscPos({ ...doc, barcode: "000123" }))).toBe(false);
+  });
+
   it("is deterministic", () => {
     expect(encodeEscPos(doc, { timeZone: "UTC" })).toEqual(encodeEscPos(doc, { timeZone: "UTC" }));
   });

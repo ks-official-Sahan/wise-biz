@@ -1,6 +1,6 @@
 import { formatDateTime, formatMinor } from "./model.ts";
 
-import type { ReceiptDoc } from "./model.ts";
+import type { ReceiptBlock, ReceiptDoc } from "./model.ts";
 
 const ESC = 0x1b;
 const GS = 0x1d;
@@ -199,7 +199,12 @@ export function encodeEscPos(doc: ReceiptDoc, options: EscPosOptions = {}): Uint
   const text = (s: string) => {
     out.push(...toBytes(s, codePage), LF);
   };
-  const align = (a: 0 | 1 | 2) => out.push(ESC, 0x61, a);
+  // Alignment is a printer mode: track it so blocks only send it when it changes.
+  let current = -1;
+  const align = (a: 0 | 1 | 2) => {
+    current = a;
+    out.push(ESC, 0x61, a);
+  };
   const bold = (on: boolean) => out.push(ESC, 0x45, on ? 1 : 0);
   const size = (big: boolean) => out.push(GS, 0x21, big ? 0x11 : 0x00);
   const rule = (ch = "-") => {
@@ -207,66 +212,116 @@ export function encodeEscPos(doc: ReceiptDoc, options: EscPosOptions = {}): Uint
   };
   const money = (m: number) => formatMinor(m, doc.currency, doc.locale);
 
-  if (options.logo !== undefined) {
-    align(1);
-    out.push(...options.logo, LF);
-  }
-  align(1);
-  bold(true);
-  for (const l of wrap(doc.store.name, cols)) text(l);
-  bold(false);
-  for (const l of doc.store.address ?? []) for (const w of wrap(l, cols)) text(w);
-  for (const t of doc.store.taxIds ?? []) text(t);
-  for (const h of doc.header ?? []) for (const w of wrap(h, cols)) text(w);
-  align(0);
-  rule();
-  text(doc.number);
-  text(formatDateTime(doc.at, doc.locale, options.timeZone));
-  if (doc.operator !== undefined) text(`Served by ${doc.operator}`);
-  rule();
+  const setAlign = (a: ReceiptBlock["align"], fallback: 0 | 1 | 2) => {
+    const v = a === "left" ? 0 : a === "center" ? 1 : a === "right" ? 2 : fallback;
+    if (v !== current) align(v);
+  };
 
-  for (const line of doc.lines) {
-    const detail = `${line.qty} x ${money(line.unitMinor)}`;
-    for (const r of row(line.name, money(line.totalMinor), cols)) text(r);
-    text(`  ${detail}`);
-    if (line.discountMinor !== undefined && line.discountMinor > 0) {
-      for (const r of row("  Discount", `-${money(line.discountMinor)}`, cols)) text(r);
-    }
-    if (line.note !== undefined) for (const w of wrap(line.note, cols - 2)) text(`  ${w}`);
-  }
-  rule();
-  for (const r of row("Subtotal", money(doc.subtotalMinor), cols)) text(r);
-  if (doc.discountMinor > 0)
-    for (const r of row("Discounts", `-${money(doc.discountMinor)}`, cols)) text(r);
-  if (doc.feeMinor !== undefined && doc.feeMinor > 0)
-    for (const r of row("Fees", money(doc.feeMinor), cols)) text(r);
-  for (const t of doc.taxes) for (const r of row(t.name, money(t.amountMinor), cols)) text(r);
-  if (doc.roundingMinor !== undefined && doc.roundingMinor !== 0) {
-    for (const r of row("Rounding", money(doc.roundingMinor), cols)) text(r);
-  }
-  bold(true);
-  size(true);
-  // Double width halves the columns.
-  for (const r of row("TOTAL", money(doc.totalMinor), Math.floor(cols / 2))) text(r);
-  size(false);
-  bold(false);
-  rule();
-  for (const t of doc.tenders) for (const r of row(t.label, money(t.amountMinor), cols)) text(r);
-  if (doc.changeMinor > 0) {
-    bold(true);
-    for (const r of row("Change", money(doc.changeMinor), cols)) text(r);
-    bold(false);
-  }
-  if (doc.loyalty !== undefined) text(`Loyalty balance: ${doc.loyalty.balance}`);
-  if (doc.note !== undefined) {
-    rule();
-    for (const w of wrap(doc.note, cols)) text(w);
-  }
-  align(1);
-  for (const f of doc.footer ?? []) for (const w of wrap(f, cols)) text(w);
-  if (doc.qrUrl !== undefined) {
-    out.push(LF, ...qrCode(doc.qrUrl), LF);
-    for (const w of wrap(doc.qrUrl, cols)) text(w);
+  const print: Record<ReceiptBlock["type"], (b: ReceiptBlock) => void> = {
+    logo: (b) => {
+      if (options.logo === undefined) return;
+      setAlign(b.align, 1);
+      out.push(...options.logo, LF);
+    },
+    business: (b) => {
+      align(b.align === "left" ? 0 : b.align === "right" ? 2 : 1);
+      bold(true);
+      for (const l of wrap(doc.store.name, cols)) text(l);
+      bold(false);
+      for (const l of doc.store.address ?? []) for (const w of wrap(l, cols)) text(w);
+      for (const t of doc.store.taxIds ?? []) text(t);
+      for (const h of doc.header ?? []) for (const w of wrap(h, cols)) text(w);
+      align(0);
+    },
+    "sale-info": () => {
+      setAlign(undefined, 0);
+      rule();
+      text(doc.number);
+      text(formatDateTime(doc.at, doc.locale, options.timeZone));
+      if (doc.operator !== undefined) text(`Served by ${doc.operator}`);
+    },
+    lines: () => {
+      setAlign(undefined, 0);
+      rule();
+      for (const line of doc.lines) {
+        const detail = `${line.qty} x ${money(line.unitMinor)}`;
+        for (const r of row(line.name, money(line.totalMinor), cols)) text(r);
+        text(`  ${detail}`);
+        if (line.discountMinor !== undefined && line.discountMinor > 0) {
+          for (const r of row("  Discount", `-${money(line.discountMinor)}`, cols)) text(r);
+        }
+        if (line.note !== undefined) for (const w of wrap(line.note, cols - 2)) text(`  ${w}`);
+      }
+      rule();
+    },
+    totals: () => {
+      setAlign(undefined, 0);
+      for (const r of row("Subtotal", money(doc.subtotalMinor), cols)) text(r);
+      if (doc.discountMinor > 0)
+        for (const r of row("Discounts", `-${money(doc.discountMinor)}`, cols)) text(r);
+      if (doc.feeMinor !== undefined && doc.feeMinor > 0)
+        for (const r of row("Fees", money(doc.feeMinor), cols)) text(r);
+      for (const t of doc.taxes) for (const r of row(t.name, money(t.amountMinor), cols)) text(r);
+      if (doc.roundingMinor !== undefined && doc.roundingMinor !== 0) {
+        for (const r of row("Rounding", money(doc.roundingMinor), cols)) text(r);
+      }
+      bold(true);
+      size(true);
+      // Double width halves the columns.
+      for (const r of row("TOTAL", money(doc.totalMinor), Math.floor(cols / 2))) text(r);
+      size(false);
+      bold(false);
+      rule();
+    },
+    payments: () => {
+      setAlign(undefined, 0);
+      for (const t of doc.tenders)
+        for (const r of row(t.label, money(t.amountMinor), cols)) text(r);
+      if (doc.changeMinor > 0) {
+        bold(true);
+        for (const r of row("Change", money(doc.changeMinor), cols)) text(r);
+        bold(false);
+      }
+      if (doc.loyalty !== undefined) text(`Loyalty balance: ${doc.loyalty.balance}`);
+      if (doc.note !== undefined) {
+        rule();
+        for (const w of wrap(doc.note, cols)) text(w);
+      }
+    },
+    text: (b) => {
+      if (b.text === undefined || b.text.trim() === "") return;
+      setAlign(b.align, 0);
+      for (const w of wrap(b.text, cols)) text(w);
+    },
+    qr: (b) => {
+      if (doc.qrUrl === undefined) return;
+      setAlign(b.align, 1);
+      out.push(LF, ...qrCode(doc.qrUrl), LF);
+      for (const w of wrap(doc.qrUrl, cols)) text(w);
+    },
+    barcode: (b) => {
+      const data = doc.barcode === undefined ? [] : toBytes(doc.barcode, 0);
+      if (data.length === 0 || data.length > 40) return;
+      setAlign(b.align, 1);
+      // Height 80 dots, module width 2, human-readable digits below, then Code128 subset B (GS k 73).
+      out.push(GS, 0x68, 80, GS, 0x77, 2, GS, 0x48, 2);
+      out.push(GS, 0x6b, 73, data.length + 2, 0x7b, 0x42, ...data, LF);
+    },
+  };
+  const footer = () => {
+    setAlign(undefined, 1);
+    for (const f of doc.footer ?? []) for (const w of wrap(f, cols)) text(w);
+  };
+
+  if (doc.blocks === undefined) {
+    // The fixed layout, byte for byte what receipts printed before templates.
+    for (const type of ["logo", "business", "sale-info", "lines", "totals", "payments"] as const)
+      print[type]({ type });
+    footer();
+    print.qr({ type: "qr" });
+  } else {
+    for (const b of doc.blocks) print[b.type](b);
+    footer();
   }
   out.push(...Array<number>(options.feed ?? 4).fill(LF));
   if (options.cut ?? true) out.push(GS, 0x56, 0x42, 0x00);

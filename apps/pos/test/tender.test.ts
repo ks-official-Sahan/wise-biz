@@ -276,6 +276,17 @@ describe("receipt of a sale", () => {
         locale: "en-US",
       }).number,
     ).toBe("Receipt INV-000001");
+    const blocks = [{ type: "lines" }, { type: "totals" }, { type: "barcode" }] as const;
+    expect(
+      buildReceiptDoc({
+        sale,
+        pricing,
+        cart,
+        tenders,
+        store: { name: "Wise Shop", blocks },
+        locale: "en-US",
+      }),
+    ).toMatchObject({ blocks, barcode: "000001" });
     expect(() =>
       buildReceiptDoc({
         sale,

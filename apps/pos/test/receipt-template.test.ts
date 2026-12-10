@@ -38,4 +38,19 @@ describe("receipt template on the terminal", () => {
       invoicePrefix: "INV-",
     });
   });
+
+  it("prints the template's blocks in order, dropping ones this till does not know", () => {
+    const blocks = [
+      { type: "lines" },
+      { type: "text", text: "Wifi: guest", align: "center" },
+      { type: "hologram" },
+      { type: "totals", align: "sideways" },
+      "junk",
+    ];
+    expect(pickReceiptTemplate([row(null, { blocks })], "b1").blocks).toEqual([
+      { type: "lines" },
+      { type: "text", text: "Wifi: guest", align: "center" },
+      { type: "totals" },
+    ]);
+  });
 });

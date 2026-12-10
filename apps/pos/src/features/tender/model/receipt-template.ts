@@ -1,11 +1,44 @@
+import type { ReceiptBlock } from "@wise-biz/receipt";
 import type { Queryable } from "@wise-biz/sync";
 
-/** What the till applies from the console's receipt template; block layout stays the fixed one for now. */
+/** What the till applies from the console's receipt template. */
 export interface ReceiptLayout {
   readonly width: 58 | 80;
   readonly invoicePrefix: string;
   readonly footer?: readonly string[];
+  /** Paper order; absent prints the fixed layout. */
+  readonly blocks?: readonly ReceiptBlock[];
 }
+
+const TYPES = new Set<string>([
+  "logo",
+  "business",
+  "sale-info",
+  "lines",
+  "totals",
+  "payments",
+  "text",
+  "qr",
+  "barcode",
+] satisfies ReceiptBlock["type"][]);
+const ALIGNS = new Set<unknown>(["left", "center", "right"]);
+
+/** Keeps the blocks this till can print; a newer console's unknown block is skipped, not fatal. */
+const blocksOf = (raw: unknown): ReceiptBlock[] => {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((b: unknown) => {
+    if (typeof b !== "object" || b === null) return [];
+    const { type, text, align } = b as Record<string, unknown>;
+    if (typeof type !== "string" || !TYPES.has(type)) return [];
+    return [
+      {
+        type: type as ReceiptBlock["type"],
+        ...(typeof text === "string" ? { text: text.slice(0, 200) } : {}),
+        ...(ALIGNS.has(align) ? { align: align as NonNullable<ReceiptBlock["align"]> } : {}),
+      },
+    ];
+  });
+};
 
 const PLAIN: ReceiptLayout = { width: 80, invoicePrefix: "" };
 
@@ -14,6 +47,7 @@ interface Synced {
   readonly paper: "58" | "80";
   readonly invoicePrefix: string;
   readonly footerText: string;
+  readonly blocks: ReceiptBlock[];
 }
 
 const parse = (payload: string): Synced | undefined => {
@@ -27,6 +61,7 @@ const parse = (payload: string): Synced | undefined => {
       paper: p.paper,
       invoicePrefix: p.invoicePrefix,
       footerText: p.footerText,
+      blocks: blocksOf(p.blocks),
     };
   } catch {
     return undefined;
@@ -46,6 +81,7 @@ export function pickReceiptTemplate(payloads: readonly string[], branchId: strin
     width: t.paper === "58" ? 58 : 80,
     invoicePrefix: t.invoicePrefix,
     ...(footer.length === 0 ? {} : { footer }),
+    ...(t.blocks.length === 0 ? {} : { blocks: t.blocks }),
   };
 }
 
