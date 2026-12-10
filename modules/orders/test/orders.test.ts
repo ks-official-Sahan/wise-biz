@@ -432,9 +432,12 @@ describe("layaway", () => {
       amountMinor: 1466,
       method: "cash",
     });
+    // The view says what a cancel would refund, so the console knows when it needs orders:refund.
+    expect((await call(app, "GET", `/orders/${r.body.id}`)).body.cancelRefundMinor).toBe(2016);
     const before = await balance(h, T1, VARIANT_A);
     const c = await call(app, "POST", `/orders/${r.body.id}/cancel`, none);
     // paid 2566, fee 550 -> refund 2016, kept 550.
+    expect(c.body.cancelRefundMinor).toBe(0);
     expect(c.body.status).toBe("cancelled");
     expect(c.body.payments.at(-1)).toMatchObject({ kind: "refund", amountMinor: -2016 });
     expect(c.body.paidMinor).toBe(550);

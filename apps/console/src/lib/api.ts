@@ -26,6 +26,17 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * True when the server definitely refused the request (a 4xx, not applied), also when an action helper wrapped the
+ * ApiError as `cause`. A retry after a refusal needs a fresh idempotency key, or the server replays the refusal.
+ */
+export function isRefusal(err: unknown): boolean {
+  for (let e: unknown = err, depth = 0; e instanceof Error && depth < 3; e = e.cause, depth += 1) {
+    if (e instanceof ApiError) return e.status >= 400 && e.status < 500;
+  }
+  return false;
+}
+
 type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
 export interface RequestOptions {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { ApiError } from "./api.ts";
+import { ApiError, isRefusal } from "./api.ts";
 import {
   buildAmount,
   buildConvert,
@@ -25,11 +25,12 @@ const ID = "0190a000-0000-7000-8000-000000000001";
 const ID2 = "0190a000-0000-7000-8000-000000000002";
 const ADDR = "0190a000-0000-7000-8000-0000000000ad";
 
-const order = (status: Parameters<typeof orderActions>[0]["status"], paid = 0, total = 1000) => ({
-  status,
-  paidMinor: paid,
-  totalMinor: total,
-});
+const order = (
+  status: Parameters<typeof orderActions>[0]["status"],
+  paid = 0,
+  total = 1000,
+  refund = paid,
+) => ({ status, paidMinor: paid, totalMinor: total, cancelRefundMinor: refund });
 
 const ALL = new Set(["orders:read", "orders:write", "orders:fulfil", "orders:refund"]);
 const WRITE_ONLY = new Set(["orders:read", "orders:write"]);
@@ -88,6 +89,11 @@ describe("order actions by permission", () => {
     expect(orderActionsFor(order("confirmed", 0), WRITE_ONLY).cancel).toBe(true);
     expect(orderActionsFor(order("confirmed", 300), WRITE_ONLY).cancel).toBe(false);
     expect(orderActionsFor(order("confirmed", 300), ALL).cancel).toBe(true);
+  });
+
+  it("shows cancel without orders:refund when the layaway fee keeps everything paid", () => {
+    expect(orderActionsFor(order("confirmed", 100, 1000, 0), WRITE_ONLY).cancel).toBe(true);
+    expect(orderActionsFor(order("confirmed", 300, 1000, 200), WRITE_ONLY).cancel).toBe(false);
   });
 
   it("hides every write action from a read-only caller", () => {
@@ -391,6 +397,17 @@ describe("attempt keys after a failure", () => {
     let done = 0;
     settleKey({ done: () => (done += 1) }, new ApiError({ status: 409, detail: "x" }));
     expect(done).toBe(1);
+  });
+
+  it("sees a refusal wrapped by an action helper", () => {
+    let done = 0;
+    const wrapped = new Error("x", { cause: new ApiError({ status: 409, detail: "x" }) });
+    settleKey({ done: () => (done += 1) }, wrapped);
+    expect(done).toBe(1);
+    expect(isRefusal(wrapped)).toBe(true);
+    expect(isRefusal(new Error("x", { cause: new ApiError({ status: 502, detail: "x" }) }))).toBe(
+      false,
+    );
   });
 
   it("keeps the key after a lost answer, so a retry replays", () => {

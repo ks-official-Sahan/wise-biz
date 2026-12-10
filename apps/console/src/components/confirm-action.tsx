@@ -2,6 +2,7 @@
 
 import { useRef, useState } from "react";
 
+import { isRefusal } from "@/lib/api.ts";
 import { newId } from "@/lib/pricing.ts";
 import { actionErrorText } from "@/lib/procurement.ts";
 
@@ -11,7 +12,8 @@ import type { ReactNode } from "react";
 
 /**
  * A confirmation before an action that cannot be taken back (send, cancel, close, archive). `run` receives one
- * idempotency key per open dialog, so a retry after a lost response replays instead of applying twice.
+ * idempotency key per attempt: a retry after a lost response replays instead of applying twice, and a retry after a
+ * definite refusal (4xx) gets a fresh key so the server does not replay the refusal.
  */
 export function ConfirmAction({
   title,
@@ -30,7 +32,7 @@ export function ConfirmAction({
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [key] = useState(() => newId());
+  const key = useRef<string | null>(null);
   const inFlight = useRef(false);
 
   async function go(): Promise<void> {
@@ -40,9 +42,11 @@ export function ConfirmAction({
     setBusy(true);
     setError(null);
     try {
-      await run(key);
+      key.current ??= newId();
+      await run(key.current);
       onClose();
     } catch (err) {
+      if (isRefusal(err)) key.current = null;
       setError(actionErrorText(err, "Could not do this. Try again."));
     } finally {
       inFlight.current = false;

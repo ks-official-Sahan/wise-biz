@@ -2,7 +2,7 @@
 
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 
-import { ApiError, api } from "./api.ts";
+import { ApiError, api, isRefusal } from "./api.ts";
 import { mayShow } from "./permissions.ts";
 import { formatPrice, parsePrice } from "./pricing.ts";
 import { checkQty } from "./procurement.ts";
@@ -67,6 +67,8 @@ export interface Order {
   readonly taxMinor: number;
   readonly totalMinor: number;
   readonly paidMinor: number;
+  /** What cancelling now would refund (0 when closed, unpaid, or the layaway fee keeps it all). */
+  readonly cancelRefundMinor: number;
   readonly holdExpiresAt: string | null;
   readonly notes: string;
   readonly version: number;
@@ -268,10 +270,10 @@ export function orderActions(o: Pick<Order, "status" | "paidMinor" | "totalMinor
 
 /**
  * Actions the caller may see. Unknown permissions (undefined) show the control: the server answers 404 to a caller
- * without the grant. Cancelling an order that holds money also needs orders:refund (the API refunds it).
+ * without the grant. A cancel that would refund money also needs orders:refund (the API refunds it).
  */
 export function orderActionsFor(
-  o: Pick<Order, "status" | "paidMinor" | "totalMinor">,
+  o: Pick<Order, "status" | "paidMinor" | "totalMinor" | "cancelRefundMinor">,
   held: ReadonlySet<string> | undefined,
 ): OrderActions {
   const a = orderActions(o);
@@ -280,7 +282,7 @@ export function orderActionsFor(
     confirm: a.confirm && write,
     advance: mayShow(held, "orders:fulfil") ? a.advance : null,
     complete: a.complete && mayShow(held, "orders:fulfil"),
-    cancel: a.cancel && write && (o.paidMinor === 0 || mayShow(held, "orders:refund")),
+    cancel: a.cancel && write && (o.cancelRefundMinor === 0 || mayShow(held, "orders:refund")),
     pay: a.pay && write,
   };
 }
@@ -616,7 +618,7 @@ export function orderErrorText(err: unknown, fallback: string): string {
  * A lost answer (no response, 5xx) keeps the key, so a retry replays instead of applying twice.
  */
 export function settleKey(keyFor: { readonly done: () => void }, err: unknown): void {
-  if (err instanceof ApiError && err.status < 500) keyFor.done();
+  if (isRefusal(err)) keyFor.done();
 }
 
 /** One action POST behind a confirm dialog: a refusal's own sentence reaches the dialog's error line. */

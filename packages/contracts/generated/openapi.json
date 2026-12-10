@@ -3822,6 +3822,9 @@
           "branchId": {
             "type": "string"
           },
+          "cancelRefundMinor": {
+            "type": "integer"
+          },
           "channel": {
             "enum": ["counter", "phone", "storefront"],
             "type": "string"
@@ -4010,6 +4013,7 @@
           "taxMinor",
           "totalMinor",
           "paidMinor",
+          "cancelRefundMinor",
           "holdExpiresAt",
           "notes",
           "version",

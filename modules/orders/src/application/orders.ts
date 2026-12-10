@@ -107,6 +107,8 @@ export interface OrderView {
   taxMinor: number;
   totalMinor: number;
   paidMinor: number;
+  /** What cancelling now would refund (a layaway keeps its fee); 0 once closed. Cancel needs orders:refund when > 0. */
+  cancelRefundMinor: number;
   holdExpiresAt: string | null;
   notes: string;
   version: number;
@@ -157,6 +159,11 @@ async function views(
   const ids = rows.map((r) => r.id);
   const lines = await loadLines(tx, tenantId, "order", ids);
   const { pay, sched } = await related(tx, tenantId, ids);
+  const open = (r: OrderRow) => canTransition(r.status, "cancelled");
+  // One settings read, and only when a paid open layaway needs its fee.
+  const feeBps = rows.some((r) => r.kind === "layaway" && open(r) && Number(r.paid_minor) > 0)
+    ? (await getSettings(tx, tenantId)).layawayCancelFeeBps
+    : 0;
   return rows.map((r) => ({
     id: r.id,
     orderNo: Number(r.order_no),
@@ -177,6 +184,14 @@ async function views(
     taxMinor: Number(r.tax_minor),
     totalMinor: Number(r.total_minor),
     paidMinor: Number(r.paid_minor),
+    cancelRefundMinor: open(r)
+      ? refundOnCancel({
+          kind: r.kind,
+          totalMinor: Number(r.total_minor),
+          paidMinor: Number(r.paid_minor),
+          feeBps,
+        })
+      : 0,
     holdExpiresAt: iso(r.hold_expires_at),
     notes: r.notes,
     version: r.version,

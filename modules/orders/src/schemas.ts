@@ -216,6 +216,7 @@ export const OrderSchema = z
     taxMinor: z.number().int(),
     totalMinor: z.number().int(),
     paidMinor: z.number().int(),
+    cancelRefundMinor: z.number().int(),
     holdExpiresAt: z.string().nullable(),
     notes: z.string(),
     version: z.number().int(),
