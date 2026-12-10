@@ -16,6 +16,7 @@ export const ThemePublishedV1 = defineEvent(
   }),
 );
 
+/** `template` is additive (older events lack it): terminals print with it, so it rides in full. */
 export const ReceiptTemplateChangedV1 = defineEvent(
   "theming.receipt_template.changed",
   1,
@@ -23,6 +24,14 @@ export const ReceiptTemplateChangedV1 = defineEvent(
     templateId: z.string(),
     branchId: z.string().nullable(),
     version: z.number().int().min(1),
+    template: z
+      .object({
+        paper: z.enum(["58", "80"]),
+        invoicePrefix: z.string(),
+        footerText: z.string(),
+        blocks: z.array(z.record(z.string(), z.unknown())),
+      })
+      .optional(),
   }),
 );
 

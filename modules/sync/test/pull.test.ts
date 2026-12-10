@@ -270,6 +270,48 @@ describe("changesOf", () => {
     expect(() =>
       changesOf(event("theming.theme.published", { themeId: "t1", version: 4, name: "Teal" })),
     ).toThrow();
+    // Receipt templates: one row per branch override, the business default under "default".
+    const template = { paper: "58", invoicePrefix: "INV-", footerText: "Thanks", blocks: [] };
+    expect(
+      changesOf(
+        event("theming.receipt_template.changed", {
+          templateId: "rt1",
+          branchId: null,
+          version: 3,
+          template,
+        }),
+      ).rows,
+    ).toEqual([
+      {
+        dataset: "receipt_template",
+        scopeKey: "all",
+        entity: "receipt_template",
+        entityId: "default",
+        op: "upsert",
+        version: 3,
+        payload: { templateId: "rt1", branchId: null, version: 3, ...template },
+      },
+    ]);
+    expect(
+      changesOf(
+        event("theming.receipt_template.changed", {
+          templateId: "rt2",
+          branchId: "b1",
+          version: 1,
+          template,
+        }),
+      ).rows[0],
+    ).toMatchObject({ entityId: "b1" });
+    // Events from before the template rode along carry nothing to print with.
+    expect(
+      changesOf(
+        event("theming.receipt_template.changed", {
+          templateId: "rt1",
+          branchId: null,
+          version: 2,
+        }),
+      ).rows,
+    ).toEqual([]);
     expect(changesOf(event("identity.user.created", {})).rows).toEqual([]);
     expect(() => changesOf(event("catalog.variant.upserted", {}))).toThrow("lacks");
     expect(() => changesOf({ nope: true })).toThrow();
@@ -598,6 +640,7 @@ describe("realtime hints", () => {
       `l:${LOC}:stock_branch`,
       "all:loyalty",
       "all:theme",
+      "all:receipt_template",
     ]);
     expect(verifyTicket(SECRET, body.token, 1_000_000)).toMatchObject({
       tid: T,

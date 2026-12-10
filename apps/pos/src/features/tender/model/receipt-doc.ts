@@ -12,6 +12,8 @@ export interface StoreInfo {
   readonly taxIds?: readonly string[];
   readonly header?: readonly string[];
   readonly footer?: readonly string[];
+  /** From the console's receipt template; leads the receipt number. */
+  readonly invoicePrefix?: string;
 }
 
 const LABEL: Record<TenderEntry["kind"], string> = {
@@ -42,7 +44,7 @@ export function buildReceiptDoc(o: {
   return {
     currency: priced.currency,
     locale: o.locale,
-    number: `Receipt ${String(o.sale.saleNo).padStart(6, "0")}`,
+    number: `Receipt ${o.store.invoicePrefix ?? ""}${String(o.sale.saleNo).padStart(6, "0")}`,
     at: new Date(o.sale.completedAt).toISOString(),
     ...(o.operatorName === undefined ? {} : { operator: o.operatorName }),
     store: {

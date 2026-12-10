@@ -332,6 +332,12 @@ export async function saveTemplateCommand(
         templateId: after.id,
         branchId: after.branchId,
         version: after.version,
+        template: {
+          paper: after.paper,
+          invoicePrefix: after.invoicePrefix,
+          footerText: after.footerText,
+          blocks: after.blocks,
+        },
       }),
     ],
   };

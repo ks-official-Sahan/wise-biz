@@ -23,6 +23,7 @@ import { unavailableOverridePort } from "../overrides/port.ts";
 import { commitSale, loadLocations } from "../tender/model/commit.ts";
 import { receiptJob } from "../tender/model/drawer.ts";
 import { buildReceiptDoc } from "../tender/model/receipt-doc.ts";
+import { loadReceiptTemplate } from "../tender/model/receipt-template.ts";
 import { createTenderSession } from "../tender/model/session.ts";
 import { TenderSheet } from "../tender/ui/TenderSheet.tsx";
 
@@ -265,8 +266,8 @@ export function SellScreen({
     const { customerId, approvals, note, quoteId } = st.cart;
     const operator = st.session.operator?.userId ?? "";
     const saleId = uuidv7();
-    loadLocations(deps.db)
-      .then((locations) => {
+    Promise.all([loadLocations(deps.db), loadReceiptTemplate(deps.db, deps.branchId)])
+      .then(([locations, layout]) => {
         if (!locations.ready) {
           say(
             "This branch has no stock location yet. Wait for the first sync to finish.",
@@ -308,12 +309,16 @@ export function SellScreen({
                           pricing,
                           cart: lines,
                           tenders,
-                          store: { name: storeName },
+                          store: {
+                            name: storeName,
+                            invoicePrefix: layout.invoicePrefix,
+                            ...(layout.footer === undefined ? {} : { footer: layout.footer }),
+                          },
                           ...(RECEIPT_BASE === undefined ? {} : { receiptBaseUrl: RECEIPT_BASE }),
                           locale,
                           note,
                         }),
-                        { width: 80 },
+                        { width: layout.width },
                       ),
                       tenders,
                     ),

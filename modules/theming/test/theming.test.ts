@@ -304,6 +304,22 @@ describe("receipt templates", () => {
     expect(base.templates).toHaveLength(1);
   });
 
+  it("carries the saved template in its changed event, so terminals can print with it", async () => {
+    const rows = await asOwner(
+      T1,
+      `select (payload->'data'->'template')::text as v from infra.outbox
+        where type = 'theming.receipt_template.changed'
+          and payload->'data'->>'branchId' is null
+        order by created_at desc limit 1`,
+    );
+    expect(JSON.parse(rows[0]?.v ?? "null")).toEqual({
+      paper: "58",
+      invoicePrefix: "INV-",
+      footerText: "Open daily",
+      blocks,
+    });
+  });
+
   it("insists on the items and totals blocks and a clean invoice prefix", async () => {
     const app = appFor(T1, "writer");
     expect(

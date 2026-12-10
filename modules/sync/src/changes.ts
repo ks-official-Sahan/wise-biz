@@ -163,6 +163,34 @@ export function changesOf(payload: unknown): { tenantId: string; rows: ChangeRow
           ),
         ];
       }
+      case "theming.receipt_template.changed": {
+        const x = z
+          .object({
+            templateId: str,
+            branchId: str.nullable(),
+            version: z.number().int().min(1),
+            template: z
+              .object({
+                paper: z.enum(["58", "80"]),
+                invoicePrefix: z.string(),
+                footerText: z.string(),
+                blocks: z.array(z.record(z.string(), z.unknown())),
+              })
+              .optional(),
+          })
+          .parse(d);
+        // Events from before the template rode along: nothing to print with, the next save sends it.
+        if (x.template === undefined) return [];
+        return [
+          upsert(
+            "receipt_template",
+            "receipt_template",
+            x.branchId ?? "default",
+            { templateId: x.templateId, branchId: x.branchId, version: x.version, ...x.template },
+            x.version,
+          ),
+        ];
+      }
       case "loyalty.points.earned":
       case "loyalty.points.redeemed":
       case "loyalty.points.reversed":
@@ -264,6 +292,7 @@ const EVENTS = [
   "loyalty.tier.changed@v1",
   "loyalty.redemption.flagged@v1",
   "theming.theme.published@v1",
+  "theming.receipt_template.changed@v1",
 ] as const;
 
 /**

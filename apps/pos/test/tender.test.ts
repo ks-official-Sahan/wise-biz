@@ -265,6 +265,17 @@ describe("receipt of a sale", () => {
     expect(doc.qrUrl?.length).toBe("https://r.example.com/r/".length + 10);
     expect(doc.taxes[0]).toMatchObject({ name: "VAT 10%" });
     expect(encodeEscPos(doc, { width: 58 }).length).toBeGreaterThan(100);
+    // The console's invoice prefix leads the number.
+    expect(
+      buildReceiptDoc({
+        sale,
+        pricing,
+        cart,
+        tenders,
+        store: { name: "Wise Shop", invoicePrefix: "INV-" },
+        locale: "en-US",
+      }).number,
+    ).toBe("Receipt INV-000001");
     expect(() =>
       buildReceiptDoc({
         sale,
