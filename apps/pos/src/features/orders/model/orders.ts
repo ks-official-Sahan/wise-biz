@@ -3,7 +3,7 @@ import { TransportError } from "@wise-biz/sync";
 
 import type { QuoteForSale } from "../../sell/model/sell-model.ts";
 import type { AdvanceOrderCommand, CompleteOrderCommand } from "@wise-biz/contracts";
-import type { OutboxTx } from "@wise-biz/sync";
+import type { OutboxTx, StoredCommand } from "@wise-biz/sync";
 
 export type Fulfilment = "pickup" | "delivery";
 export type AdvanceTarget = AdvanceOrderCommand["to"];
@@ -217,6 +217,25 @@ export function afterStep(
     return orders.map((o) => (o.id === orderId ? { ...o, status: action.to } : o));
   if (action.kind === "complete") return orders.filter((o) => o.id !== orderId);
   return orders;
+}
+
+/**
+ * The server queue with this terminal's unsynced steps replayed in outbox order. A reopened sheet then reads as the
+ * till left it and never offers a step that is already queued (the server would refuse the stale transition).
+ */
+export function withPending(
+  orders: readonly QueueOrder[],
+  pending: readonly Pick<StoredCommand, "command">[],
+): readonly QueueOrder[] {
+  return pending.reduce<readonly QueueOrder[]>((rows, { command: { type, body } }) => {
+    const id = body.orderId;
+    if (typeof id !== "string") return rows;
+    if (type === "advance_order" && typeof body.to === "string")
+      return afterStep(rows, id, { kind: "advance", to: body.to as AdvanceTarget });
+    if (type === "complete_order")
+      return afterStep(rows, id, { kind: "complete", outcome: "picked_up" });
+    return rows;
+  }, orders);
 }
 
 /** The controller's orders methods, as the sheets use them. */

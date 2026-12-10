@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import {
   advanceOrder,
   afterStep,
+  withPending,
   completeOrder,
   loadQueue,
   lookupQuote,
@@ -172,6 +173,33 @@ describe("order commands", () => {
       completeOrder(d, { orderId: uuidv7(), operatorId: ids.operator, outcome: "posted" as never }),
     ).rejects.toThrow();
     expect(await db.all("SELECT 1 FROM device_outbox")).toHaveLength(0);
+  });
+});
+
+describe("queue with unsynced steps", () => {
+  it("shows steps still in the outbox, so a reopened queue never offers them again", async () => {
+    const { outbox } = await setup();
+    const [a, b, c] = [uuidv7(), uuidv7(), uuidv7()];
+    const row = (id: string, status: string): QueueOrder => ({
+      id,
+      no: id.slice(-4),
+      status,
+      fulfilment: "pickup",
+      totalMinor: 500,
+      paidMinor: 500,
+      currency: "USD",
+      lines: [],
+    });
+    const d = { transaction: outbox.transaction };
+    await advanceOrder(d, { orderId: a, operatorId: ids.operator, to: "picking" });
+    await advanceOrder(d, { orderId: a, operatorId: ids.operator, to: "packed" });
+    await completeOrder(d, { orderId: b, operatorId: ids.operator, outcome: "picked_up" });
+    const server = [row(a, "confirmed"), row(b, "ready"), row(c, "confirmed")];
+    const shown = withPending(server, await outbox.allPending());
+    expect(shown.map((o) => [o.id, o.status])).toEqual([
+      [a, "packed"],
+      [c, "confirmed"],
+    ]);
   });
 });
 

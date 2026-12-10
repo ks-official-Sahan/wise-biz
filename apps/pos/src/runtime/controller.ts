@@ -13,6 +13,7 @@ import {
   advanceOrder,
   completeOrder,
   loadQueue,
+  withPending,
   lookupQuote,
 } from "../features/orders/model/orders.ts";
 import {
@@ -376,9 +377,14 @@ export function createController(deps: ControllerDeps) {
      * queued commands: they write to the local outbox and sync when the terminal is online.
      */
     orders: {
-      queue: () => {
+      queue: async () => {
         const s = signed;
-        return loadQueue(s === undefined ? undefined : (path) => s("GET", path));
+        const r = await loadQueue(s === undefined ? undefined : (path) => s("GET", path));
+        if (!r.ok || client === undefined) return r;
+        return {
+          ok: true as const,
+          orders: withPending(r.orders, await client.outbox.allPending()),
+        };
       },
       quote: (no: string) => {
         const s = signed;
