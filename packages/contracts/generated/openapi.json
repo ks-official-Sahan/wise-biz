@@ -7009,6 +7009,37 @@
         "required": ["items", "nextCursor"],
         "type": "object"
       },
+      "StockValuation": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "currency": {
+                  "description": "null: no known cost",
+                  "type": ["string", "null"]
+                },
+                "locationId": {
+                  "type": "string"
+                },
+                "qty": {
+                  "type": "string"
+                },
+                "valueMinor": {
+                  "type": ["integer", "null"]
+                },
+                "variants": {
+                  "type": "integer"
+                }
+              },
+              "required": ["locationId", "currency", "qty", "valueMinor", "variants"],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["items"],
+        "type": "object"
+      },
       "Supplier": {
         "properties": {
           "address": {
@@ -13695,6 +13726,35 @@
           }
         },
         "summary": "Set (or remove with minQty null) up to 1000 thresholds of a location",
+        "tags": ["inventory"]
+      }
+    },
+    "/v1/inventory/valuation": {
+      "get": {
+        "parameters": [
+          {
+            "in": "query",
+            "name": "locationId",
+            "required": false,
+            "schema": {
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StockValuation"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Stock value per location and currency (balance x cost); unknown cost reported apart",
         "tags": ["inventory"]
       }
     },

@@ -878,3 +878,97 @@ describe("queries and thresholds", () => {
     expect(r.rows[0]?.tracks_batches).toBe(true);
   });
 });
+
+describe("valuation", () => {
+  interface ValRow {
+    locationId: string;
+    currency: string | null;
+    qty: string;
+    valueMinor: number | null;
+    variants: number;
+  }
+  const valuation = async (q = "") =>
+    ok<{ items: ValRow[] }>(await send("GET", `/valuation${q === "" ? "" : `?${q}`}`));
+  const receive = async (locationId: string, currency: string, line: Record<string, unknown>) =>
+    ok(await send("POST", "/receipts", { locationId, currency, lines: [line] }), 201);
+  const adjust = async (locationId: string, reason: string, variantId: string, qty: string) =>
+    ok(
+      await send("POST", "/adjustments", { locationId, reason, lines: [{ variantId, qty }] }),
+      201,
+    );
+
+  it("values balances at batch cost, else the latest receive cost; unknown cost stays unknown", async () => {
+    const LOC3 = uuidv7();
+    locations.add(LOC3);
+    const [batched, plain, elsewhere, uncosted] = [
+      await variant(true),
+      await variant(false),
+      await variant(false),
+      await variant(false),
+    ];
+    await receive(LOC3, "LKR", {
+      variantId: batched,
+      qty: "3",
+      unitCostMinor: 250,
+      expiresOn: "2027-06-01",
+    });
+    await receive(LOC3, "LKR", { variantId: plain, qty: "2", unitCostMinor: 100 });
+    await receive(LOC3, "LKR", { variantId: plain, qty: "1", unitCostMinor: 120 });
+    await adjust(LOC3, "damage", plain, "-1");
+    await receive(LOC, "USD", { variantId: elsewhere, qty: "1", unitCostMinor: 70 });
+    await adjust(LOC3, "found", elsewhere, "4");
+    await adjust(LOC3, "found", uncosted, "2.5");
+
+    const rows = (await valuation(`locationId=${LOC3}`)).items;
+    expect(rows).toEqual([
+      // 3 x 250 (batch) + 2 x 120 (latest receive here)
+      { locationId: LOC3, currency: "LKR", qty: "5", valueMinor: 990, variants: 2 },
+      // no receive here: the latest receive anywhere
+      { locationId: LOC3, currency: "USD", qty: "4", valueMinor: 280, variants: 1 },
+      { locationId: LOC3, currency: null, qty: "2.5", valueMinor: null, variants: 1 },
+    ]);
+    const all = (await valuation()).items;
+    expect(all.filter((r) => r.locationId === LOC3)).toEqual(rows);
+    expect(all.some((r) => r.locationId === LOC)).toBe(true);
+
+    tenantId = OTHER;
+    expect((await valuation(`locationId=${LOC3}`)).items).toEqual([]);
+    tenantId = T;
+    role = "nobody";
+    expect((await send("GET", "/valuation")).status).toBe(404);
+    role = "owner";
+  });
+
+  it("a backdated receipt does not replace a newer receive cost", async () => {
+    const LOC5 = uuidv7();
+    locations.add(LOC5);
+    const v = await variant(false);
+    await receive(LOC5, "LKR", { variantId: v, qty: "1", unitCostMinor: 200 });
+    await ok(
+      await send("POST", "/receipts", {
+        locationId: LOC5,
+        currency: "LKR",
+        receivedAt: new Date(Date.now() - 86_400_000).toISOString(),
+        lines: [{ variantId: v, qty: "1", unitCostMinor: 50 }],
+      }),
+      201,
+    );
+    // 2 x 200: the receipt received last in time sets the cost, not the one recorded last
+    expect((await valuation(`locationId=${LOC5}`)).items).toEqual([
+      { locationId: LOC5, currency: "LKR", qty: "2", valueMinor: 400, variants: 1 },
+    ]);
+  });
+
+  it("rounds a fractional line half away from zero", async () => {
+    const LOC4 = uuidv7();
+    locations.add(LOC4);
+    const v = await variant(false);
+    await receive(LOC4, "LKR", { variantId: v, qty: "0.125", unitCostMinor: 3 });
+    // 0.125 x 3 = 0.375 -> 0
+    await receive(LOC4, "LKR", { variantId: v, qty: "0.375", unitCostMinor: 3 });
+    // 0.5 x 3 = 1.5 -> 2
+    expect((await valuation(`locationId=${LOC4}`)).items).toEqual([
+      { locationId: LOC4, currency: "LKR", qty: "0.5", valueMinor: 2, variants: 1 },
+    ]);
+  });
+});

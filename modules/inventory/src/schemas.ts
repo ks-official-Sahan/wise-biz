@@ -127,6 +127,20 @@ export const BalancesQuerySchema = z
     path: ["locationId"],
     message: "locationId or variantId is required",
   });
+export const ValuationQuerySchema = z.object({ locationId: uuid7.optional() });
+export const ValuationSchema = z
+  .object({
+    items: z.array(
+      z.object({
+        locationId: z.string(),
+        currency: z.string().nullable().openapi({ description: "null: no known cost" }),
+        qty: z.string(),
+        valueMinor: z.number().int().nullable(),
+        variants: z.number().int(),
+      }),
+    ),
+  })
+  .openapi("StockValuation");
 export const BalancePageSchema = z
   .object({
     items: z.array(

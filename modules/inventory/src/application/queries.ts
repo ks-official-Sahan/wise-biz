@@ -1,6 +1,13 @@
+import { divRound } from "@wise-biz/money";
+
 import { fromQty4, NO_BATCH, normQty, toQty4 } from "../domain/qty.ts";
 
-import type { BalancesQuerySchema, MovementsQuerySchema, SetThresholdsSchema } from "../schemas.ts";
+import type {
+  BalancesQuerySchema,
+  MovementsQuerySchema,
+  SetThresholdsSchema,
+  ValuationQuerySchema,
+} from "../schemas.ts";
 import type { TxHandle } from "@wise-biz/db";
 import type { CommandContext, CommandResult } from "@wise-biz/module-kit";
 import type { z } from "zod";
@@ -220,4 +227,83 @@ export async function setThresholdsCommand(
     // Thresholds only feed the low-stock evaluator; devices do not need them.
     noEvents: true,
   };
+}
+
+/**
+ * Stock value per location and currency: balance x unit cost. A batch is valued at its own cost; unbatched stock at the
+ * latest receipt cost of the variant at the location, else anywhere in the tenant, both read from the receive_costs
+ * projection (never the ledger). Stock with no known cost forms the `currency: null` row with no value, never 0.
+ * The sum is exact in SQL; rounding (half away from zero, once per row) stays in @wise-biz/money.
+ */
+export async function stockValuation(
+  tx: TxHandle,
+  tenantId: string,
+  q: z.output<typeof ValuationQuerySchema>,
+) {
+  const params: unknown[] = [tenantId, NO_BATCH];
+  let scope = "";
+  if (q.locationId !== undefined) {
+    params.push(q.locationId);
+    scope = "and s.location_id = $3";
+  }
+  const r = await tx.query<{
+    location_id: string;
+    currency: string | null;
+    qty: string;
+    value: string | null;
+    variants: number;
+  }>(
+    `with b as (
+       select s.location_id, s.variant_id, s.batch_id, s.qty from inventory.stock_balances s
+        where s.tenant_id = $1 and s.qty <> 0 ${scope}),
+     plain as (select distinct location_id, variant_id from b where batch_id = $2),
+     ph as (
+       select p.location_id, p.variant_id, rc.unit_cost_minor, rc.currency
+         from plain p left join inventory.receive_costs rc
+           on rc.tenant_id = $1 and rc.location_id = p.location_id and rc.variant_id = p.variant_id),
+     pa as (
+       select mv.variant_id, a.unit_cost_minor, a.currency
+         from (select distinct variant_id from ph where unit_cost_minor is null) mv
+         left join lateral (
+           select x.unit_cost_minor, x.currency from inventory.receive_costs x
+            where x.tenant_id = $1 and x.variant_id = mv.variant_id
+            order by x.received_at desc, x.receipt_id desc limit 1) a on true),
+     pc as (
+       select ph.location_id, ph.variant_id,
+              coalesce(ph.unit_cost_minor, pa.unit_cost_minor) as cost, coalesce(ph.currency, pa.currency) as currency
+         from ph left join pa on ph.unit_cost_minor is null and pa.variant_id = ph.variant_id),
+     v as (
+       select b.location_id, b.variant_id, b.qty,
+              case when b.batch_id = $2 then pc.cost else bt.unit_cost_minor end as cost,
+              case when b.batch_id = $2 then pc.currency else bt.currency end as currency
+         from b
+         left join inventory.batches bt on b.batch_id <> $2 and bt.tenant_id = $1 and bt.id = b.batch_id
+         left join pc on b.batch_id = $2 and pc.location_id = b.location_id and pc.variant_id = b.variant_id)
+     select location_id, case when cost is null then null else currency end as currency,
+            sum(qty)::text as qty, sum(qty * cost)::text as value, count(distinct variant_id)::int as variants
+       from v
+      group by location_id, case when cost is null then null else currency end
+      order by location_id, 2 nulls last`,
+    params,
+  );
+  return {
+    items: r.rows.map((x) => ({
+      locationId: x.location_id,
+      currency: x.currency,
+      qty: normQty(x.qty),
+      valueMinor:
+        x.currency === null || x.value === null
+          ? null
+          : Number(divRound(scaled4(x.value), 10_000n, "half-up")),
+      variants: x.variants,
+    })),
+  };
+}
+
+/** numeric text with at most 4 decimals -> bigint x 10^4, no length cap (a value sum can pass the qty range). */
+function scaled4(s: string): bigint {
+  const neg = s.startsWith("-");
+  const [int = "0", frac = ""] = (neg ? s.slice(1) : s).split(".");
+  const v = BigInt(int) * 10_000n + BigInt(frac.padEnd(4, "0").slice(0, 4));
+  return neg ? -v : v;
 }

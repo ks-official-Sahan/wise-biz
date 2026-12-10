@@ -14,8 +14,14 @@ import {
   Stack,
   styles,
 } from "@/components/ui.tsx";
-import { daysUntil, expiryCutoff, useBalances, useThresholds } from "@/lib/inventory.ts";
-import { useVariantNames } from "@/lib/pricing.ts";
+import {
+  daysUntil,
+  expiryCutoff,
+  useBalances,
+  useStockValuation,
+  useThresholds,
+} from "@/lib/inventory.ts";
+import { formatPrice, useVariantNames } from "@/lib/pricing.ts";
 import { useBranches, useLocations } from "@/lib/queries.ts";
 import { useTenant } from "@/lib/tenant.tsx";
 
@@ -117,6 +123,7 @@ export default function StockPage() {
 
       {locationId === "" ? null : (
         <>
+          <StockValue locationId={locationId} />
           <div className={s.tabs} role="tablist" aria-label="Stock views">
             {TABS.map((x, i) => (
               <button
@@ -169,6 +176,30 @@ export default function StockPage() {
         />
       ) : null}
     </Stack>
+  );
+}
+
+/** Stock value at cost. Stock with no known cost is counted, never valued at 0. */
+function StockValue({ locationId }: { locationId: string }) {
+  const { tenant } = useTenant();
+  const v = useStockValuation(tenant.tenantId, locationId);
+  if (v.isPending || v.isError) return null;
+  const { values, uncosted } = v.data;
+  if (values.length === 0 && uncosted === 0) return null;
+  return (
+    <p className={s.value} aria-live="polite">
+      <span>Stock value at cost: </span>
+      <strong className={s.num}>
+        {values.length === 0
+          ? "unknown"
+          : values.map((x) => formatPrice(x.valueMinor, x.currency)).join(" + ")}
+      </strong>
+      {uncosted > 0 ? (
+        <span className={s.muted}>
+          {` · ${String(uncosted)} ${uncosted === 1 ? "item has" : "items have"} no cost yet`}
+        </span>
+      ) : null}
+    </p>
   );
 }
 

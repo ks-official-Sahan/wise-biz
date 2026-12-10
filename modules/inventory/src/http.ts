@@ -31,6 +31,7 @@ import {
 } from "./application/gaps.ts";
 import {
   listBalances,
+  stockValuation,
   listMovements,
   listThresholds,
   setThresholdsCommand,
@@ -47,6 +48,8 @@ import {
   AdjustSchema,
   BalancePageSchema,
   BalancesQuerySchema,
+  ValuationQuerySchema,
+  ValuationSchema,
   BatchSchema,
   CloseCountSchema,
   CountDetailSchema,
@@ -160,6 +163,15 @@ const routes = {
     middleware: read,
     request: { query: BalancesQuerySchema },
     responses: ok(BalancePageSchema),
+  }),
+  valuation: createRoute({
+    method: "get",
+    path: "/v1/inventory/valuation",
+    tags,
+    summary: "Stock value per location and currency (balance x cost); unknown cost reported apart",
+    middleware: read,
+    request: { query: ValuationQuerySchema },
+    responses: ok(ValuationSchema),
   }),
   movements: createRoute({
     method: "get",
@@ -458,6 +470,10 @@ export function mountRoutes(
   app.openapi(routes.balances, async (c) => {
     const q = c.req.valid("query");
     return c.json(await reading(c, (tx, t) => listBalances(tx, t, q)), 200);
+  });
+  app.openapi(routes.valuation, async (c) => {
+    const q = c.req.valid("query");
+    return c.json(await reading(c, (tx, t) => stockValuation(tx, t, q)), 200);
   });
   app.openapi(routes.movements, async (c) => {
     const q = c.req.valid("query");

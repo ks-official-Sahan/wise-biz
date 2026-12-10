@@ -5,7 +5,7 @@ import { uuidv7 } from "@wise-biz/ids";
 import { testDatabase } from "@wise-biz/testing/containers";
 import { afterAll, beforeAll, expect, it } from "vitest";
 
-import { listBalances, listMovements } from "../src/application/queries.ts";
+import { listBalances, listMovements, stockValuation } from "../src/application/queries.ts";
 import { selectBatchesFefo } from "../src/port.ts";
 
 import type pg from "pg";
@@ -63,6 +63,16 @@ beforeAll(async () => {
      where tenant_id = $1 group by 1, 2, 3`,
     [T],
   );
+  // Receipt costs for two of every three pairs: valuation then exercises both the at-location hit and the
+  // anywhere-in-tenant fallback (the rest of a variant's locations), plus uncosted variants.
+  await admin.query(
+    `insert into inventory.receive_costs (tenant_id, location_id, variant_id, unit_cost_minor, currency, received_at,
+       receipt_id)
+     select tenant_id, location_id, variant_id, 100 + abs(hashtext(variant_id::text)) % 900, 'LKR', now(), uuidv7()
+     from inventory.stock_balances where tenant_id = $1 and abs(hashtext(location_id::text || variant_id::text)) % 3 <> 0`,
+    [T],
+  );
+  await admin.query("analyze inventory.receive_costs");
   await admin.query("analyze inventory.stock_movements");
   await admin.query("analyze inventory.stock_balances");
   // A fresh 10M-row load leaves dirty buffers and WAL behind; flush them so the timings measure queries, not I/O.
@@ -159,3 +169,46 @@ it(`balance queries p95 < ${String(P95_BUDGET_MS)} ms on ${String(MOVEMENTS / 1e
   expect(byLocation.p95).toBeLessThan(P95_BUDGET_MS);
   expect(history.p95).toBeLessThan(P95_BUDGET_MS * 2);
 });
+
+// Valuation reads every balance row of the tenant (a report, not the hot path): budget 1 s for the whole tenant.
+// The cost probes must ride the receive index, never scan the ledger.
+it("stock valuation stays off a ledger scan", async () => {
+  // Capture the SQL stockValuation sends, then EXPLAIN that exact statement under RLS.
+  let captured: { text: string; values: unknown[] } | undefined;
+  await scoped((tx) =>
+    stockValuation(
+      new Proxy(tx, {
+        get: (t, k) =>
+          k === "query"
+            ? (text: string, values: unknown[]) => {
+                captured = { text, values };
+                return t.query(text, values);
+              }
+            : (Reflect.get(t, k) as unknown),
+      }),
+      T,
+      {},
+    ),
+  );
+  if (captured === undefined) throw new Error("no query captured");
+  const { text, values } = captured;
+  const plan = await scoped((tx) =>
+    tx.query<{ "QUERY PLAN": string }>(`explain (analyze, buffers) ${text}`, values),
+  );
+  const whole = await time(() => scoped((tx) => stockValuation(tx, T, {})), 10);
+  const one = await time(
+    (i) => scoped((tx) => stockValuation(tx, T, { locationId: locations[i % LOCATIONS] })),
+    20,
+  );
+  console.info(
+    [
+      `valuation: tenant p95 ${whole.p95.toFixed(1)} ms; one location p95 ${one.p95.toFixed(1)} ms`,
+      ...plan.rows.map((r) => `  ${r["QUERY PLAN"]}`),
+    ].join("\n"),
+  );
+  expect(plan.rows.map((r) => r["QUERY PLAN"]).join("\n")).not.toMatch(
+    /Seq Scan on stock_movements/,
+  );
+  expect(whole.p95).toBeLessThan(1_000);
+  expect(one.p95).toBeLessThan(200);
+}, 600_000);

@@ -7,6 +7,7 @@ import {
   expiryCutoff,
   isQtyError,
   parseQty,
+  valuationSummary,
 } from "./inventory.ts";
 import { barRuns, ean13Modules, isEan13, sheetCount, toEan13, toZpl, zplText } from "./labels.ts";
 
@@ -153,5 +154,27 @@ describe("labels", () => {
     expect(
       sheetCount([{ variantId: "v", name: "A", sku: "S", code: null, price: "", copies: 30 }], 24),
     ).toEqual({ labels: 30, sheets: 2 });
+  });
+});
+
+describe("stock value", () => {
+  it("totals per currency and counts the items with no cost", () => {
+    const loc = "0190a0b0-0000-7000-8000-000000000001";
+    const other = "0190a0b0-0000-7000-8000-000000000002";
+    expect(
+      valuationSummary([
+        { locationId: loc, currency: "LKR", qty: "5", valueMinor: 990, variants: 2 },
+        { locationId: other, currency: "LKR", qty: "1", valueMinor: 10, variants: 1 },
+        { locationId: loc, currency: "USD", qty: "4", valueMinor: 280, variants: 1 },
+        { locationId: loc, currency: null, qty: "2.5", valueMinor: null, variants: 3 },
+      ]),
+    ).toEqual({
+      values: [
+        { currency: "LKR", valueMinor: 1000 },
+        { currency: "USD", valueMinor: 280 },
+      ],
+      uncosted: 3,
+    });
+    expect(valuationSummary([])).toEqual({ values: [], uncosted: 0 });
   });
 });

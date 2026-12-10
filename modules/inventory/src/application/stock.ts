@@ -147,6 +147,32 @@ export async function receiveCommand(
       unitCostMinor: l.unitCostMinor,
     })),
   );
+  // Latest-cost projection for valuation. Per variant the last line wins (matches the ledger's id order).
+  const costs = new Map<string, number>();
+  for (const l of lines) costs.set(l.variantId, l.unitCostMinor);
+  if (costs.size > 0) {
+    await tx.query(
+      `insert into inventory.receive_costs as rc (tenant_id, location_id, variant_id, unit_cost_minor, currency,
+         received_at, receipt_id, updated_at)
+       select $1, $2, c.variant_id, c.unit_cost_minor, $3, $4, $5, $6
+       from jsonb_to_recordset($7::jsonb) as c(variant_id uuid, unit_cost_minor bigint)
+       on conflict (tenant_id, location_id, variant_id) do update
+         set unit_cost_minor = excluded.unit_cost_minor, currency = excluded.currency,
+             received_at = excluded.received_at, receipt_id = excluded.receipt_id, updated_at = excluded.updated_at
+         where (excluded.received_at, excluded.receipt_id) > (rc.received_at, rc.receipt_id)`,
+      [
+        tenantId,
+        input.locationId,
+        input.currency,
+        receivedAt,
+        id,
+        ctx.now,
+        JSON.stringify(
+          [...costs].map(([variant_id, unit_cost_minor]) => ({ variant_id, unit_cost_minor })),
+        ),
+      ],
+    );
+  }
   const body = {
     id,
     locationId: input.locationId,

@@ -92,3 +92,9 @@
     border-color: #999;
   }
 }
+.value {
+  margin: 0;
+}
+.muted {
+  color: var(--wb-color-text-muted, inherit);
+}

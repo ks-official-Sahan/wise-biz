@@ -27,6 +27,15 @@ export interface Threshold {
   readonly lowSince: string | null;
 }
 
+/** One location x currency row; currency/valueMinor are null for stock with no known cost. */
+export interface ValuationRow {
+  readonly locationId: string;
+  readonly currency: string | null;
+  readonly qty: string;
+  readonly valueMinor: number | null;
+  readonly variants: number;
+}
+
 export const ADJUST_REASONS = [
   { value: "damage", label: "Damaged" },
   { value: "theft", label: "Stolen" },
@@ -44,6 +53,7 @@ export const stockKeys = {
   all: (t: string) => [t, "stock"] as const,
   balances: (t: string, loc: string, mode: string) => [t, "stock", "balances", loc, mode] as const,
   thresholds: (t: string, loc: string) => [t, "stock", "thresholds", loc] as const,
+  valuation: (t: string, loc: string) => [t, "stock", "valuation", loc] as const,
 };
 
 /** Balances of one location, a page of 100 at a time (a location can hold 100k variants). */
@@ -80,6 +90,35 @@ export const useThresholds = (t: string, locationId: string) =>
     staleTime: STALE.list,
     select: (d) => d.thresholds,
   });
+
+/** Stock value at one location; under stockKeys.all so receive/adjust refresh it. */
+export const useStockValuation = (t: string, locationId: string) =>
+  useQuery({
+    queryKey: stockKeys.valuation(t, locationId),
+    queryFn: ({ signal }) =>
+      api<{ items: ValuationRow[] }>("GET", `/v1/inventory/valuation?locationId=${locationId}`, {
+        signal,
+      }),
+    enabled: locationId !== "",
+    staleTime: STALE.list,
+    select: (d) => valuationSummary(d.items),
+  });
+
+/** Value per currency, sorted by code, and how many items carry no cost. */
+export function valuationSummary(rows: readonly ValuationRow[]): {
+  values: { currency: string; valueMinor: number }[];
+  uncosted: number;
+} {
+  const by = new Map<string, number>();
+  let uncosted = 0;
+  for (const r of rows) {
+    if (r.currency === null || r.valueMinor === null) uncosted += r.variants;
+    else by.set(r.currency, (by.get(r.currency) ?? 0) + r.valueMinor);
+  }
+  const values = [...by].map(([currency, valueMinor]) => ({ currency, valueMinor }));
+  values.sort((a, b) => a.currency.localeCompare(b.currency));
+  return { values, uncosted };
+}
 
 // ---- forms ----
 
