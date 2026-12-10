@@ -55,7 +55,7 @@
 .message {
   padding: var(--wb-space-3) var(--wb-space-4);
   border: 1px solid var(--wb-color-border);
-  border-radius: var(--wb-radius-md);
+  border-radius: var(--wb-radius-control);
   min-width: 0;
 }
 .fromSupport {

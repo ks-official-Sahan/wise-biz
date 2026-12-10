@@ -11,7 +11,7 @@
   gap: var(--wb-space-2);
   padding: var(--wb-space-4);
   border: 1px solid var(--wb-color-border);
-  border-radius: var(--wb-radius-md, 8px);
+  border-radius: var(--wb-radius-control);
   background: var(--wb-color-surface, transparent);
 }
 

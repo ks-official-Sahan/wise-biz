@@ -40,7 +40,7 @@
   grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
   padding: var(--wb-space-3);
   border: 1px solid var(--wb-color-border);
-  border-radius: var(--wb-radius-md);
+  border-radius: var(--wb-radius-control);
 }
 .lineActions {
   grid-column: 1 / -1;

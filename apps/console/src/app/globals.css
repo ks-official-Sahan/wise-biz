@@ -116,6 +116,146 @@ html {
   }
 }
 
+/*
+ * Selects: one chevron inset from the edge in every browser, never the native one hugging the border.
+ * Where customizable selects exist (appearance: base-select) the option list is styled too.
+ */
+select {
+  /* Room for the chevron; class rules that set padding read this too (select.input, the tenant switcher). */
+  --wb-select-end: var(--wb-space-9);
+  appearance: none;
+  padding-inline-end: var(--wb-select-end);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23878c95' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right var(--wb-space-4) center;
+  background-size: 16px;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+select:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+@supports (appearance: base-select) {
+  select,
+  ::picker(select) {
+    appearance: base-select;
+  }
+
+  select {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--wb-space-3);
+    --wb-select-end: var(--wb-space-4);
+    background-image: none;
+  }
+
+  select::picker-icon {
+    content: "";
+    flex-shrink: 0;
+    width: 16px;
+    height: 16px;
+    margin-inline-start: auto;
+    background: var(--wb-color-text-muted);
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E")
+      center / contain no-repeat;
+    transition: rotate 150ms var(--wb-motion-ease-out);
+  }
+
+  select:open::picker-icon {
+    rotate: 180deg;
+  }
+
+  ::picker(select) {
+    margin-block: var(--wb-space-2);
+    padding: var(--wb-space-2);
+    min-width: anchor-size(width);
+    max-height: min(360px, 60dvh);
+    border: 1px solid var(--wb-color-border);
+    border-radius: var(--wb-radius-card);
+    background: var(--wb-color-surface-raised, var(--wb-color-surface));
+    color: var(--wb-color-text);
+    box-shadow:
+      0 12px 32px rgb(0 0 0 / 14%),
+      0 2px 6px rgb(0 0 0 / 8%);
+    opacity: 1;
+    translate: 0 0;
+    transition:
+      opacity 150ms var(--wb-motion-ease-out),
+      translate 150ms var(--wb-motion-ease-out),
+      display 150ms allow-discrete,
+      overlay 150ms allow-discrete;
+  }
+
+  @starting-style {
+    ::picker(select) {
+      opacity: 0;
+      translate: 0 -4px;
+    }
+  }
+
+  option {
+    display: flex;
+    align-items: center;
+    gap: var(--wb-space-3);
+    min-height: 44px;
+    padding: 0 var(--wb-space-4);
+    border-radius: calc(var(--wb-radius-card) - var(--wb-space-2));
+    font: inherit;
+    font-size: var(--wb-font-size-md);
+    font-weight: 400;
+    cursor: pointer;
+    transition: background-color var(--wb-motion-press) var(--wb-motion-ease-out);
+  }
+
+  option:hover,
+  option:focus-visible {
+    background: color-mix(in oklab, var(--wb-color-text) 7%, transparent);
+    outline: none;
+  }
+
+  option:checked {
+    color: var(--wb-color-accent-text);
+    font-weight: var(--wb-weight-semibold);
+  }
+
+  option::checkmark {
+    order: 1;
+    margin-inline-start: auto;
+    color: var(--wb-color-accent-text);
+  }
+
+  option:disabled {
+    color: var(--wb-color-text-muted);
+    cursor: not-allowed;
+  }
+
+  optgroup {
+    font-size: var(--wb-font-size-xs);
+    font-weight: var(--wb-weight-semibold);
+    color: var(--wb-color-text-muted);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    select::picker-icon,
+    ::picker(select) {
+      transition: none;
+    }
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  @supports (appearance: base-select) {
+    ::picker(select) {
+      box-shadow:
+        0 0 0 1px var(--wb-color-border-strong),
+        0 12px 32px rgb(0 0 0 / 50%);
+    }
+  }
+}
+
 /* Label sheets print on their own: the app chrome stays off the paper. */
 @media print {
   body > * nav,

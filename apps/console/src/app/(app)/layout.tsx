@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { Icon } from "@/components/icons.tsx";
 import { Alert, Button, ErrorState, SkeletonRows, cx } from "@/components/ui.tsx";
 import { ApiError, api } from "@/lib/api.ts";
 import { useApprovals } from "@/lib/approvals.ts";
@@ -143,6 +144,7 @@ export default function AppLayout({ children }: { readonly children: ReactNode }
           </select>
           <span className={s.grow} />
           <button type="button" className={cx(s.search, s.hideSmall)} onClick={openPalette}>
+            <Icon name="search" className={s.icon} />
             Search
             <span className={s.kbd} aria-hidden>
               Ctrl K
@@ -176,11 +178,13 @@ export default function AppLayout({ children }: { readonly children: ReactNode }
               className={s.link}
               aria-current={pathname === n.href ? "page" : undefined}
             >
-              {n.label}
+              <Icon name={n.icon} className={s.icon} />
+              <span className={s.linkText}>{n.label}</span>
             </Link>
           ))}
           <button type="button" className={s.link} onClick={openPalette}>
-            Search
+            <Icon name="search" className={s.icon} />
+            <span className={s.linkText}>Search</span>
           </button>
           <button
             type="button"
@@ -188,7 +192,8 @@ export default function AppLayout({ children }: { readonly children: ReactNode }
             aria-haspopup="dialog"
             onClick={() => moreRef.current?.showModal()}
           >
-            More
+            <Icon name="grid" className={s.icon} />
+            <span className={s.linkText}>More</span>
           </button>
         </nav>
         <dialog
@@ -239,7 +244,8 @@ function NavGroups({
             className={s.link}
             aria-current={pathname === n.href ? "page" : undefined}
           >
-            {n.label}
+            <Icon name={n.icon} className={s.icon} />
+            <span className={s.linkText}>{n.label}</span>
             {n.href === "/approvals" ? <ApprovalsCount tenantId={tenantId} /> : null}
           </Link>
         ))}

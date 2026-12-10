@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState } from "react";
 
+import { Icon } from "@/components/icons.tsx";
 import { filterCommands, highlightMatches } from "@/lib/nav.ts";
 
 import s from "./shell.module.css";
@@ -103,7 +104,8 @@ export function CommandPalette() {
                 go(c.href);
               }}
             >
-              <span>
+              <Icon name={c.icon} className={s.paletteIcon} />
+              <span className={s.paletteLabel}>
                 {highlightMatches(c.label, query).map((r, j) =>
                   r.hit ? <mark key={j}>{r.text}</mark> : <span key={j}>{r.text}</span>,
                 )}

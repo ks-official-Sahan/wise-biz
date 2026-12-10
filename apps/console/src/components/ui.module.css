@@ -132,7 +132,7 @@
 }
 
 select.input {
-  padding-right: var(--wb-space-8);
+  padding-inline-end: var(--wb-select-end);
 }
 
 .help {

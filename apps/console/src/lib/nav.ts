@@ -1,3 +1,5 @@
+import type { IconName } from "@/components/icons.tsx";
+
 /** Navigation and command registry: one list feeds the sidebar, bottom nav and the command palette. */
 export interface NavItem {
   readonly href:
@@ -25,6 +27,8 @@ export interface NavItem {
     | "/audit"
     | "/settings";
   readonly label: string;
+  /** Glyph shown before the label in the rail, bottom bar and palette. */
+  readonly icon: IconName;
   /** Extra words the command palette matches on. */
   readonly keywords: readonly string[];
   /** Sidebar section. */
@@ -45,9 +49,17 @@ export const NAV_GROUPS: readonly { readonly id: NavGroup; readonly label: strin
 ];
 
 export const NAV: readonly NavItem[] = [
-  { href: "/", label: "Home", group: "home", keywords: ["dashboard", "overview"], primary: true },
+  {
+    href: "/",
+    icon: "home",
+    label: "Home",
+    group: "home",
+    keywords: ["dashboard", "overview"],
+    primary: true,
+  },
   {
     href: "/catalog",
+    icon: "tag",
     label: "Products",
     group: "stock",
     keywords: ["catalog", "items", "sku", "barcode", "import", "inventory"],
@@ -55,6 +67,7 @@ export const NAV: readonly NavItem[] = [
   },
   {
     href: "/sales",
+    icon: "receipt",
     label: "Sales",
     group: "sell",
     keywords: ["receipts", "orders", "transactions", "voids", "returns", "refunds"],
@@ -62,6 +75,7 @@ export const NAV: readonly NavItem[] = [
   },
   {
     href: "/reports",
+    icon: "chart",
     label: "Reports",
     group: "business",
     keywords: ["analytics", "revenue", "best sellers", "tax", "payments", "csv", "profit"],
@@ -69,6 +83,7 @@ export const NAV: readonly NavItem[] = [
   },
   {
     href: "/shifts",
+    icon: "clock",
     label: "Shifts",
     group: "business",
     keywords: ["z-report", "cash", "drawer", "till", "over short", "close"],
@@ -76,6 +91,7 @@ export const NAV: readonly NavItem[] = [
   },
   {
     href: "/devices",
+    icon: "monitor",
     label: "Terminals",
     group: "business",
     keywords: ["devices", "pos", "enroll", "revoke", "suspend", "register"],
@@ -83,6 +99,7 @@ export const NAV: readonly NavItem[] = [
   },
   {
     href: "/branding",
+    icon: "palette",
     label: "Branding",
     group: "business",
     keywords: ["theme", "colors", "logo", "receipt", "fonts", "look", "invoice"],
@@ -90,6 +107,7 @@ export const NAV: readonly NavItem[] = [
   },
   {
     href: "/stock",
+    icon: "boxes",
     label: "Stock",
     group: "stock",
     keywords: ["inventory", "receive", "adjust", "low stock", "expiry", "labels", "barcode"],
@@ -97,6 +115,7 @@ export const NAV: readonly NavItem[] = [
   },
   {
     href: "/purchasing",
+    icon: "truck",
     label: "Purchasing",
     group: "stock",
     keywords: ["purchase orders", "po", "suppliers", "buy", "order", "supplier", "goods in"],
@@ -104,6 +123,7 @@ export const NAV: readonly NavItem[] = [
   },
   {
     href: "/orders",
+    icon: "clipboard",
     label: "Orders",
     group: "sell",
     keywords: ["orders", "quotes", "layaway", "deposits", "pickup", "delivery"],
@@ -111,6 +131,7 @@ export const NAV: readonly NavItem[] = [
   },
   {
     href: "/support",
+    icon: "lifebuoy",
     label: "Support",
     group: "business",
     keywords: ["tickets", "help", "issue", "contact"],
@@ -118,6 +139,7 @@ export const NAV: readonly NavItem[] = [
   },
   {
     href: "/transfers",
+    icon: "transfer",
     label: "Transfers",
     group: "stock",
     keywords: ["move stock", "between locations", "in transit", "dispatch", "stock transfer"],
@@ -125,6 +147,7 @@ export const NAV: readonly NavItem[] = [
   },
   {
     href: "/counts",
+    icon: "checklist",
     label: "Stock counts",
     group: "stock",
     keywords: ["count", "stocktake", "variance", "blind count", "cycle count", "recount", "shrink"],
@@ -132,6 +155,7 @@ export const NAV: readonly NavItem[] = [
   },
   {
     href: "/gaps",
+    icon: "alert",
     label: "Stock gaps",
     group: "stock",
     keywords: ["shortage", "missing stock", "theft", "investigate", "variance cases", "resolve"],
@@ -139,6 +163,7 @@ export const NAV: readonly NavItem[] = [
   },
   {
     href: "/expiry",
+    icon: "hourglass",
     label: "Expiry",
     group: "stock",
     keywords: [
@@ -155,6 +180,7 @@ export const NAV: readonly NavItem[] = [
   },
   {
     href: "/pricing",
+    icon: "percent",
     label: "Pricing",
     group: "sell",
     keywords: ["prices", "price list", "tax", "promotions", "discounts", "coupons", "fees"],
@@ -162,6 +188,7 @@ export const NAV: readonly NavItem[] = [
   },
   {
     href: "/customers",
+    icon: "users",
     label: "Customers",
     group: "sell",
     keywords: ["crm", "loyalty card", "members", "clients", "phone", "duplicates", "merge"],
@@ -169,6 +196,7 @@ export const NAV: readonly NavItem[] = [
   },
   {
     href: "/loyalty",
+    icon: "star",
     label: "Loyalty",
     group: "sell",
     keywords: ["points", "rewards", "tiers", "redemptions", "flagged"],
@@ -176,6 +204,7 @@ export const NAV: readonly NavItem[] = [
   },
   {
     href: "/people",
+    icon: "user",
     label: "People",
     group: "people",
     keywords: ["members", "staff", "invite", "team"],
@@ -183,6 +212,7 @@ export const NAV: readonly NavItem[] = [
   },
   {
     href: "/roles",
+    icon: "shield",
     label: "Roles",
     group: "people",
     keywords: ["permissions", "access"],
@@ -190,6 +220,7 @@ export const NAV: readonly NavItem[] = [
   },
   {
     href: "/approvals",
+    icon: "approve",
     label: "Approvals",
     group: "people",
     keywords: ["review", "inbox", "pending", "flagged", "override", "terminals", "waiting"],
@@ -197,6 +228,7 @@ export const NAV: readonly NavItem[] = [
   },
   {
     href: "/audit",
+    icon: "scroll",
     label: "Audit log",
     group: "business",
     keywords: ["history", "activity", "changes"],
@@ -204,6 +236,7 @@ export const NAV: readonly NavItem[] = [
   },
   {
     href: "/settings",
+    icon: "gear",
     label: "Settings",
     group: "business",
     keywords: ["business", "branches", "locations", "profile"],
@@ -216,6 +249,7 @@ export interface Command {
   readonly label: string;
   readonly keywords: readonly string[];
   readonly href: string;
+  readonly icon: IconName;
 }
 
 export const COMMANDS: readonly Command[] = [
@@ -224,49 +258,63 @@ export const COMMANDS: readonly Command[] = [
     label: `Go to ${n.label}`,
     keywords: n.keywords,
     href: n.href,
+    icon: n.icon,
   })),
   {
     id: "act:invite",
     label: "Invite a person",
     keywords: ["add", "member", "staff"],
     href: "/people?invite=1",
+    icon: "userPlus",
   },
   {
     id: "act:branch",
     label: "Add a branch",
     keywords: ["store", "shop", "warehouse"],
     href: "/settings?tab=branches&new=1",
+    icon: "store",
   },
   {
     id: "act:product",
     label: "Add a product",
     keywords: ["new", "item", "sku"],
     href: "/catalog/new",
+    icon: "plus",
   },
   {
     id: "act:import",
     label: "Import products from a CSV",
     keywords: ["upload", "spreadsheet", "excel"],
     href: "/catalog/import",
+    icon: "upload",
   },
   {
     id: "act:receive",
     label: "Receive stock",
     keywords: ["delivery", "supplier", "goods in"],
     href: "/stock",
+    icon: "inbox",
   },
   {
     id: "act:labels",
     label: "Print labels",
     keywords: ["barcode", "shelf", "zpl", "sticker"],
     href: "/stock/labels",
+    icon: "printer",
   },
-  { id: "act:role", label: "Create a role", keywords: ["permission"], href: "/roles?new=1" },
+  {
+    id: "act:role",
+    label: "Create a role",
+    keywords: ["permission"],
+    href: "/roles?new=1",
+    icon: "shield",
+  },
   {
     id: "act:export",
     label: "Export the audit log",
     keywords: ["csv", "download"],
     href: "/audit?export=1",
+    icon: "download",
   },
 ];
 

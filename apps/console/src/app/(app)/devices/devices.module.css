@@ -14,7 +14,7 @@
 }
 .enrollQr {
   display: block;
-  width: min(100%, calc(var(--wb-space-12) * 3));
+  width: min(100%, calc(var(--wb-space-11) * 3));
   height: auto;
   background: #ffffff;
   border-radius: var(--wb-radius-card);
