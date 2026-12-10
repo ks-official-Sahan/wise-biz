@@ -1,7 +1,9 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-return, @typescript-eslint/no-explicit-any, @typescript-eslint/restrict-template-expressions, @typescript-eslint/restrict-plus-operands -- HTTP bodies are read as loose JSON; the expect() calls are the typed part. */
+import { withTenantTx } from "@wise-biz/db";
 import { uuidv7 } from "@wise-biz/ids";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { listMessages } from "../src/application/messages.ts";
 import { runCustomerMessages, runOrderExpirySweep } from "../src/index.ts";
 
 import {
@@ -640,6 +642,37 @@ describe("message history", () => {
     expect((await call(owner(T2), "GET", `/orders/${id}/messages`)).status).toBe(404);
     expect((await call(owner(T2), "GET", `/quotes/${q.body.id}/messages`)).status).toBe(404);
     expect((await call(appFor(h, T1, "nobody"), "GET", `/orders/${id}/messages`)).status).toBe(404);
+
+    // Plan check: with seq scans priced out, each history read uses the message partial index
+    // (the one-row document lookup takes any tenant-leading index on a table this small).
+    for (const [doc, docId, idx] of [
+      ["order", id, "customer_messages_order_idx"],
+      ["quote", q.body.id as string, "customer_messages_quote_idx"],
+    ] as const) {
+      const used = await withTenantTx(h.pool, { tenantId: T1, requestId: "x" }, async (tx) => {
+        const seen: { text: string; values: unknown[] }[] = [];
+        await listMessages(
+          {
+            db: tx.db,
+            query: (text, values) => {
+              seen.push({ text, values: values ?? [] });
+              return tx.query(text, values);
+            },
+          },
+          T1,
+          doc,
+          docId,
+        );
+        await tx.query("set local enable_seqscan = off");
+        const plan = await tx.query<{ "QUERY PLAN": unknown }>(
+          `explain (format json) ${seen[0]?.text ?? ""}`,
+          seen[0]?.values,
+        );
+        return JSON.stringify(plan.rows[0]?.["QUERY PLAN"]);
+      });
+      expect(used).toContain(idx);
+      expect(used).not.toContain("Seq Scan");
+    }
   });
 });
 
