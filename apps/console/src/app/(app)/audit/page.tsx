@@ -20,6 +20,8 @@ import { diffJson, show } from "@/lib/diff.ts";
 import { auditQueryString, useAudit, useAuditEntry } from "@/lib/queries.ts";
 import { useTenant } from "@/lib/tenant.tsx";
 
+import s from "./audit.module.css";
+
 import type { AuditFilter } from "@/lib/queries.ts";
 
 const FIELDS = ["actor", "action", "entity", "from", "to"] as const;
@@ -65,32 +67,23 @@ function Entry({ id, onClose }: { id: string | null; onClose: () => void }) {
         <ErrorState error={entry.error} onRetry={() => void entry.refetch()} />
       ) : (
         <Stack>
-          <dl
-            style={{
-              display: "grid",
-              gridTemplateColumns: "max-content 1fr",
-              gap: "8px 16px",
-              margin: 0,
-            }}
-          >
+          <dl className={s.detailList}>
             <dt className="muted">When</dt>
-            <dd style={{ margin: 0 }}>{new Date(entry.data.at).toLocaleString()}</dd>
+            <dd className={s.detailValue}>{new Date(entry.data.at).toLocaleString()}</dd>
             <dt className="muted">Who</dt>
-            <dd style={{ margin: 0 }} className="num">
+            <dd className={`num ${s.detailValue ?? ""}`}>
               {entry.data.actor.type} {entry.data.actor.id}
             </dd>
             <dt className="muted">Action</dt>
-            <dd style={{ margin: 0 }}>{entry.data.action}</dd>
+            <dd className={s.detailValue}>{entry.data.action}</dd>
             <dt className="muted">Record</dt>
-            <dd style={{ margin: 0 }} className="num">
+            <dd className={`num ${s.detailValue ?? ""}`}>
               {entry.data.entity.type} {entry.data.entity.id ?? ""}
             </dd>
             <dt className="muted">Request</dt>
-            <dd style={{ margin: 0 }} className="num">
-              {entry.data.requestId}
-            </dd>
+            <dd className={`num ${s.detailValue ?? ""}`}>{entry.data.requestId}</dd>
             <dt className="muted">Integrity</dt>
-            <dd style={{ margin: 0 }}>
+            <dd className={s.detailValue}>
               {entry.data.chained ? (
                 <Badge tone="accent">Sealed in the hash chain</Badge>
               ) : (
@@ -116,14 +109,10 @@ function Entry({ id, onClose }: { id: string | null; onClose: () => void }) {
                     <tr key={c.path}>
                       <td className="num">{c.path}</td>
                       <td>
-                        <del style={{ color: "var(--wb-color-danger-text)" }}>{show(c.before)}</del>
+                        <del className={s.removed}>{show(c.before)}</del>
                       </td>
                       <td>
-                        <ins
-                          style={{ color: "var(--wb-color-success-text)", textDecoration: "none" }}
-                        >
-                          {show(c.after)}
-                        </ins>
+                        <ins className={s.added}>{show(c.after)}</ins>
                       </td>
                     </tr>
                   ))}
@@ -203,12 +192,7 @@ function AuditView() {
           apply();
         }}
         aria-label="Filter the audit log"
-        style={{
-          display: "grid",
-          gap: 12,
-          gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))",
-          alignItems: "end",
-        }}
+        className={s.filterForm}
       >
         <TextField
           label="Who (user id)"

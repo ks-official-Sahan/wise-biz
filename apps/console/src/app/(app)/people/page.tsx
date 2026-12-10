@@ -29,6 +29,8 @@ import {
 } from "@/lib/queries.ts";
 import { useTenant } from "@/lib/tenant.tsx";
 
+import s from "./people.module.css";
+
 import type { Member, Role } from "@/lib/types.ts";
 import type { SubmitEvent } from "react";
 
@@ -180,13 +182,10 @@ function RolesDialog({
     <Dialog open={member !== null} title="Change roles" onClose={onClose}>
       <Stack>
         {error === null ? null : <Alert tone="danger">{error}</Alert>}
-        <fieldset style={{ border: 0, padding: 0, margin: 0, display: "grid", gap: 8 }}>
+        <fieldset className={s.roleFieldset}>
           <legend className="sr-only">Roles</legend>
           {roles.map((r) => (
-            <label
-              key={r.roleId}
-              style={{ display: "flex", gap: 12, alignItems: "center", minHeight: 44 }}
-            >
+            <label key={r.roleId} className={s.roleOption}>
               <input
                 type="checkbox"
                 checked={selected.has(r.roleId)}
@@ -358,7 +357,7 @@ function PeopleView() {
           ) : (invites.data ?? []).length === 0 ? (
             <p className="muted">No pending invites.</p>
           ) : (
-            <ul style={{ margin: 0, paddingLeft: 20 }}>
+            <ul className={s.invitesList}>
               {(invites.data ?? []).map((i) => (
                 <li key={i.inviteId}>
                   {i.email}{" "}

@@ -20,6 +20,8 @@ import { useTenant } from "@/lib/tenant.tsx";
 
 import s from "../../ops.module.css";
 
+import own from "./detail.module.css";
+
 export default function SalePage() {
   const { id } = useParams<{ id: string }>();
   const { tenant } = useTenant();
@@ -149,7 +151,7 @@ export default function SalePage() {
           <h2>Payment</h2>
           <dl className={s.kv}>
             {(x.tenders ?? []).map((tn) => (
-              <div key={tn.id} style={{ display: "contents" }}>
+              <div key={tn.id} className={own.dlGroup}>
                 <dt>{tenderLabel(tn.kind)}</dt>
                 <dd>
                   {m(tn.amountMinor)}

@@ -28,6 +28,35 @@
   opacity: 0.6;
 }
 
+/* Busy: keep the label, add a spinner, so the press visibly answered while the request runs. */
+.button[aria-busy="true"] {
+  cursor: progress;
+  opacity: 0.85;
+  gap: 8px;
+}
+
+.button[aria-busy="true"]::before {
+  content: "";
+  width: 1em;
+  height: 1em;
+  border: 2px solid currentcolor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: spin 0.7s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .button[aria-busy="true"]::before {
+    animation-duration: 2.4s;
+  }
+}
+
 @media (pointer: coarse) {
   .button {
     min-height: 48px;

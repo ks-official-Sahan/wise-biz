@@ -18,6 +18,8 @@ import { barRuns, ean13Modules, isEan13, sheetCount, toEan13, toZpl } from "@/li
 
 import s from "../stock.module.css";
 
+import own from "./labels.module.css";
+
 import type { Hit } from "@/components/variant-picker.tsx";
 import type { LabelItem } from "@/lib/labels.ts";
 
@@ -40,7 +42,7 @@ function Bars({ code }: { code: string }) {
       aria-label={`Barcode ${shown}`}
       width="100%"
       preserveAspectRatio="none"
-      style={{ maxWidth: 160, height: 44 }}
+      className={own.barcode}
     >
       {barRuns(modules).map((r) => (
         <rect key={r.x} x={r.x} y={0} width={r.w} height={40} fill="#000" />

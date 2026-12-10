@@ -30,9 +30,6 @@ import s from "./branding.module.css";
 
 import type { BlockType, ReceiptBlock, ReceiptTemplate } from "@/lib/branding.ts";
 
-/** Icon buttons keep a 44 px touch target. */
-const TARGET = { minWidth: 44, minHeight: 44 } as const;
-
 export function ReceiptEditor() {
   const { tenant } = useTenant();
   const templates = useReceiptTemplates(tenant.tenantId);
@@ -168,10 +165,7 @@ function Editor({
         <h2>Layout</h2>
         <ol className={s.list} aria-label="Receipt blocks, top to bottom">
           {blocks.map((b, i) => (
-            <li
-              key={`${b.type}-${String(i)}`}
-              style={{ listStyle: "none", marginLeft: "-1.25rem" }}
-            >
+            <li key={`${b.type}-${String(i)}`} className={s.blockItem}>
               <div className={s.blockRow}>
                 <div>
                   <strong>{label(b.type)}</strong>
@@ -193,7 +187,7 @@ function Editor({
                 <Row>
                   <Button
                     variant="ghost"
-                    style={TARGET}
+                    className={s.moveTarget}
                     disabled={i === 0}
                     aria-label={`Move ${label(b.type)} up`}
                     onClick={() => {
@@ -206,7 +200,7 @@ function Editor({
                   </Button>
                   <Button
                     variant="ghost"
-                    style={TARGET}
+                    className={s.moveTarget}
                     disabled={i === blocks.length - 1}
                     aria-label={`Move ${label(b.type)} down`}
                     onClick={() => {
@@ -219,7 +213,7 @@ function Editor({
                   </Button>
                   <Button
                     variant="ghost"
-                    style={TARGET}
+                    className={s.moveTarget}
                     aria-label={`Remove ${label(b.type)}`}
                     onClick={() => {
                       edit(() => {

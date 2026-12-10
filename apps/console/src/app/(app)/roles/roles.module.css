@@ -1,0 +1,22 @@
+.permissionGroup {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 4px;
+}
+.groupLegend {
+  font-weight: 500;
+  margin-bottom: 8px;
+}
+.permission {
+  display: grid;
+  grid-template-columns: 24px 1fr;
+  gap: 12px;
+  align-items: start;
+  min-height: 44px;
+  padding-block: 6px;
+}
+.checkbox {
+  margin-top: 4px;
+}

@@ -1,0 +1,11 @@
+.page {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+.stack {
+  display: grid;
+  gap: 12px;
+  max-width: 420px;
+}

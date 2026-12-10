@@ -57,8 +57,10 @@ export function auditQueryString(filter: AuditFilter, cursor?: string | null): s
   return s === "" ? "" : `?${s}`;
 }
 
-export const useMyTenants = () =>
+/** `enabled` false while signed out, so no 401 races the sign-in redirect. */
+export const useMyTenants = (enabled = true) =>
   useQuery({
+    enabled,
     queryKey: keys.myTenants,
     queryFn: ({ signal }) =>
       api<{ tenants: MyTenant[] }>("GET", "/v1/tenancy/me/tenants", { signal }),

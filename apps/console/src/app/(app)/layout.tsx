@@ -29,7 +29,7 @@ export default function AppLayout({ children }: { readonly children: ReactNode }
   const session = useSession();
   const signOut = useSignOut();
   const signedIn = session.data !== null;
-  const tenants = useMyTenants();
+  const tenants = useMyTenants(signedIn);
   const activeId = session.data?.session.activeTenantId ?? null;
   const list = useMemo(() => tenants.data?.tenants ?? [], [tenants.data]);
   const active = list.find((t) => t.tenantId === activeId) ?? null;
@@ -73,7 +73,7 @@ export default function AppLayout({ children }: { readonly children: ReactNode }
       router.replace("/onboarding");
     }
   }, [
-    session,
+    session.isPending,
     signedIn,
     tenants.isPending,
     tenants.isError,
@@ -84,7 +84,7 @@ export default function AppLayout({ children }: { readonly children: ReactNode }
     switchTenant,
   ]);
 
-  if (tenants.isError) {
+  if (signedIn && tenants.isError) {
     return (
       <main className={s.main}>
         <ErrorState error={tenants.error} onRetry={() => void tenants.refetch()} />

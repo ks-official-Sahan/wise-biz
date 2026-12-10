@@ -20,6 +20,8 @@ import { COUNTRIES, CURRENCIES, timezones } from "@/lib/locale-data.ts";
 import { keys, useBranches, useOnboarding, useProfile, useRoles } from "@/lib/queries.ts";
 import { useTenant } from "@/lib/tenant.tsx";
 
+import s from "./onboarding.module.css";
+
 import type { Branch, Profile } from "@/lib/types.ts";
 
 const STEPS = ["Business", "First branch", "Invite your team", "Finish"] as const;
@@ -171,20 +173,12 @@ export default function OnboardingPage() {
           {STEPS[step]}
         </h1>
       </div>
-      <ol
-        aria-label="Setup progress"
-        style={{ display: "flex", gap: 8, padding: 0, listStyle: "none", margin: 0 }}
-      >
+      <ol aria-label="Setup progress" className={s.progress}>
         {STEPS.map((label, i) => (
           <li
             key={label}
             aria-current={i === step ? "step" : undefined}
-            style={{
-              flex: 1,
-              height: 4,
-              borderRadius: 2,
-              background: i <= step ? "var(--wb-color-accent)" : "var(--wb-color-border)",
-            }}
+            className={i <= step ? s.done : undefined}
           >
             <span className="sr-only">
               {label}

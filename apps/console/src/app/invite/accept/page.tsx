@@ -10,6 +10,8 @@ import { useSession } from "@/lib/session.ts";
 
 import s from "../../(auth)/auth.module.css";
 
+import own from "./accept.module.css";
+
 interface InviteParams {
   readonly tenantId: string;
   readonly inviteId: string;
@@ -104,7 +106,7 @@ function AcceptInvite() {
 }
 
 function Row({ children }: { readonly children: React.ReactNode }) {
-  return <div style={{ display: "flex", gap: 16 }}>{children}</div>;
+  return <div className={own.row}>{children}</div>;
 }
 
 export default function InviteAcceptPage() {

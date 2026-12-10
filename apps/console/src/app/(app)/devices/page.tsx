@@ -36,6 +36,8 @@ import { useTenant } from "@/lib/tenant.tsx";
 
 import s from "../ops.module.css";
 
+import own from "./devices.module.css";
+
 import type { Device, DeviceAction, EnrollmentCode } from "@/lib/devices.ts";
 import type { SubmitEvent } from "react";
 
@@ -355,29 +357,16 @@ function EnrollDialog({ onClose }: { onClose: () => void }) {
       ) : (
         <Stack>
           <p>Type this code on the new terminal. It works once and expires in 15 minutes.</p>
-          <p
-            style={{
-              fontSize: "var(--wb-font-size-xl)",
-              letterSpacing: "0.15em",
-              fontVariantNumeric: "tabular-nums",
-            }}
-          >
+          <p className={own.setupCode}>
             <strong aria-hidden>{code.code}</strong>
             <span className="sr-only">{`Code ${code.code.split("").join(" ")}`}</span>
           </p>
-          <div
-            style={{
-              display: "flex",
-              flexWrap: "wrap",
-              gap: "var(--wb-space-4)",
-              alignItems: "center",
-            }}
-          >
+          <div className={own.codeActions}>
             <EnrollQr
               payload={enrollmentPayload(code.code)}
               label="QR code of the setup code. Scan it on the new terminal's setup screen."
             />
-            <p className={styles.muted} style={{ margin: 0 }}>
+            <p className={`${styles.muted ?? ""} ${own.qrCaption ?? ""}`}>
               Or scan this QR code on the new terminal.
             </p>
           </div>
@@ -422,13 +411,7 @@ function EnrollQr({ payload, label }: { payload: string; label: string }) {
       aria-label={label}
       viewBox={`0 0 ${String(viewBox)} ${String(viewBox)}`}
       shapeRendering="crispEdges"
-      style={{
-        display: "block",
-        width: "min(100%, calc(var(--wb-space-12) * 3))",
-        height: "auto",
-        background: "#ffffff",
-        borderRadius: "var(--wb-radius-card)",
-      }}
+      className={own.enrollQr}
     >
       <path d={d} fill="#000000" />
     </svg>

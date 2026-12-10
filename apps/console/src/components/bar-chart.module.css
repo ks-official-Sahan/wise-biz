@@ -1,0 +1,11 @@
+.figure {
+  margin: 0;
+}
+.chart {
+  height: 160px;
+  display: block;
+}
+.caption {
+  display: flex;
+  justify-content: space-between;
+}

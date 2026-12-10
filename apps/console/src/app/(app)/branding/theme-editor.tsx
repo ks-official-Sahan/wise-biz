@@ -13,6 +13,7 @@ import {
   SkeletonRows,
   Stack,
   TextField,
+  styleRef,
   styles,
 } from "@/components/ui.tsx";
 import { ApiError, api } from "@/lib/api.ts";
@@ -422,7 +423,7 @@ function Editor({
         {preview.resolved === null ? null : (
           <div
             className={s.preview}
-            style={previewVars(preview.resolved, shownMode)}
+            ref={styleRef(previewVars(preview.resolved, shownMode))}
             aria-label="Theme preview"
             role="group"
           >

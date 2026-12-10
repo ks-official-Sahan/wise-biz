@@ -1,0 +1,19 @@
+.progress {
+  display: flex;
+  gap: 8px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.progress > li {
+  flex: 1;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--wb-color-border);
+  transition: background-color 300ms ease-out;
+}
+
+.progress > li.done {
+  background: var(--wb-color-accent);
+}

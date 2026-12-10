@@ -126,3 +126,12 @@
   border: 1px solid var(--wb-color-border);
   border-radius: var(--wb-radius-md);
 }
+/* Icon-only move/remove buttons: 44px is the existing floor for these controls. */
+.moveTarget {
+  min-width: 44px;
+  min-height: 44px;
+}
+.blockItem {
+  list-style: none;
+  margin-left: -1.25rem;
+}

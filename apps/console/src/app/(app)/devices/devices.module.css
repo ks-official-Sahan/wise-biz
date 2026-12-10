@@ -1,0 +1,21 @@
+.setupCode {
+  font-size: var(--wb-font-size-xl);
+  letter-spacing: 0.15em;
+  font-variant-numeric: tabular-nums;
+}
+.codeActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--wb-space-4);
+  align-items: center;
+}
+.qrCaption {
+  margin: 0;
+}
+.enrollQr {
+  display: block;
+  width: min(100%, calc(var(--wb-space-12) * 3));
+  height: auto;
+  background: #ffffff;
+  border-radius: var(--wb-radius-card);
+}

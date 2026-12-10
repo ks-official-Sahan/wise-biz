@@ -45,6 +45,8 @@ import { useTenant } from "@/lib/tenant.tsx";
 
 import s from "../ops.module.css";
 
+import own from "./reports.module.css";
+
 import type { GroupBy, PresetId, ReportFilter, TaxRateRow } from "@/lib/reports.ts";
 
 const TABS = [
@@ -288,9 +290,7 @@ function Kpi({ label, value }: { label: string; value: string }) {
     <Card>
       <Stack>
         <span className="muted">{label}</span>
-        <span className="num" style={{ fontSize: "var(--wb-font-size-xl)", fontWeight: 500 }}>
-          {value}
-        </span>
+        <span className={`num ${own.kpiValue ?? ""}`}>{value}</span>
       </Stack>
     </Card>
   );

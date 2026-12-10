@@ -1,0 +1,17 @@
+.roleFieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 8px;
+}
+.roleOption {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  min-height: 44px;
+}
+.invitesList {
+  margin: 0;
+  padding-left: 20px;
+}

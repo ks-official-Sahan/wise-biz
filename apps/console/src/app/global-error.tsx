@@ -3,6 +3,8 @@
 import * as Sentry from "@sentry/nextjs";
 import { useEffect } from "react";
 
+import s from "./global-error.module.css";
+
 /** The last-resort error page (the root layout itself failed). It reports the error and offers a retry. */
 export default function GlobalError({
   error,
@@ -17,7 +19,7 @@ export default function GlobalError({
 
   return (
     <html lang="en">
-      <body style={{ fontFamily: "system-ui, sans-serif", padding: "2rem" }}>
+      <body className={s.body}>
         <main role="alert">
           <h1>Something went wrong</h1>
           <p>The page could not be shown. Your data is safe. Try again, or reload the page.</p>

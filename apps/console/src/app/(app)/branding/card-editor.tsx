@@ -33,9 +33,6 @@ import s from "./branding.module.css";
 
 import type { CardBlock, CardBlockType, CardCodeKind, CardTemplate } from "@/lib/cards.ts";
 
-/** Icon buttons keep a 44 px touch target. */
-const TARGET = { minWidth: 44, minHeight: 44 } as const;
-
 type Side = "front" | "back";
 
 export function CardEditor() {
@@ -212,10 +209,7 @@ function SideList({
         {blocks.map((b, i) => {
           const label = cardBlockLabel(b.type);
           return (
-            <li
-              key={`${b.type}-${String(i)}`}
-              style={{ listStyle: "none", marginLeft: "-1.25rem" }}
-            >
+            <li key={`${b.type}-${String(i)}`} className={s.blockItem}>
               <div className={s.blockRow}>
                 <div>
                   <strong>{label}</strong>
@@ -249,7 +243,7 @@ function SideList({
                 <Row>
                   <Button
                     variant="ghost"
-                    style={TARGET}
+                    className={s.moveTarget}
                     disabled={i === 0}
                     aria-label={`Move ${label} up on the ${side}`}
                     onClick={() => {
@@ -260,7 +254,7 @@ function SideList({
                   </Button>
                   <Button
                     variant="ghost"
-                    style={TARGET}
+                    className={s.moveTarget}
                     disabled={i === blocks.length - 1}
                     aria-label={`Move ${label} down on the ${side}`}
                     onClick={() => {
@@ -271,7 +265,7 @@ function SideList({
                   </Button>
                   <Button
                     variant="ghost"
-                    style={TARGET}
+                    className={s.moveTarget}
                     aria-label={`Remove ${label} from the ${side}`}
                     onClick={() => {
                       onChange((cur) => cur.filter((_, j) => j !== i));

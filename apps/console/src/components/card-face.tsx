@@ -7,6 +7,7 @@ import { barRuns } from "@/lib/labels.ts";
 import { qrMatrix, qrPath } from "@/lib/qr.ts";
 
 import s from "./card-face.module.css";
+import { styleRef } from "./ui.tsx";
 
 import type { CardBlock, CardCodeKind } from "@/lib/cards.ts";
 
@@ -109,7 +110,7 @@ export function CardFace({
   return (
     <section
       className={`${s.card ?? ""} ${side === "front" ? (s.front ?? "") : ""}`}
-      style={vars}
+      ref={styleRef(vars)}
       aria-label={`Card ${side}`}
     >
       {blocks.map((b, i) => (

@@ -2,6 +2,8 @@
 
 import { bars } from "@/lib/reports.ts";
 
+import s from "./bar-chart.module.css";
+
 /**
  * Daily bars drawn with plain SVG (no chart library on the page). The chart is a picture of the table beneath it, which
  * is the accessible version: every value is readable there. Colours come from the console tokens, so light and dark
@@ -22,14 +24,14 @@ export function BarChart({
   const first = series[0];
   const last = series.at(-1);
   return (
-    <figure style={{ margin: 0 }}>
+    <figure className={s.figure}>
       <svg
         viewBox={`0 0 ${String(W)} ${String(H + 4)}`}
         width="100%"
         role="img"
         aria-label={`${label}, ${first?.day ?? ""} to ${last?.day ?? ""}`}
         preserveAspectRatio="none"
-        style={{ height: 160, display: "block" }}
+        className={s.chart}
       >
         <line x1="0" y1={H + 1} x2={W} y2={H + 1} stroke="var(--wb-color-border)" strokeWidth="1" />
         {shape.map((b) => (
@@ -46,7 +48,7 @@ export function BarChart({
           </rect>
         ))}
       </svg>
-      <figcaption className="muted" style={{ display: "flex", justifyContent: "space-between" }}>
+      <figcaption className={`muted ${s.caption ?? ""}`}>
         <span>{first?.day}</span>
         <span>{last?.day}</span>
       </figcaption>

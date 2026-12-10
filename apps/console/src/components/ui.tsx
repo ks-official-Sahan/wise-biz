@@ -197,8 +197,22 @@ export function Badge({
   return <span className={cx(s.badge, cls)}>{children}</span>;
 }
 
+/**
+ * Dynamic inline styles without a `style` attribute. The strict CSP (lib/csp.ts) blocks style attributes in server
+ * HTML, while CSSOM writes from script are allowed. Numbers are px; `--name` keys set custom properties.
+ */
+export function styleRef(style: Readonly<Record<string, string | number>>) {
+  return (el: HTMLElement | SVGElement | null): void => {
+    if (el === null) return;
+    for (const [k, v] of Object.entries(style)) {
+      const prop = k.startsWith("--") ? k : k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
+      el.style.setProperty(prop, typeof v === "number" ? `${String(v)}px` : v);
+    }
+  };
+}
+
 export function Skeleton({ width, height }: { readonly width: string; readonly height: number }) {
-  return <span aria-hidden className={s.skeleton} style={{ width, height }} />;
+  return <span aria-hidden className={s.skeleton} ref={styleRef({ width, height })} />;
 }
 
 /** Loading placeholder with the final shape, announced once as busy. */

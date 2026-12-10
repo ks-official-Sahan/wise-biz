@@ -17,6 +17,7 @@ import {
   SkeletonRows,
   Stack,
   TextField,
+  styleRef,
   styles,
 } from "@/components/ui.tsx";
 import { ApiError, api } from "@/lib/api.ts";
@@ -471,7 +472,7 @@ export default function CatalogPage() {
               </thead>
               <tbody className={s.rows}>
                 {range.start === 0 ? null : (
-                  <tr aria-hidden style={{ height: range.start * ROW_PX }}>
+                  <tr aria-hidden ref={styleRef({ height: range.start * ROW_PX })}>
                     <td colSpan={7} />
                   </tr>
                 )}
@@ -515,7 +516,7 @@ export default function CatalogPage() {
                   );
                 })}
                 {range.end >= rows.length ? null : (
-                  <tr aria-hidden style={{ height: (rows.length - range.end) * ROW_PX }}>
+                  <tr aria-hidden ref={styleRef({ height: (rows.length - range.end) * ROW_PX })}>
                     <td colSpan={7} />
                   </tr>
                 )}

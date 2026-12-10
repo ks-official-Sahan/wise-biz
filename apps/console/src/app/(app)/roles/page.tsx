@@ -21,6 +21,8 @@ import { PERMISSION_GROUPS, diffGrants } from "@/lib/permissions.ts";
 import { keys, useApiMutation, useRoles } from "@/lib/queries.ts";
 import { useTenant } from "@/lib/tenant.tsx";
 
+import s from "./roles.module.css";
+
 import type { Role } from "@/lib/types.ts";
 
 const label = (name: string): string => name.replace(/_/g, " ");
@@ -58,23 +60,10 @@ function RoleEditor({ role }: { role: Role }) {
         </Row>
         {error === null ? null : <Alert tone="danger">{error}</Alert>}
         {PERMISSION_GROUPS.map((g) => (
-          <fieldset
-            key={g.module}
-            style={{ border: 0, padding: 0, margin: 0, display: "grid", gap: 4 }}
-          >
-            <legend style={{ fontWeight: 500, marginBottom: 8 }}>{g.module}</legend>
+          <fieldset key={g.module} className={s.permissionGroup}>
+            <legend className={s.groupLegend}>{g.module}</legend>
             {g.items.map((p) => (
-              <label
-                key={p.permission}
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "24px 1fr",
-                  gap: 12,
-                  alignItems: "start",
-                  minHeight: 44,
-                  paddingBlock: 6,
-                }}
-              >
+              <label key={p.permission} className={s.permission}>
                 <input
                   type="checkbox"
                   disabled={locked}
@@ -86,7 +75,7 @@ function RoleEditor({ role }: { role: Role }) {
                     setDraft(next);
                     setReview(false);
                   }}
-                  style={{ marginTop: 4 }}
+                  className={s.checkbox}
                 />
                 <span>
                   <strong>{p.label}</strong>

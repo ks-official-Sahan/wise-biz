@@ -24,6 +24,8 @@ import { COUNTRIES, CURRENCIES, timezones } from "@/lib/locale-data.ts";
 import { keys, useApiMutation, useBranches, useLocations, useProfile } from "@/lib/queries.ts";
 import { useTenant } from "@/lib/tenant.tsx";
 
+import s from "./settings.module.css";
+
 import type { Branch, BranchKind, LocationKind, Profile } from "@/lib/types.ts";
 
 const TABS = [
@@ -277,7 +279,7 @@ function Locations({ branch }: { branch: Branch }) {
       {locations.isPending ? (
         <SkeletonRows rows={2} label="Loading locations" />
       ) : (
-        <ul style={{ margin: 0, padding: 0, listStyle: "none", display: "grid", gap: 8 }}>
+        <ul className={s.locationList}>
           {(locations.data ?? []).map((l) => (
             <li key={l.locationId}>
               <Row spread>

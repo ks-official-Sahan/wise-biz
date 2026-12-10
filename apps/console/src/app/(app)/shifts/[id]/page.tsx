@@ -20,6 +20,8 @@ import { useTenant } from "@/lib/tenant.tsx";
 
 import s from "../../ops.module.css";
 
+import own from "./detail.module.css";
+
 export default function ShiftPage() {
   const { id } = useParams<{ id: string }>();
   const { tenant } = useTenant();
@@ -111,7 +113,7 @@ export default function ShiftPage() {
           <h2>By payment type</h2>
           <dl className={s.kv}>
             {z.tenders.map((tn) => (
-              <div key={tn.kind} style={{ display: "contents" }}>
+              <div key={tn.kind} className={own.dlGroup}>
                 <dt>{tenderLabel(tn.kind)}</dt>
                 <dd>
                   {m(tn.salesMinor)}
@@ -125,7 +127,7 @@ export default function ShiftPage() {
           <dl className={s.kv}>
             {cashWalk(z).map((row) =>
               row.minor === 0 ? null : (
-                <div key={row.label} style={{ display: "contents" }}>
+                <div key={row.label} className={own.dlGroup}>
                   <dt>{row.label}</dt>
                   <dd>{m(row.minor)}</dd>
                 </div>
