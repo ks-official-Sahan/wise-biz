@@ -254,6 +254,34 @@ describe("HTML receipt", () => {
     expect(html).toContain('<a href="https://r.example.com/abc123">');
   });
 
+  it("follows the template's block order like the paper, the footer last", () => {
+    const fixed = renderHtml(doc, { timeZone: "UTC" });
+    const html = renderHtml(
+      {
+        ...doc,
+        blocks: [
+          { type: "totals" },
+          { type: "text", text: "Wifi <guest>", align: "right" },
+          { type: "lines" },
+          { type: "business" },
+        ],
+      },
+      { timeZone: "UTC" },
+    );
+    const at = (s: string) => html.indexOf(s);
+    expect(at("Subtotal")).toBeGreaterThan(-1);
+    expect(at("Subtotal")).toBeLessThan(at("Wifi &lt;guest&gt;"));
+    expect(at('style="text-align:right"')).toBeGreaterThan(-1);
+    expect(at("Wifi &lt;guest&gt;")).toBeLessThan(at("Green Tea"));
+    expect(at("Green Tea")).toBeLessThan(at("<h1>Café Wise"));
+    expect(at("<h1>Café Wise")).toBeLessThan(at("No returns without receipt"));
+    expect(html).not.toContain("Served by");
+    expect(html).not.toContain("<a ");
+    // Without a template the page is the fixed layout.
+    expect(renderHtml({ ...doc, blocks: undefined }, { timeZone: "UTC" })).toBe(fixed);
+    expect(fixed).toContain("Served by");
+  });
+
   it("links only http(s) URLs and works without optional blocks", () => {
     const html = renderHtml({
       ...doc,

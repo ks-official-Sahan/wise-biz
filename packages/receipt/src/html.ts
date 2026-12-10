@@ -1,6 +1,6 @@
 import { formatDateTime, formatMinor } from "./model.ts";
 
-import type { ReceiptDoc } from "./model.ts";
+import type { ReceiptBlock, ReceiptDoc } from "./model.ts";
 
 const ESCAPES: Readonly<Record<string, string>> = {
   "&": "&amp;",
@@ -68,15 +68,39 @@ export function renderHtml(doc: ReceiptDoc, options: { timeZone?: string } = {})
   const link = doc.qrUrl === undefined ? undefined : safeUrl(doc.qrUrl);
   const para = (items: readonly string[] | undefined) =>
     (items ?? []).map((t) => `<p>${escapeHtml(t)}</p>`).join("");
+  const qr =
+    link === undefined ? "" : `<p><a href="${escapeHtml(link)}">${escapeHtml(link)}</a></p>`;
+  const block: Record<ReceiptBlock["type"], (b: ReceiptBlock) => string> = {
+    business: () =>
+      `<h1>${escapeHtml(doc.store.name)}</h1>${para(doc.store.address)}${para(doc.store.taxIds)}${para(doc.header)}`,
+    "sale-info": () =>
+      `<p>${escapeHtml(doc.number)}</p><p>${escapeHtml(formatDateTime(doc.at, doc.locale, options.timeZone))}</p>${doc.operator === undefined ? "" : `<p>Served by ${escapeHtml(doc.operator)}</p>`}`,
+    lines: () => `<table>${lines}</table>`,
+    totals: () => `<table>${rows(totals)}</table>`,
+    payments: () =>
+      `<table>${rows(paid)}</table>\n${doc.loyalty === undefined ? "" : `<p>Loyalty balance: ${escapeHtml(doc.loyalty.balance)}</p>`}${doc.note === undefined ? "" : `<p>${escapeHtml(doc.note)}</p>`}`,
+    text: (b) =>
+      b.text === undefined || b.text.trim() === ""
+        ? ""
+        : `<p style="text-align:${b.align ?? "left"}">${escapeHtml(b.text)}</p>`,
+    qr: () => qr,
+    // shortcut: the page has no logo bytes and a screen needs no barcode; add when logo upload lands.
+    logo: () => "",
+    barcode: () => "",
+  };
+  const body =
+    doc.blocks === undefined
+      ? (["business", "sale-info", "lines", "totals", "payments"] as const)
+          .map((type) => block[type]({ type }))
+          .join("\n") + `${para(doc.footer)}${qr}`
+      : doc.blocks
+          .map((b) => block[b.type](b))
+          .filter((h) => h !== "")
+          .join("\n") + `\n${para(doc.footer)}`;
   return `<!doctype html>
 <html lang="${escapeHtml(doc.locale)}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHtml(doc.number)}</title>
 <style>body{font:15px/1.4 system-ui,sans-serif;margin:0;background:#f4f4f4;color:#111}main{max-width:380px;margin:16px auto;background:#fff;padding:20px;border-radius:8px}h1{font-size:18px;text-align:center;margin:0 0 4px}p{margin:2px 0;text-align:center;color:#444}table{width:100%;border-collapse:collapse;margin:10px 0;border-top:1px dashed #999}td{padding:2px 0;vertical-align:top}.num{text-align:right;font-variant-numeric:tabular-nums}.sub td{color:#555;font-size:13px}.strong td{font-weight:700;font-size:17px}</style></head>
 <body><main>
-<h1>${escapeHtml(doc.store.name)}</h1>${para(doc.store.address)}${para(doc.store.taxIds)}${para(doc.header)}
-<p>${escapeHtml(doc.number)}</p><p>${escapeHtml(formatDateTime(doc.at, doc.locale, options.timeZone))}</p>${doc.operator === undefined ? "" : `<p>Served by ${escapeHtml(doc.operator)}</p>`}
-<table>${lines}</table>
-<table>${rows(totals)}</table>
-<table>${rows(paid)}</table>
-${doc.loyalty === undefined ? "" : `<p>Loyalty balance: ${escapeHtml(doc.loyalty.balance)}</p>`}${doc.note === undefined ? "" : `<p>${escapeHtml(doc.note)}</p>`}${para(doc.footer)}${link === undefined ? "" : `<p><a href="${escapeHtml(link)}">${escapeHtml(link)}</a></p>`}
+${body}
 </main></body></html>`;
 }
