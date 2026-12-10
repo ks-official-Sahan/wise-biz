@@ -190,6 +190,18 @@ describe("review hardening", () => {
     expect((await h.identity.getSession(headers))?.activeTenantId).toBe(tenantId);
   });
 
+  it("displayNames returns names for known ids in one call and skips unknown ids", async () => {
+    await signUpVerified(h, "named@example.com");
+    const jar = await signedInJar(h, "named@example.com");
+    const s = await h.identity.getSession(jar.sessionHeaders());
+    if (!s) throw new Error("expected a session");
+    const stranger = uuidv7();
+    const names = await h.identity.displayNames([s.userId, stranger]);
+    expect(names.size).toBe(1);
+    expect(typeof names.get(s.userId)).toBe("string");
+    expect(names.has(stranger)).toBe(false);
+  });
+
   it("stores the kernel-provided IP header, ignoring a client x-forwarded-for", async () => {
     const email = "ip@example.com";
     await signUpVerified(h, email);

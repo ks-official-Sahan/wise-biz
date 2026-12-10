@@ -303,7 +303,7 @@ function PeopleView() {
               {rows.map((m) => (
                 <tr key={m.membershipId}>
                   <td className="num">
-                    {m.userId === userId ? "You" : `${m.userId.slice(0, 8)}…`}
+                    {m.userId === userId ? "You" : (m.displayName ?? `${m.userId.slice(0, 8)}…`)}
                   </td>
                   <td>
                     <Row>
@@ -328,7 +328,7 @@ function PeopleView() {
                       onClick={() => {
                         setEditing(m);
                       }}
-                      aria-label={`Change roles of ${m.userId === userId ? "yourself" : m.userId}`}
+                      aria-label={`Change roles of ${m.userId === userId ? "yourself" : (m.displayName ?? m.userId)}`}
                     >
                       Change roles
                     </Button>

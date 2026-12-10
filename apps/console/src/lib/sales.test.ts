@@ -11,6 +11,20 @@ describe("operator labels", () => {
     expect(operatorLabel(ME, names)).toBe("You");
     expect(operatorLabel(OTHER, names)).toBe(shortId(OTHER));
   });
+  it("shows a member's display name, and a short id when identity has none", () => {
+    const names = operatorNames(
+      [
+        { userId: ME, displayName: "Me Myself" },
+        { userId: OTHER, displayName: "Nimal Perera" },
+      ],
+      ME,
+    );
+    expect(operatorLabel(ME, names)).toBe("You");
+    expect(operatorLabel(OTHER, names)).toBe("Nimal Perera");
+    expect(operatorLabel(OTHER, operatorNames([{ userId: OTHER, displayName: null }], ME))).toBe(
+      shortId(OTHER),
+    );
+  });
   it("falls back to a short id for someone who is no longer a member", () => {
     expect(operatorLabel(OTHER, operatorNames([{ userId: ME }], ME))).toBe(shortId(OTHER));
     expect(shortId(OTHER)).toHaveLength(9);

@@ -150,7 +150,10 @@ const unwiredNonces: NonceStore = {
 
 /** Route/permission shapes only (OpenAPI generation, tests): the session port is not wired and must never be called. */
 export const docModules: readonly WbModule[] = createModules(
-  { setActiveTenant: () => Promise.reject(new Error("docModules: session port is not wired")) },
+  {
+    setActiveTenant: () => Promise.reject(new Error("docModules: session port is not wired")),
+    displayNames: () => Promise.reject(new Error("docModules: session port is not wired")),
+  },
   {},
   { nonces: unwiredNonces, pinPepper: "docs-only-pepper-never-used-for-real-pins" },
   createMemoryStore(),

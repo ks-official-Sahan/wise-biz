@@ -55,6 +55,7 @@ async function business() {
 interface MemberDto {
   membershipId: string;
   userId: string;
+  displayName: string | null;
   roles: string[];
   branchIds: string[] | null;
 }
@@ -89,6 +90,7 @@ describe("GET /v1/tenancy/members", () => {
     ]);
     const byUser = new Map(members.map((m) => [m.userId, m]));
     expect(byUser.get(cashier.userId)).toMatchObject({
+      displayName: `User ${cashier.userId.slice(-4)}`,
       roles: ["cashier"],
       branchIds: [b.storeId],
     });
@@ -122,6 +124,18 @@ describe("GET /v1/tenancy/members", () => {
     );
     // BEGIN, set_config, the list statement, COMMIT: a single data query.
     expect(count).toBeLessThanOrEqual(4);
+  });
+
+  it("asks identity for the whole page's names in one call; an unknown user has a null name", async () => {
+    const b = await business();
+    await inviteAndAccept(pool, b.owner, b.tenantId, "nameless@example.com", [b.cashierId]);
+    const sessions = fakeSessions();
+    sessions.displayNames.mockResolvedValueOnce(new Map());
+    const app = appFor(pool, await memberAuth(pool, b.owner, b.tenantId), sessions);
+    const members = await listMembers(app);
+    expect(sessions.displayNames).toHaveBeenCalledTimes(1);
+    expect(sessions.displayNames.mock.calls[0]?.[0]).toEqual(members.map((m) => m.userId));
+    expect(members.every((m) => m.displayName === null)).toBe(true);
   });
 
   it("404 without tenancy:read; anonymous 401", async () => {

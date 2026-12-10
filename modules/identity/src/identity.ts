@@ -27,6 +27,8 @@ export interface IdentityPort {
   getSession(headers: Headers): Promise<IdentitySession | null>;
   /** Matches the session on id AND owner, so one user can never move another user's session. */
   setActiveTenant(sessionId: string, userId: string, tenantId: string | null): Promise<void>;
+  /** Names of these users in one query (users_pkey). Unknown ids are left out. */
+  displayNames(userIds: readonly string[]): Promise<ReadonlyMap<string, string>>;
   /** Better Auth handler, mounted at /v1/auth/*. */
   handler(req: Request): Promise<Response>;
 }
@@ -290,6 +292,13 @@ export function createIdentity(opts: CreateIdentityOptions): IdentityPort {
         "UPDATE identity.sessions SET active_tenant_id = $2, updated_at = now() WHERE id = $1 AND user_id = $3",
         [sessionId, tenantId, userId],
       );
+    },
+    async displayNames(userIds) {
+      const res = await opts.pool.query<{ id: string; name: string }>(
+        "SELECT id, name FROM identity.users WHERE id = ANY($1::uuid[])",
+        [[...userIds]],
+      );
+      return new Map(res.rows.map((r) => [r.id, r.name]));
     },
     handler: (req) => auth.handler(req),
   };

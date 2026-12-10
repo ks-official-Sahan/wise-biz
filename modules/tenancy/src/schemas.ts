@@ -116,6 +116,8 @@ export const MemberSchema = z
   .object({
     membershipId: Id,
     userId: Id,
+    /** From the identity user row; null when that user is gone. */
+    displayName: z.string().nullable(),
     status: z.enum(["active", "suspended"]),
     roles: z.array(z.string()),
     branchIds: NullableIds,

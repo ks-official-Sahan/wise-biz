@@ -271,4 +271,9 @@ export interface TenancyRepository {
 export interface ActiveTenantSetter {
   /** The session row is matched on BOTH ids, so a caller can only move its own session. */
   setActiveTenant(sessionId: string, userId: string, tenantId: string | null): Promise<void>;
+  /**
+   * Display names for these users, in ONE lookup. Callers pass only ids already proven members of the tenant (read
+   * under RLS), so this never reveals a stranger's name. A user missing from the map has no name to show.
+   */
+  displayNames(userIds: readonly string[]): Promise<ReadonlyMap<string, string>>;
 }

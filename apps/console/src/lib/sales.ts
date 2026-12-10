@@ -210,15 +210,16 @@ export const useShift = (t: string, id: string) =>
 export const shortId = (id: string): string => `${id.slice(0, 8)}…`;
 
 /**
- * Builds the operator id -> label map once per page. The members payload has no display name, so a member shows
- * "You" for the signed-in user and a short id for everyone else.
+ * Builds the operator id -> label map once per page: "You" for the signed-in user, the identity display name for
+ * everyone else, and a short id when identity has no name.
  */
 export function operatorNames(
-  members: readonly { readonly userId: string }[],
+  members: readonly { readonly userId: string; readonly displayName?: string | null }[],
   me: string,
 ): ReadonlyMap<string, string> {
   const names = new Map<string, string>();
-  for (const m of members) names.set(m.userId, m.userId === me ? "You" : shortId(m.userId));
+  for (const m of members)
+    names.set(m.userId, m.userId === me ? "You" : (m.displayName ?? shortId(m.userId)));
   return names;
 }
 

@@ -43,6 +43,8 @@ export interface Location {
 export interface Member {
   readonly membershipId: string;
   readonly userId: string;
+  /** From identity; null when the user record is gone. */
+  readonly displayName: string | null;
   readonly status: "active" | "suspended";
   readonly roles: readonly string[];
   readonly branchIds: readonly string[] | null;

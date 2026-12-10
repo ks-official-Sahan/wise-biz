@@ -94,7 +94,13 @@ export async function memberAuth(
 
 /** Fake identity session port: records calls, can be told to fail. */
 export function fakeSessions() {
-  return { setActiveTenant: vi.fn<ActiveTenantSetter["setActiveTenant"]>(() => Promise.resolve()) };
+  return {
+    setActiveTenant: vi.fn<ActiveTenantSetter["setActiveTenant"]>(() => Promise.resolve()),
+    // Every user is named after its id tail, so a test can tell the name came from this port.
+    displayNames: vi.fn<ActiveTenantSetter["displayNames"]>((ids) =>
+      Promise.resolve(new Map(ids.map((id) => [id, `User ${id.slice(-4)}`]))),
+    ),
+  };
 }
 
 /**

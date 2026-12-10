@@ -508,12 +508,18 @@ export function mountAdminRoutes(app: OpenAPIHono<AppEnv>, deps: AdminDeps): voi
       repo.listMembers(tx, tenant.tenantId, limit + 1, q.cursor),
     );
     const page = rows.slice(0, limit);
+    // After the tx: the ids are this tenant's members (RLS), so identity only names people the caller may list.
+    const names =
+      page.length === 0
+        ? new Map<string, string>()
+        : await deps.sessions.displayNames(page.map((m) => m.userId));
     return json(
       c,
       {
         members: page.map((m) => ({
           membershipId: m.membershipId,
           userId: m.userId,
+          displayName: names.get(m.userId) ?? null,
           status: m.status,
           roles: m.roles,
           branchIds: m.branchIds,
