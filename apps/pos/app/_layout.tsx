@@ -18,6 +18,8 @@ import type { ReactNode } from "react";
 function Themed({ children }: { children: ReactNode }) {
   const dispatch = useAppDispatch();
   const mode = useAppSelector((s) => s.ui.modePreference);
+  // themeFor() reads the applied tenant theme; subscribing to themeId re-renders when the controller swaps it.
+  useAppSelector((s) => s.ui.themeId);
   return (
     <ThemeProvider
       theme={themeFor()}

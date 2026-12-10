@@ -143,6 +143,26 @@ export function changesOf(payload: unknown): { tenantId: string; rows: ChangeRow
         const x = Settings.parse(d);
         return [upsert("loyalty", "settings", "settings", x, x.version)];
       }
+      case "theming.theme.published": {
+        // The design is validated on the device (parseThemeInput); a bad one falls back to the platform theme there.
+        const x = z
+          .object({
+            themeId: str,
+            version: z.number().int().min(1),
+            name: str,
+            input: z.record(z.string(), z.unknown()),
+          })
+          .parse(d);
+        return [
+          upsert(
+            "theme",
+            "theme",
+            "tenant",
+            { themeId: x.themeId, version: x.version, name: x.name, input: x.input },
+            x.version,
+          ),
+        ];
+      }
       case "loyalty.points.earned":
       case "loyalty.points.redeemed":
       case "loyalty.points.reversed":
@@ -243,6 +263,7 @@ const EVENTS = [
   "loyalty.points.adjusted@v1",
   "loyalty.tier.changed@v1",
   "loyalty.redemption.flagged@v1",
+  "theming.theme.published@v1",
 ] as const;
 
 /**

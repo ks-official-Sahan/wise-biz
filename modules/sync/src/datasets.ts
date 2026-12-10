@@ -6,6 +6,7 @@ export const DATASETS = [
   "promotions",
   "stock_branch",
   "loyalty",
+  "theme",
 ] as const;
 export type Dataset = (typeof DATASETS)[number];
 export const isDataset = (s: string): s is Dataset => (DATASETS as readonly string[]).includes(s);

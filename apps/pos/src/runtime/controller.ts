@@ -29,7 +29,8 @@ import {
   openSigner,
   signedFetchFor,
 } from "../platform/index.ts";
-import { sessionSlice } from "../state/slices.ts";
+import { sessionSlice, uiSlice } from "../state/slices.ts";
+import { applyTenantTheme } from "../ui/theme.ts";
 
 import type {
   DeviceIdentity,
@@ -50,6 +51,7 @@ export const DATASETS: readonly Dataset[] = [
   "promotions",
   "stock_branch",
   "loyalty",
+  "theme",
 ];
 const HEARTBEAT_MS = 60_000;
 const POLL_MS = 45_000;
@@ -153,6 +155,10 @@ export function createController(deps: ControllerDeps) {
       pollMs: POLL_MS,
       now: clock.now,
       onError: report,
+      onPullEvent: (e) => {
+        if ((e.type === "pulled" || e.type === "bootstrapped") && e.dataset === "theme")
+          loadTheme().catch(report);
+      },
       onPushEvent: (e) => {
         if (e.type === "blocked") {
           dispatch(
@@ -170,12 +176,22 @@ export function createController(deps: ControllerDeps) {
         : {}),
     });
     // Offline cold start must not wait for the network: the loops retry on their own.
+    loadTheme().catch(report);
     client.start().catch(report);
     heartbeatTimer = setInterval(() => {
       beat().catch(report);
     }, HEARTBEAT_MS);
     beat().catch(report);
     watchFirstSync().catch(report);
+  }
+
+  /** Applies the tenant's synced theme (or the platform one) and bumps ui.themeId so the layout re-renders. */
+  async function loadTheme(): Promise<void> {
+    if (client === undefined) return;
+    const rows = await client.db.all<{ payload: string }>(
+      "SELECT payload FROM entities WHERE dataset = 'theme' AND entity = 'theme' AND entity_id = 'tenant'",
+    );
+    dispatch(uiSlice.actions.setThemeId(applyTenantTheme(rows[0]?.payload)));
   }
 
   /** Moves enrolled -> locked once every dataset has its first snapshot. */

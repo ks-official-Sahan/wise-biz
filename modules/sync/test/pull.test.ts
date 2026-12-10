@@ -250,6 +250,26 @@ describe("changesOf", () => {
           payload: { customerId: cust, balance: 40, accountVersion: 7 },
         },
       ]);
+    // One published theme per tenant: the device keeps the newest under a fixed id.
+    const input = { brand: "#0f766e" };
+    expect(
+      changesOf(
+        event("theming.theme.published", { themeId: "t1", version: 4, name: "Teal", input }),
+      ).rows,
+    ).toEqual([
+      {
+        dataset: "theme",
+        scopeKey: "all",
+        entity: "theme",
+        entityId: "tenant",
+        op: "upsert",
+        version: 4,
+        payload: { themeId: "t1", version: 4, name: "Teal", input },
+      },
+    ]);
+    expect(() =>
+      changesOf(event("theming.theme.published", { themeId: "t1", version: 4, name: "Teal" })),
+    ).toThrow();
     expect(changesOf(event("identity.user.created", {})).rows).toEqual([]);
     expect(() => changesOf(event("catalog.variant.upserted", {}))).toThrow("lacks");
     expect(() => changesOf({ nope: true })).toThrow();
@@ -577,6 +597,7 @@ describe("realtime hints", () => {
       "all:promotions",
       `l:${LOC}:stock_branch`,
       "all:loyalty",
+      "all:theme",
     ]);
     expect(verifyTicket(SECRET, body.token, 1_000_000)).toMatchObject({
       tid: T,
