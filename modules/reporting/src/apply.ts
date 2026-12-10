@@ -348,15 +348,27 @@ async function applySale(q: Q, f: SaleFact, sign: 1 | -1): Promise<void> {
       [f.tenantId, f.businessDate, f.branchId, f.currency, JSON.stringify(kinds)],
     );
   // Sorted by key, like the others, so two transactions never lock the same rows in opposite order.
-  const taxes = [...f.taxes]
-    .sort((a, b) => (a.ruleId === b.ruleId ? a.rateBps - b.rateBps : a.ruleId < b.ruleId ? -1 : 1))
-    .map((t) => ({
+  // One row per (rule, rate): an upsert cannot touch the same row twice in one statement.
+  const merged = new Map<
+    string,
+    { rule_id: string; rate_bps: number; name: string; base: number; tax: number }
+  >();
+  for (const t of f.taxes) {
+    const k = `${t.ruleId}\u0000${String(t.rateBps)}`;
+    const m = merged.get(k) ?? {
       rule_id: t.ruleId,
       rate_bps: t.rateBps,
       name: t.name,
-      base: sign * t.baseMinor,
-      tax: sign * t.amountMinor,
-    }));
+      base: 0,
+      tax: 0,
+    };
+    m.base += sign * t.baseMinor;
+    m.tax += sign * t.amountMinor;
+    merged.set(k, m);
+  }
+  const taxes = [...merged.values()].sort((a, b) =>
+    a.rule_id === b.rule_id ? a.rate_bps - b.rate_bps : a.rule_id < b.rule_id ? -1 : 1,
+  );
   if (taxes.length > 0)
     await q.query(
       `insert into reporting.rollup_tax_day

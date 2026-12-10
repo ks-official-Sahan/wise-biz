@@ -561,6 +561,49 @@ describe("rollups equal an independent aggregation of random data", () => {
     expect(totals.rows[0]).toEqual({ n: 0 });
   });
 
+  it("merges a sale's repeated tax rule and rate into one row", async () => {
+    const t = uuidv7();
+    const branchId = uuidv7();
+    const terminalId = uuidv7();
+    const shiftId = uuidv7();
+    await asWorker(t, (q) =>
+      onShiftOpened(q, {
+        tenantId: t,
+        data: { shiftId, branchId, terminalId, businessDate: "2026-11-06", currency: "USD" },
+      }),
+    );
+    const s: GenSale = {
+      saleId: uuidv7(),
+      branchId,
+      terminalId,
+      businessDate: "2026-11-06",
+      shiftId,
+      lines: [],
+      tenders: [],
+      voided: false,
+    };
+    const env = saleEnvelope(t, s);
+    const vat = (base: number, amount: number) => ({
+      ruleId: "vat",
+      name: "VAT",
+      rateBps: 1500,
+      baseMinor: base,
+      amountMinor: amount,
+    });
+    const e = {
+      ...env,
+      data: { ...env.data, taxMinor: 45, taxes: [vat(200, 30), vat(100, 15)] },
+    };
+    await asWorker(t, (q) => onSaleCompleted(q, e));
+    const rows = await asApp(t, (q) =>
+      q.query(
+        `select rule_id, base_minor::int as base, tax_minor::int as tax, sales_count
+           from reporting.rollup_tax_day`,
+      ),
+    );
+    expect(rows.rows).toEqual([{ rule_id: "vat", base: 300, tax: 45, sales_count: 1 }]);
+  });
+
   it("collects tax by rate; a void takes it back out and a rebuild reproduces it", async () => {
     const t = uuidv7();
     const branchId = uuidv7();
@@ -1081,6 +1124,31 @@ describe("exports", () => {
     expect((await a.request(`/v1/reporting/exports/${created.id}/download`)).status).toBe(404);
     // A second sweep finds nothing more for it.
     expect(await expireOld(later)).toBe(0);
+  });
+
+  it("keeps expiring the rest when one file cannot be deleted", async () => {
+    const a = appFor(tenantId, "analyst", "all", me);
+    const first = (await (await post(a, REQ)).json()) as Exp;
+    await runExports(jobDeps());
+    const second = (await (await post(a, { ...REQ, to: "2026-11-02" })).json()) as Exp;
+    await runExports(jobDeps());
+    const keyOf = (id: string) => `tenants/${tenantId}/exports/${id}.csv.gz`;
+    const stuck: typeof store = {
+      ...store,
+      delete: async (k: string) => {
+        if (k === keyOf(first.id)) throw new Error("storage down");
+        return store.delete(k);
+      },
+    };
+    const later = { ...jobDeps(stuck), now: () => new Date(Date.now() + 8 * 86_400_000) };
+    expect(await expireOld(later)).toBe(1);
+    expect(store.objects.has(keyOf(first.id))).toBe(true);
+    expect(store.objects.has(keyOf(second.id))).toBe(false);
+    const rows = await mine(a);
+    expect(rows.find((x) => x.id === first.id)).toMatchObject({ status: "ready" });
+    expect(rows.find((x) => x.id === second.id)).toMatchObject({ status: "expired" });
+    // Storage back: the next sweep finishes the first.
+    expect(await expireOld({ ...later, store })).toBe(1);
   });
 
   it("limits an export to one branch when asked", async () => {

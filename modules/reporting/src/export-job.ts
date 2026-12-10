@@ -86,8 +86,14 @@ export async function expireOld(deps: ExportJobDeps): Promise<number> {
       where status = 'ready' and expires_at <= $1 order by expires_at limit $2`,
     [deps.now(), SCAN],
   );
+  let expired = 0;
   for (const e of old.rows) {
-    await deps.store.delete(e.object_key);
+    try {
+      await deps.store.delete(e.object_key);
+    } catch {
+      continue; // the row stays ready and the next sweep retries it; one bad object must not stop the rest
+    }
+    expired += 1;
     await withTenantTx(
       deps.pool,
       { tenantId: e.tenant_id, requestId: "job-reporting-export" },
@@ -99,7 +105,7 @@ export async function expireOld(deps: ExportJobDeps): Promise<number> {
         ),
     );
   }
-  return old.rows.length;
+  return expired;
 }
 
 async function buildOpen(deps: ExportJobDeps): Promise<number> {
