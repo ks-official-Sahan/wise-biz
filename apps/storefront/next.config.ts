@@ -7,6 +7,7 @@ const config: NextConfig = {
   poweredByHeader: false,
   transpilePackages: ["@wise-biz/theme", "@wise-biz/money"],
   typedRoutes: true,
+  experimental: { agentUpgrade: "security" },
   headers: () => Promise.resolve([{ source: "/:path*", headers: [...SECURITY_HEADERS] }]),
 };
 

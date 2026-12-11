@@ -26,7 +26,7 @@
     "@wise-biz/observability": "workspace:*",
     "@wise-biz/theme": "workspace:*",
     "better-auth": "1.7.12",
-    "next": "16.4.3",
+    "next": "16.5.1",
     "qrcode-generator": "2.0.4",
     "react": "19.3.0",
     "react-dom": "19.3.0"
