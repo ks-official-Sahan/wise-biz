@@ -62,6 +62,7 @@ export default async function OrderPage({ params }: { readonly params: Promise<{
               aria-current={i === stage ? "step" : undefined}
             >
               {s}
+              {i < stage && <span className="sr-only"> (done)</span>}
             </li>
           ))}
         </ol>

@@ -19,7 +19,6 @@ export async function generateMetadata(): Promise<Metadata> {
     title: { default: store.name, template: `%s · ${store.name}` },
     description: `Shop ${store.name} online and pick up in store.`,
     openGraph: { siteName: store.name, type: "website" },
-    alternates: { canonical: "/" },
   };
 }
 

@@ -24,26 +24,31 @@ export function AddToCart({
   readonly product: Product;
   readonly currency: string;
 }) {
-  const [, update] = useCart();
+  const [cart, update] = useCart();
   const [choice, setChoice] = useState(() => product.variants.find(buyable)?.id);
-  const [added, setAdded] = useState(0);
+  const [status, setStatus] = useState<"idle" | "added" | "full">("idle");
   const group = useId();
   const variant = product.variants.find((v) => v.id === choice);
   const many = product.variants.length > 1;
+  const inCart = cart.find((l) => l.variantId === choice)?.qty ?? 0;
 
   function add(): void {
     if (variant === undefined || variant.priceMinor === null || !buyable(variant)) return;
     const name = many ? `${product.name} · ${variant.name}` : product.name;
-    update((c) =>
-      addLine(c, {
-        variantId: variant.id,
-        productId: product.id,
-        name,
-        priceMinor: variant.priceMinor ?? 0,
-        currency,
-      }),
-    );
-    setAdded((n) => n + 1);
+    const line = {
+      variantId: variant.id,
+      productId: product.id,
+      name,
+      priceMinor: variant.priceMinor,
+      currency,
+    };
+    // addLine returns the same cart when it is full: say so instead of claiming the add.
+    if (addLine(cart, line) === cart) {
+      setStatus("full");
+      return;
+    }
+    update((c) => addLine(c, line));
+    setStatus("added");
   }
 
   return (
@@ -61,6 +66,7 @@ export function AddToCart({
                 disabled={!buyable(v)}
                 onChange={() => {
                   setChoice(v.id);
+                  setStatus("idle");
                 }}
               />
               <span className="variant-name">{v.name}</span>
@@ -84,9 +90,11 @@ export function AddToCart({
         {variant === undefined ? "Not available online" : "Add to cart"}
       </button>
       <p className="buy-status" role="status" aria-live="polite">
-        {added > 0 && (
+        {status === "full" && "Your cart is full. Remove an item to add this one."}
+        {status === "added" && (
           <>
-            Added to cart · <Link href="/cart">View cart</Link>
+            {/* The count changes on every add, so a repeat add is announced again. */}
+            Added to cart · {inCart} in cart · <Link href="/cart">View cart</Link>
           </>
         )}
       </p>

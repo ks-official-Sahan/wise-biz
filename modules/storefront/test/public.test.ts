@@ -128,6 +128,7 @@ describe("public storefront reads", () => {
   it("bad query, non-uuid id and missing product are 404", async () => {
     expect((await get(emptyPorts, "/products?limit=999", `acme.${BASE}`)).status).toBe(404);
     expect((await get(emptyPorts, "/products?category=x", `acme.${BASE}`)).status).toBe(404);
+    expect((await get(emptyPorts, "/products?after=zz", `acme.${BASE}`)).status).toBe(404);
     expect((await get(emptyPorts, "/products/not-a-uuid", `acme.${BASE}`)).status).toBe(404);
     expect((await get(emptyPorts, `/products/${P1}`, `acme.${BASE}`)).status).toBe(404);
     const one = await get(

@@ -50,7 +50,8 @@ h1 {
 h2 {
   font-size: var(--wb-font-size-lg);
 }
-h3 {
+h3,
+.card-label h2 {
   font-size: var(--wb-font-size-md);
   font-weight: var(--wb-weight-semibold);
   letter-spacing: 0;
@@ -428,11 +429,14 @@ img {
 }
 
 /* Buttons: states shared by every action */
-.btn:disabled {
+/* aria-disabled = busy: still focusable, so focus is not dropped mid-request. */
+.btn:disabled,
+.btn[aria-disabled="true"] {
   cursor: not-allowed;
   opacity: 0.55;
 }
-.btn:disabled:hover {
+.btn:disabled:hover,
+.btn[aria-disabled="true"]:hover {
   background: var(--wb-color-accent);
 }
 .btn-quiet:disabled:hover {
@@ -453,7 +457,8 @@ img {
   text-underline-offset: 3px;
   cursor: pointer;
 }
-.link-button:disabled {
+.link-button:disabled,
+.link-button[aria-disabled="true"] {
   color: var(--wb-color-text-muted);
   cursor: not-allowed;
 }
@@ -724,6 +729,10 @@ img {
 }
 .order-track li[data-done] {
   border-top-color: var(--wb-color-accent);
+}
+/* Done steps carry a mark, not only a colour (WCAG 1.4.1); the sr-only "(done)" speaks it. */
+.order-track li[data-done]:not([aria-current])::before {
+  content: "✓ " / "";
 }
 .order-track li[aria-current="step"] {
   color: var(--wb-color-text);

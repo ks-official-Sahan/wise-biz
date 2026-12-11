@@ -68,7 +68,8 @@ export const VerifyDomainSchema = z.object({}).strict();
 
 export const PublicProductsQuery = z.object({
   category: z.uuid().optional(),
-  after: z.string().max(200).optional(),
+  // The cursor is the last product id (keyset); anything else is a miss, not a DB error.
+  after: z.uuid().optional(),
   limit: z.coerce.number().int().min(1).max(60).default(24),
 });
 

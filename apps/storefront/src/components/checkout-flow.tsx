@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { orderLines, sameCurrency, subtotalMinor } from "@sf/lib/cart.ts";
 import { displayPrice } from "@sf/lib/seo.ts";
@@ -74,8 +74,22 @@ export function CheckoutFlow({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [placed, setPlaced] = useState(false);
+  // Set when the shopper's own action moves the step: focus then follows to the new step's first field.
+  const moved = useRef(false);
+  const go = (next: Step): void => {
+    moved.current = true;
+    setStep(next);
+  };
+
+  useEffect(() => {
+    if (!moved.current) return;
+    moved.current = false;
+    document.querySelector<HTMLElement>(".checkout form input, .checkout form textarea")?.focus();
+  }, [step]);
 
   async function run(fn: () => Promise<void>): Promise<void> {
+    // Buttons stay focusable while busy (aria-disabled), so a second tap lands here and is dropped.
+    if (busy) return;
     setBusy(true);
     setError(undefined);
     try {
@@ -96,7 +110,7 @@ export function CheckoutFlow({
         return;
       }
       setCode("");
-      setStep("code");
+      go("code");
     });
   };
 
@@ -108,14 +122,14 @@ export function CheckoutFlow({
         setError(await detail(res, "That code is wrong or has expired."));
         return;
       }
-      setStep("review");
+      go("review");
     });
   };
 
   const signOut = (): Promise<void> =>
     run(async () => {
       await post("signout", {});
-      setStep("email");
+      go("email");
     });
 
   const place = (e: SyntheticEvent): Promise<void> => {
@@ -128,11 +142,14 @@ export function CheckoutFlow({
     return run(async () => {
       const res = await post("orders", body, { "idempotency-key": key });
       if (res.status === 401) {
-        setStep("email");
+        go("email");
         setError("Your sign-in expired. Enter your email to get a new code.");
         return;
       }
       if (res.status !== 201) {
+        // A refused order must not replay its refusal on the next try; 429 and 5xx keep the key (same attempt).
+        if (res.status >= 400 && res.status < 500 && res.status !== 429)
+          sessionStorage.removeItem(IDEM_KEY);
         setError(await detail(res, "We couldn't place the order. Try again."));
         return;
       }
@@ -157,10 +174,14 @@ export function CheckoutFlow({
     );
 
   const errorBox = error !== undefined && (
-    <p className="form-error" role="alert">
+    <p id="checkout-error" className="form-error" role="alert">
       {error}
     </p>
   );
+
+  const describe = (hint?: string): string | undefined =>
+    [hint, error === undefined ? undefined : "checkout-error"].filter(Boolean).join(" ") ||
+    undefined;
 
   return (
     <div className="checkout">
@@ -180,15 +201,19 @@ export function CheckoutFlow({
               inputMode="email"
               required
               maxLength={254}
+              aria-describedby={describe("email-hint")}
+              aria-invalid={error !== undefined}
               value={email}
               onChange={(e) => {
                 setEmail(e.target.value);
               }}
             />
-            <p className="hint">We send a 6-digit code. No password needed.</p>
+            <p id="email-hint" className="hint">
+              We send a 6-digit code. No password needed.
+            </p>
           </div>
           {errorBox}
-          <button type="submit" className="btn btn-block" disabled={busy}>
+          <button type="submit" className="btn btn-block" aria-disabled={busy}>
             {busy ? "Sending code…" : "Send code"}
           </button>
         </form>
@@ -205,24 +230,31 @@ export function CheckoutFlow({
               pattern="[0-9]{6}"
               maxLength={6}
               required
+              aria-describedby={describe("code-hint")}
+              aria-invalid={error !== undefined}
               value={code}
               onChange={(e) => {
                 setCode(e.target.value.replace(/\D/g, ""));
               }}
             />
-            <p className="hint">
+            <p id="code-hint" className="hint">
               The code works for 10 minutes. Check spam if it isn&apos;t there.
             </p>
           </div>
           {errorBox}
-          <button type="submit" className="btn btn-block" disabled={busy || code.length !== 6}>
+          <button
+            type="submit"
+            className="btn btn-block"
+            aria-disabled={busy}
+            disabled={!busy && code.length !== 6}
+          >
             {busy ? "Checking…" : "Sign in"}
           </button>
           <div className="form-alt">
             <button
               type="button"
               className="link-button"
-              disabled={busy}
+              aria-disabled={busy}
               onClick={() => void sendCode()}
             >
               Send a new code
@@ -230,10 +262,11 @@ export function CheckoutFlow({
             <button
               type="button"
               className="link-button"
-              disabled={busy}
+              aria-disabled={busy}
               onClick={() => {
+                if (busy) return;
                 setError(undefined);
-                setStep("email");
+                go("email");
               }}
             >
               Use a different email
@@ -267,6 +300,7 @@ export function CheckoutFlow({
               id="notes"
               maxLength={500}
               rows={3}
+              aria-describedby={describe()}
               value={notes}
               onChange={(e) => {
                 setNotes(e.target.value);
@@ -274,7 +308,7 @@ export function CheckoutFlow({
             />
           </div>
           {errorBox}
-          <button type="submit" className="btn btn-block" disabled={busy}>
+          <button type="submit" className="btn btn-block" aria-disabled={busy}>
             {busy ? "Placing order…" : "Place pickup order"}
           </button>
           <div className="form-alt">
@@ -282,7 +316,7 @@ export function CheckoutFlow({
             <button
               type="button"
               className="link-button"
-              disabled={busy}
+              aria-disabled={busy}
               onClick={() => void signOut()}
             >
               Sign out

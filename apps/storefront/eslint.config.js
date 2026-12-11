@@ -2,7 +2,15 @@
 import { next } from "@wise-biz/config/eslint/next";
 
 export default [
-  { ignores: [".next/**", "next-env.d.ts", "coverage/**"] },
+  {
+    ignores: [
+      ".next/**",
+      "next-env.d.ts",
+      "coverage/**",
+      "test-results/**",
+      "playwright-report/**",
+    ],
+  },
   ...next({ root: import.meta.dirname }),
   {
     // App Router file conventions under src/app must default-export.

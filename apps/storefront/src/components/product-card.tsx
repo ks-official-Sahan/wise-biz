@@ -33,9 +33,9 @@ export function ProductCard({
         )}
       </div>
       <div className="card-label">
-        <h3>
+        <h2>
           <Link href={`/p/${product.id}`}>{product.name}</Link>
-        </h3>
+        </h2>
         <Price minor={product.fromPriceMinor} currency={currency} from={prices.size > 1} />
         <AvailabilityTag value={productAvailability(product)} />
       </div>

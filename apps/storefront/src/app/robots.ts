@@ -6,7 +6,8 @@ import type { MetadataRoute } from "next";
 export default async function robots(): Promise<MetadataRoute.Robots> {
   const origin = siteOrigin(await storeHost());
   return {
-    rules: { userAgent: "*", allow: "/", disallow: "/search" },
+    // /search is noindex; crawlers must be allowed to fetch it to see that.
+    rules: { userAgent: "*", allow: "/" },
     sitemap: `${origin}/sitemap.xml`,
   };
 }

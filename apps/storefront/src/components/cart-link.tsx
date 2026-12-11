@@ -9,10 +9,15 @@ import { useCart } from "@sf/lib/use-cart.ts";
 export function CartLink() {
   const [cart] = useCart();
   const n = itemCount(cart);
+  // aria-label on a plain span is ignored by most readers; name the link itself.
   return (
-    <Link href="/cart" className="btn btn-quiet cart-link">
+    <Link
+      href="/cart"
+      className="btn btn-quiet cart-link"
+      aria-label={`Cart, ${String(n)} ${n === 1 ? "item" : "items"}`}
+    >
       Cart
-      <span className="cart-count" aria-label={`${String(n)} ${n === 1 ? "item" : "items"}`}>
+      <span className="cart-count" aria-hidden="true">
         {n}
       </span>
     </Link>

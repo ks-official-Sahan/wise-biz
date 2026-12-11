@@ -1,5 +1,6 @@
 import { cookies, headers } from "next/headers";
 
+import { readCapped } from "./collect.ts";
 import { apiOrigin, normalizeHost, publicApiUrl, sameOrigin } from "./url.ts";
 
 import type { Order } from "./types.ts";
@@ -37,6 +38,9 @@ export async function forward(
 ): Promise<Response | undefined> {
   const h = await host();
   if (h === undefined || !sameOrigin(req.headers.get("origin"), h)) return undefined;
+  // 100 cart lines and a 500-char note fit well inside 64 KiB; stop reading anything bigger.
+  const body = await readCapped(req, 64 * 1024);
+  if (body === undefined) return new Response(null, { status: 413, headers: NO_STORE });
   const token = await shopperToken();
   const send: Record<string, string> = {
     "x-storefront-host": h,
@@ -48,7 +52,7 @@ export async function forward(
   const res = await fetch(publicApiUrl(origin(), path, h), {
     method: "POST",
     headers: send,
-    body: await req.text(),
+    body,
     cache: "no-store",
   });
   return new Response(res.status === 204 ? null : await res.text(), {
