@@ -51,3 +51,8 @@ export const PublicProductsQuery = z.object({
   after: z.string().max(200).optional(),
   limit: z.coerce.number().int().min(1).max(60).default(24),
 });
+
+export const PublicSearchQuery = z.object({
+  q: z.string().trim().min(1).max(100),
+  limit: z.coerce.number().int().min(1).max(48).default(24),
+});

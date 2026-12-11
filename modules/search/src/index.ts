@@ -9,6 +9,8 @@ import { searchVariants } from "./query.ts";
 import type { AppEnv, WbModule } from "@wise-biz/module-kit";
 import type { MiddlewareHandler } from "hono";
 
+export { searchVariants } from "./query.ts";
+export type { SearchHit } from "./query.ts";
 export { createSearchProjectionConsumer, SEARCH_PROJECTION_CONSUMER } from "./projection.ts";
 export type { SearchProjectionConsumer } from "./projection.ts";
 

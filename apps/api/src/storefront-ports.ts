@@ -1,4 +1,5 @@
 import { mediaObjectKey } from "@wise-biz/module-catalog";
+import { searchVariants } from "@wise-biz/module-search";
 
 import type { TxHandle } from "@wise-biz/db";
 import type { MEDIA_WIDTHS } from "@wise-biz/module-catalog";
@@ -99,17 +100,20 @@ export function storefrontPorts(mediaBaseUrl: string | undefined): StorefrontPor
 
   return {
     store: async (tx, tenantId) => {
-      const r = await tx.query<{ name: string; currency: string }>(
-        `select t.name, coalesce(
+      const r = await tx.query<{ name: string; currency: string; theme: unknown }>(
+        `select t.name,
+            (select th.input from theming.themes th
+              where th.tenant_id = t.tenant_id and th.status = 'published') as theme,
+            coalesce(
             (select pl.currency from pricing.price_lists pl
-              where pl.tenant_id = t.id and pl.branch_id is null and pl.customer_group is null
+              where pl.tenant_id = t.tenant_id and pl.branch_id is null and pl.customer_group is null
                 and pl.archived_at is null
                 and (pl.valid_from is null or pl.valid_from <= now())
                 and (pl.valid_to is null or pl.valid_to > now())
               order by pl.created_at, pl.id limit 1),
             t.currency,
             'XXX') as currency
-           from tenancy.tenants t where t.id = $1`,
+           from tenancy.tenants t where t.tenant_id = $1`,
         [tenantId],
       );
       // XXX (ISO 4217 "no currency") only before onboarding sets one; such a store has no prices to show either.
@@ -145,6 +149,22 @@ export function storefrontPorts(mediaBaseUrl: string | undefined): StorefrontPor
         [tenantId, id],
       );
       return (await hydrate(tx, tenantId, r.rows))[0];
+    },
+
+    search: async (tx, tenantId, q, limit) => {
+      // Variant hits (RLS-scoped projection) collapse to products in best-rank order; over-fetch since
+      // several variants of one product can match.
+      const hits = await searchVariants(tx, tenantId, q, Math.min(limit * 3, 150));
+      const ids = [...new Set(hits.map((h) => h.productId))].slice(0, limit);
+      if (ids.length === 0) return [];
+      const r = await tx.query<ProductRow>(
+        `select id, name, description, category_id, updated_at from catalog.products
+          where tenant_id = $1 and id = any($2::uuid[]) and archived_at is null`,
+        [tenantId, ids],
+      );
+      const rank = new Map(ids.map((id, i) => [id, i]));
+      const rows = r.rows.toSorted((a, b) => (rank.get(a.id) ?? 0) - (rank.get(b.id) ?? 0));
+      return hydrate(tx, tenantId, rows);
     },
 
     prices: async (tx, tenantId, variantIds, at) => {

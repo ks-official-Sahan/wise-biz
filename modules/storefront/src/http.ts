@@ -4,7 +4,7 @@ import { DomainError } from "@wise-biz/errors";
 import { authorize, requireTenant, runCommand } from "@wise-biz/module-kit";
 
 import { createHostResolver, parseHost } from "./host.ts";
-import { PublicProductsQuery, PutSiteSchema, SiteSchema } from "./schemas.ts";
+import { PublicProductsQuery, PublicSearchQuery, PutSiteSchema, SiteSchema } from "./schemas.ts";
 import { getSite, putSiteCommand } from "./site.ts";
 
 import type { HostResolver } from "./host.ts";
@@ -160,6 +160,15 @@ export function mountStorefrontRoutes(
       });
       const items = await enrich(ports, tx, tenantId, page.products, new Date(deps.clock.now()));
       return { items, next: page.next };
+    });
+  });
+
+  app.get("/v1/storefront/public/search", (c) => {
+    const q = PublicSearchQuery.safeParse(c.req.query());
+    if (!q.success) return c.json(NOT_FOUND, 404);
+    return publicRead(c, async (tx, tenantId) => {
+      const products = await ports.search(tx, tenantId, q.data.q, q.data.limit);
+      return { items: await enrich(ports, tx, tenantId, products, new Date(deps.clock.now())) };
     });
   });
 

@@ -30,7 +30,18 @@ export interface SfProduct {
  * call runs inside the caller's tenant transaction, so RLS scopes it.
  */
 export interface StorefrontPorts {
-  store(tx: TxHandle, tenantId: string): Promise<{ name: string; currency: string } | undefined>;
+  store(
+    tx: TxHandle,
+    tenantId: string,
+  ): Promise<
+    | {
+        name: string;
+        currency: string;
+        /** The published theme input (public brand tokens), or null for the platform default. */
+        theme: unknown;
+      }
+    | undefined
+  >;
   categories(
     tx: TxHandle,
     tenantId: string,
@@ -41,6 +52,8 @@ export interface StorefrontPorts {
     q: { after?: string; limit: number; categoryId?: string },
   ): Promise<{ products: readonly SfProduct[]; next: string | null }>;
   product(tx: TxHandle, tenantId: string, id: string): Promise<SfProduct | undefined>;
+  /** Shopper search: best-matching non-archived products first, at most `limit`. */
+  search(tx: TxHandle, tenantId: string, q: string, limit: number): Promise<readonly SfProduct[]>;
   /** Default price list's price per variant, minor units; variants without a price are absent. One query. */
   prices(
     tx: TxHandle,

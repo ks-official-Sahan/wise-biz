@@ -52,7 +52,12 @@ describe("public storefront reads", () => {
   it("store answers with edge cache headers tagged by tenant", async () => {
     const res = await get(emptyPorts, "/store", `acme.${BASE}`);
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ name: "Shop", currency: "USD", subdomain: "acme" });
+    expect(await res.json()).toEqual({
+      name: "Shop",
+      currency: "USD",
+      theme: null,
+      subdomain: "acme",
+    });
     expect(res.headers.get("cache-control")).toBe(
       "public, max-age=0, s-maxage=5, stale-while-revalidate=30",
     );
@@ -130,5 +135,19 @@ describe("public storefront reads", () => {
       `acme.${BASE}`,
     );
     expect(one.status).toBe(200);
+  });
+
+  it("search passes the trimmed query, enriches hits and rejects empty or long queries", async () => {
+    const search = vi.fn<StorefrontPorts["search"]>(() => Promise.resolve([product(P1, [V(1)])]));
+    const prices = vi.fn<StorefrontPorts["prices"]>(() => Promise.resolve(new Map([[V(1), 250]])));
+    const res = await get({ ...emptyPorts, search, prices }, "/search?q=%20tea%20", `acme.${BASE}`);
+    expect(res.status).toBe(200);
+    expect(search).toHaveBeenCalledWith(expect.anything(), A, "tea", 24);
+    const body = (await res.json()) as { items: { id: string; fromPriceMinor: number | null }[] };
+    expect(body.items.map((i) => [i.id, i.fromPriceMinor])).toEqual([[P1, 250]]);
+    expect((await get(emptyPorts, "/search?q=", `acme.${BASE}`)).status).toBe(404);
+    expect((await get(emptyPorts, `/search?q=${"x".repeat(101)}`, `acme.${BASE}`)).status).toBe(
+      404,
+    );
   });
 });

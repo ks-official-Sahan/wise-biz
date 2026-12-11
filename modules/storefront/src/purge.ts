@@ -18,6 +18,7 @@ export const PURGE_EVENTS = [
   "pricing.promotion.published@v1",
   "pricing.promotion.archived@v1",
   "storefront.site.updated@v1",
+  "theming.theme.published@v1",
 ] as const;
 
 export interface CachePurger {

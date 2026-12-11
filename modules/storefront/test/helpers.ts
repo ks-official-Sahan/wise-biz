@@ -50,10 +50,11 @@ export async function setup(): Promise<Fixture> {
 }
 
 export const emptyPorts: StorefrontPorts = {
-  store: () => Promise.resolve({ name: "Shop", currency: "USD" }),
+  store: () => Promise.resolve({ name: "Shop", currency: "USD", theme: null }),
   categories: () => Promise.resolve([]),
   products: () => Promise.resolve({ products: [], next: null }),
   product: () => Promise.resolve(undefined),
+  search: () => Promise.resolve([]),
   prices: () => Promise.resolve(new Map()),
   stock: () => Promise.resolve(new Map()),
 };
