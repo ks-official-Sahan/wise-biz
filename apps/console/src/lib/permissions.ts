@@ -360,13 +360,18 @@ export const permissionKeys = {
  * page's life. The server authorizes every route itself, so this never grants anything.
  */
 export function useHeldPermissions(t: string) {
-  return useQuery({
+  return useQuery(heldPermissionsQuery(t));
+}
+
+/** Query options behind {@link useHeldPermissions}; plain data so it is testable without React. */
+export function heldPermissionsQuery(t: string) {
+  return {
     queryKey: permissionKeys.mine(t),
-    queryFn: ({ signal }) =>
+    queryFn: ({ signal }: { signal: AbortSignal }) =>
       api<{ permissions: string[] }>("GET", "/v1/tenancy/me/permissions", { signal }),
     staleTime: STALE.reference,
-    select: (d) => new Set(d.permissions),
-  });
+    select: (d: { permissions: string[] }): ReadonlySet<string> => new Set(d.permissions),
+  };
 }
 
 /**

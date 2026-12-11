@@ -4893,6 +4893,14 @@
           "enabled": {
             "type": "boolean"
           },
+          "pickupBranchId": {
+            "format": "uuid",
+            "type": ["string", "null"]
+          },
+          "pickupLocationId": {
+            "format": "uuid",
+            "type": ["string", "null"]
+          },
           "subdomain": {
             "pattern": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$",
             "type": "string"
@@ -7069,6 +7077,12 @@
           "enabled": {
             "type": "boolean"
           },
+          "pickupBranchId": {
+            "type": ["string", "null"]
+          },
+          "pickupLocationId": {
+            "type": ["string", "null"]
+          },
           "subdomain": {
             "type": "string"
           },
@@ -7089,7 +7103,9 @@
           "verifyToken",
           "enabled",
           "version",
-          "updatedAt"
+          "updatedAt",
+          "pickupBranchId",
+          "pickupLocationId"
         ],
         "type": "object"
       },

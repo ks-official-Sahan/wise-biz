@@ -107,3 +107,14 @@ export const attachFromScan = (text: string): string | undefined => parseCardCod
 export function customerLabel(id: string, recents: readonly RecentCustomer[]): string {
   return recents.find((r) => r.id === id)?.displayName ?? `Card customer ${id.slice(-6)}`;
 }
+
+/** The controller's customer methods, as the sheet uses them. */
+export interface CustomerPort {
+  readonly recent: () => Promise<RecentCustomer[]>;
+  readonly lookup: (q: { phone?: string; email?: string }) => Promise<LookupResult>;
+  readonly quickCreate: (input: {
+    displayName: string;
+    phone?: string;
+    email?: string;
+  }) => Promise<RecentCustomer>;
+}

@@ -3,6 +3,7 @@ import { withTenantTx } from "@wise-biz/db";
 import { DomainError } from "@wise-biz/errors";
 import { authorize, requireTenant, runCommand } from "@wise-biz/module-kit";
 
+import { checkoutReady, mountCheckoutRoutes } from "./checkout.ts";
 import { createHostResolver, parseHost } from "./host.ts";
 import { PublicProductsQuery, PublicSearchQuery, PutSiteSchema, SiteSchema } from "./schemas.ts";
 import { getSite, putSiteCommand } from "./site.ts";
@@ -98,7 +99,7 @@ export function mountStorefrontRoutes(
   app: OpenAPIHono<AppEnv>,
   deps: ModuleDeps,
   ports: StorefrontPorts,
-  opts: { baseDomain: string; resolver?: HostResolver },
+  opts: { baseDomain: string; resolver?: HostResolver; shopperSecret: string },
 ): void {
   const resolver = opts.resolver ?? createHostResolver(deps.pool, deps.clock);
 
@@ -141,7 +142,7 @@ export function mountStorefrontRoutes(
       const store = await ports.store(tx, tenantId);
       if (store === undefined) return undefined;
       const site = await getSite(tx);
-      return { ...store, subdomain: site?.subdomain ?? null };
+      return { ...store, subdomain: site?.subdomain ?? null, checkout: checkoutReady(site) };
     }),
   );
 
@@ -181,5 +182,11 @@ export function mountStorefrontRoutes(
       const [item] = await enrich(ports, tx, tenantId, [p], new Date(deps.clock.now()));
       return item;
     });
+  });
+
+  mountCheckoutRoutes(app, deps, ports, {
+    baseDomain: opts.baseDomain,
+    resolver,
+    shopperSecret: opts.shopperSecret,
   });
 }

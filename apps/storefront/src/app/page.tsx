@@ -1,10 +1,10 @@
 import Link from "next/link";
 
-import { JsonLd } from "@/components/json-ld.tsx";
-import { ProductGrid } from "@/components/product-grid.tsx";
-import { getProducts, getStore, storeHost } from "@/lib/api.ts";
-import { storeJsonLd } from "@/lib/seo.ts";
-import { siteOrigin } from "@/lib/url.ts";
+import { JsonLd } from "@sf/components/json-ld.tsx";
+import { ProductGrid } from "@sf/components/product-grid.tsx";
+import { getProducts, getStore, storeHost } from "@sf/lib/api.ts";
+import { storeJsonLd } from "@sf/lib/seo.ts";
+import { siteOrigin } from "@sf/lib/url.ts";
 
 import type { Metadata } from "next";
 

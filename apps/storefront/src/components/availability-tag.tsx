@@ -1,4 +1,4 @@
-import type { Availability } from "@/lib/types.ts";
+import type { Availability } from "@sf/lib/types.ts";
 
 const TAGS: Record<Availability, { label: string; className: string }> = {
   in: { label: "In stock", className: "tag" },

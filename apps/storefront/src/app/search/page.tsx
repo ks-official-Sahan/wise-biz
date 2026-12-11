@@ -1,5 +1,5 @@
-import { ProductGrid } from "@/components/product-grid.tsx";
-import { getStore, searchProducts } from "@/lib/api.ts";
+import { ProductGrid } from "@sf/components/product-grid.tsx";
+import { getStore, searchProducts } from "@sf/lib/api.ts";
 
 import type { Metadata } from "next";
 

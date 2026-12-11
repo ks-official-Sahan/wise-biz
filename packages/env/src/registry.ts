@@ -16,6 +16,7 @@ import {
   redisEnv,
   storageEnv,
   storefrontEnv,
+  shopperEnv,
   webauthnEnv,
   workerEnv,
 } from "./fragments.ts";
@@ -43,6 +44,7 @@ export const ALL_ENV_FRAGMENTS = {
   customer: customerEnv,
   webauthn: webauthnEnv,
   storefront: storefrontEnv,
+  shopper: shopperEnv,
   demoSeed: demoSeedEnv,
 } as const satisfies Record<string, EnvShape>;
 

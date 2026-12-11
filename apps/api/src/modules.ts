@@ -26,6 +26,7 @@ import { storefrontPorts } from "./storefront-ports.ts";
 import { createSyncPorts } from "./sync-ports.ts";
 
 import type { NonceStore } from "@wise-biz/http-signatures";
+import type { Mailer } from "@wise-biz/mailer";
 import type { CustomersDeps } from "@wise-biz/module-customers";
 import type { BranchExists, IsActiveMember } from "@wise-biz/module-devices";
 import type { LocationExists } from "@wise-biz/module-inventory";
@@ -50,11 +51,11 @@ export function createModules(
   /** CUSTOMER_KEK decoded: the 32-byte master key that wraps every tenant's customer data keys. */
   customers: { kek: Uint8Array },
   /** Realtime stream tickets (apps/realtime); omitted when the service is not configured. */
-  realtime?: RealtimeOptions,
+  realtime: RealtimeOptions | undefined,
   /** Sync push metrics sink (apply latency, batch size, rejections). */
-  syncMetric?: OnSyncMetric,
-  /** Online store: tenant subdomain base and the public media origin (STOREFRONT_* env). */
-  storefront: { baseDomain?: string; mediaBaseUrl?: string } = {},
+  syncMetric: OnSyncMetric | undefined,
+  /** Online store: tenant subdomain base, public media origin, shopper token key, and the mailer for sign-in codes. */
+  storefront: { baseDomain?: string; mediaBaseUrl?: string; shopperSecret: string; mailer: Mailer },
 ): readonly WbModule[] {
   // Customers is built first: its terminal quick-create (a sync command) shares the module's key cache.
   // Orders is built before sync: its terminal commands (advance, complete, redeem) go through sync push.
@@ -105,9 +106,18 @@ export function createModules(
     // Quotes, orders and layaway; stock holds via inventory reservations; expiry sweep in apps/workers (P2-06a).
     ordersModule.module,
     // Online store read side: site settings, tenant-by-host, public catalogue; CDN purge runs in apps/workers (P2-07a).
-    createStorefrontModule(storefrontPorts(storefront.mediaBaseUrl), {
-      baseDomain: storefront.baseDomain ?? "shop.localhost",
-    }),
+    // Checkout (P2-07c): email sign-in codes, pay-at-pickup orders through the orders module.
+    createStorefrontModule(
+      storefrontPorts(storefront.mediaBaseUrl, {
+        customers: customersModule,
+        orders: ordersModule.storefront,
+        mailer: storefront.mailer,
+      }),
+      {
+        baseDomain: storefront.baseDomain ?? "shop.localhost",
+        shopperSecret: storefront.shopperSecret,
+      },
+    ),
     templateModule,
   ];
 }
@@ -169,4 +179,9 @@ export const docModules: readonly WbModule[] = createModules(
   { kek: new Uint8Array(32) },
   // So the OpenAPI document lists the stream-ticket route; the secret never signs a real ticket.
   { secret: "docs-only-secret-never-used-for-real-tickets", url: "https://realtime.example.test" },
+  undefined,
+  {
+    shopperSecret: "docs-only-secret-never-signs-shopper-tokens",
+    mailer: { send: () => Promise.reject(new Error("docModules: mailer is not wired")) },
+  },
 );

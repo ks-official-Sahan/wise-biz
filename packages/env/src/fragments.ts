@@ -223,6 +223,11 @@ export const storefrontEnv = {
   CF_API_TOKEN: z.string().min(1).optional(),
 };
 
+/** HMAC key for storefront shopper session tokens and sign-in codes (P2-07c). API only. Never log it. */
+export const shopperEnv = {
+  STOREFRONT_SHOPPER_SECRET: z.string().min(32),
+};
+
 export const chainerEnv = {
   DATABASE_CHAINER_URL: pgUrl,
   AUDIT_CHAIN_INTERVAL_MS: z.coerce.number().int().min(100).max(300_000).default(2000),

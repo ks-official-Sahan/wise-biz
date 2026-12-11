@@ -19,7 +19,11 @@ const T2 = uuidv7();
 const TERMINAL = uuidv7();
 const meta = { deviceSeq: 0, prevHash: "AAAA", hash: "BBBB", signature: "CCCC" };
 
-const { module: mod, createFromTerminal } = createCustomers({
+const {
+  module: mod,
+  createFromTerminal,
+  findOrCreateByEmail,
+} = createCustomers({
   keyWrapper: envKeyWrapper(randomBytes(32)),
   refs: { tenantCountry: () => Promise.resolve("LK") },
 });
@@ -171,5 +175,49 @@ describe("create_customer from a terminal", () => {
       tx.query("select 1 from customers.customers where id = $1", [(r.body as { id: string }).id]),
     );
     expect(seen.rows).toEqual([]);
+  });
+});
+
+describe("findOrCreateByEmail (storefront sign-in)", () => {
+  const shopper = (tenantId: string, email: string) =>
+    withTenantTx(pool, { tenantId, requestId: "req-shop" }, (tx) =>
+      findOrCreateByEmail(
+        tx,
+        { tenantId, requestId: "req-shop", now: new Date(), ids: { uuidv7 } },
+        email,
+      ),
+    );
+
+  it("creates once, then answers with the same customer for any casing", async () => {
+    const a = await shopper(T2, "Shop.Fake@Example.test");
+    const b = await shopper(T2, "shop.fake@example.test");
+    expect(a.created).toBe(true);
+    expect(b).toEqual({ customerId: a.customerId, created: false });
+    const row = (
+      await admin.query(
+        "select display_name, email_enc is not null as enc from customers.customers where id = $1",
+        [a.customerId],
+      )
+    ).rows[0];
+    expect(row).toEqual({ display_name: "Online shopper", enc: true });
+    const audit = (
+      await admin.query(
+        "select actor_type, after::text as after from audit.audit_log where entity_id = $1",
+        [a.customerId],
+      )
+    ).rows;
+    expect(audit).toHaveLength(1);
+    expect(audit[0].actor_type).toBe("system");
+    expect(audit[0].after).not.toContain("example.test");
+  });
+
+  it("concurrent first sign-ins converge on one customer", async () => {
+    const rs = await Promise.all([1, 2, 3].map(() => shopper(T2, "race.fake@example.test")));
+    expect(new Set(rs.map((r) => r.customerId)).size).toBe(1);
+    expect(rs.filter((r) => r.created)).toHaveLength(1);
+  });
+
+  it("rejects an invalid email", async () => {
+    await expect(shopper(T2, "not-an-email")).rejects.toThrow();
   });
 });

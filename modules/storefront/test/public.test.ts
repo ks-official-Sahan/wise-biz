@@ -57,6 +57,7 @@ describe("public storefront reads", () => {
       currency: "USD",
       theme: null,
       subdomain: "acme",
+      checkout: false,
     });
     expect(res.headers.get("cache-control")).toBe(
       "public, max-age=0, s-maxage=5, stale-while-revalidate=30",

@@ -131,6 +131,8 @@ interface NewCustomer {
   hlc?: string | undefined;
   createdBy: string | null;
   createdByTerminal: string | null;
+  /** Set only when neither a user nor a terminal created the row. */
+  createdVia?: "storefront" | undefined;
   /** A customer that already holds this one's phone or email (terminal quick-create only). */
   possibleDuplicateOf?: string | undefined;
   displayName: string;
@@ -169,8 +171,9 @@ async function insertCustomer(
   const stamps = Object.fromEntries(fields.map((f) => [f, stamp]));
   const r = await tx.query<SummaryRow>(
     `insert into customers.customers (tenant_id, id, display_name, group_id, phone_hash, phone_enc, email_hash,
-       email_enc, note_enc, field_hlc, created_by, created_by_terminal, possible_duplicate_of, created_at, updated_at)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $12, $13, $14, $14)
+       email_enc, note_enc, field_hlc, created_by, created_by_terminal, created_via, possible_duplicate_of, created_at,
+       updated_at)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $12, $15, $13, $14, $14)
      returning ${SUMMARY_COLS}`,
     [
       tenantId,
@@ -187,6 +190,7 @@ async function insertCustomer(
       c.createdByTerminal,
       c.possibleDuplicateOf ?? null,
       now,
+      c.createdVia ?? null,
     ],
   );
   return { row: r.rows[0] ?? notFound(), fields };
@@ -340,6 +344,89 @@ export async function createCustomerFromTerminal(
     ),
   ]);
   return { body: toSummary(row), replayed: false };
+}
+
+/** What the storefront knows when a shopper signs in (no user, no terminal). */
+export interface ShopperCustomerContext {
+  readonly tenantId: string;
+  readonly requestId: string;
+  readonly now: Date;
+  readonly ids: { uuidv7(): string };
+}
+
+/**
+ * Storefront sign-in: the live customer holding this email, or a new one. The display name stays generic so no
+ * plaintext PII lands in display_name. A concurrent sign-in with the same email answers with the winner.
+ * Index: customers_email_uq via lookupSql.
+ */
+export async function findOrCreateCustomerByEmail(
+  tx: TxHandle,
+  deps: TerminalCustomerDeps,
+  t: ShopperCustomerContext,
+  rawEmail: string,
+): Promise<{ customerId: string; created: boolean }> {
+  const { tenantId } = t;
+  await deps.crypto.warm(tenantId);
+  const email = await normalized(tx, tenantId, deps.ports, "email", rawEmail);
+  const hash = await deps.crypto.lookupHash(tenantId, email);
+  const find = () =>
+    tx.query<{ id: string }>(lookupSql("email"), [tenantId, hash]).then((r) => r.rows[0]?.id);
+  const found = await find();
+  if (found !== undefined) return { customerId: found, created: false };
+
+  const id = t.ids.uuidv7();
+  await tx.query("savepoint shopper_customer");
+  let fields: MergeField[];
+  try {
+    ({ fields } = await insertCustomer(
+      tx,
+      t.now,
+      {
+        tenantId,
+        id,
+        displayName: "Online shopper",
+        email,
+        createdBy: null,
+        createdByTerminal: null,
+        createdVia: "storefront",
+      },
+      deps.ports,
+      deps.crypto,
+    ));
+    await tx.query("release savepoint shopper_customer");
+  } catch (e) {
+    if (uniqueViolation(e) === undefined) throw e;
+    await tx.query("rollback to savepoint shopper_customer");
+    const winner = await find();
+    if (winner === undefined) throw e;
+    return { customerId: winner, created: false };
+  }
+  await appendAudit(tx, [
+    {
+      actorType: "system",
+      actorId: "storefront",
+      requestId: t.requestId,
+      action: "customers.customer.created",
+      entity: "customers.customer",
+      entityId: id,
+      after: { fields, source: "storefront" },
+    },
+  ]);
+  await appendOutbox(tx, [
+    buildEvent(
+      CustomerCreatedV1,
+      {
+        tenantId,
+        now: t.now,
+        requestId: t.requestId,
+        ids: t.ids,
+        actor: { type: "system", id: "storefront" },
+      },
+      `customer/${id}`,
+      { customerId: id, fields },
+    ),
+  ]);
+  return { customerId: id, created: true };
 }
 
 interface LockedRow extends SummaryRow {

@@ -1,5 +1,5 @@
-import { getCategories, getProducts, storeHost } from "@/lib/api.ts";
-import { siteOrigin } from "@/lib/url.ts";
+import { getCategories, getProducts, storeHost } from "@sf/lib/api.ts";
+import { siteOrigin } from "@sf/lib/url.ts";
 
 import type { MetadataRoute } from "next";
 

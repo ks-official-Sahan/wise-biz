@@ -1,9 +1,13 @@
+import { isDomainError } from "@wise-biz/errors";
 import { mediaObjectKey } from "@wise-biz/module-catalog";
 import { searchVariants } from "@wise-biz/module-search";
 
 import type { TxHandle } from "@wise-biz/db";
+import type { Mailer } from "@wise-biz/mailer";
 import type { MEDIA_WIDTHS } from "@wise-biz/module-catalog";
-import type { SfImage, SfProduct, StorefrontPorts } from "@wise-biz/module-storefront";
+import type { createCustomers } from "@wise-biz/module-customers";
+import type { createOrders, OrderView } from "@wise-biz/module-orders";
+import type { SfImage, SfOrder, SfProduct, StorefrontPorts } from "@wise-biz/module-storefront";
 
 type ContentType = Parameters<typeof mediaObjectKey>[2];
 
@@ -22,12 +26,60 @@ function minor(v: string): number {
   return n;
 }
 
+/** What checkout borrows from the customers and orders modules and the mailer (P2-07c). */
+export interface CheckoutDeps {
+  customers: Pick<ReturnType<typeof createCustomers>, "findOrCreateByEmail">;
+  orders: ReturnType<typeof createOrders>["storefront"];
+  mailer: Mailer;
+}
+
+/** The shopper's view of an order: drops staff, payment and stock fields. */
+const toSfOrder = (o: OrderView, names: ReadonlyMap<string, string>): SfOrder => ({
+  id: o.id,
+  orderRef: o.orderRef,
+  status: o.status,
+  currency: o.currency,
+  discountMinor: o.discountMinor,
+  taxMinor: o.taxMinor,
+  totalMinor: o.totalMinor,
+  createdAt: o.createdAt,
+  lines: o.lines.map((l) => ({
+    variantId: l.variantId,
+    name: names.get(l.variantId) ?? l.variantId,
+    qty: l.qty,
+    unitPriceMinor: l.unitPriceMinor,
+    totalMinor: l.totalMinor,
+  })),
+});
+
+/** Shopper-facing line names, one batched query per order (no N+1). A lone default variant reads as the product. */
+async function lineNames(
+  tx: TxHandle,
+  tenantId: string,
+  o: OrderView,
+): Promise<Map<string, string>> {
+  const r = await tx.query<{ id: string; product: string; variant: string; siblings: number }>(
+    `select v.id, p.name as product, v.name as variant,
+            (select count(*)::int from catalog.variants s where s.product_id = v.product_id
+               and s.tenant_id = v.tenant_id and s.archived_at is null) as siblings
+       from catalog.variants v join catalog.products p on p.id = v.product_id and p.tenant_id = v.tenant_id
+      where v.tenant_id = $1 and v.id = any($2::uuid[])`,
+    [tenantId, o.lines.map((l) => l.variantId)],
+  );
+  return new Map(
+    r.rows.map((v) => [v.id, v.siblings > 1 ? `${v.product} · ${v.variant}` : v.product]),
+  );
+}
+
 /**
  * Storefront reads catalogue, pricing, inventory and tenancy rows. Same bridge pattern as orders-ports.ts: indexed
  * queries in the caller's tenant transaction (RLS applies), so modules never read each other's tables.
  * `mediaBaseUrl` is the public (CDN) origin of the media bucket; unset means products carry no images.
  */
-export function storefrontPorts(mediaBaseUrl: string | undefined): StorefrontPorts {
+export function storefrontPorts(
+  mediaBaseUrl: string | undefined,
+  checkout: CheckoutDeps,
+): StorefrontPorts {
   /** Variants and confirmed images for a page of products: two queries whatever the page size. */
   async function hydrate(
     tx: TxHandle,
@@ -195,5 +247,43 @@ export function storefrontPorts(mediaBaseUrl: string | undefined): StorefrontPor
         r.rows.map((s) => [s.variant_id, Math.max(0, Math.floor(Number(s.available)))]),
       );
     },
+
+    checkoutPriceList: async (tx, tenantId, at) => {
+      // Same list the public prices come from (see `prices`), so the shopper pays what the page showed.
+      const r = await tx.query<{ id: string; currency: string }>(
+        `select id, currency from pricing.price_lists
+          where tenant_id = $1 and branch_id is null and customer_group is null and archived_at is null
+            and (valid_from is null or valid_from <= $2) and (valid_to is null or valid_to > $2)
+          order by created_at, id limit 1`,
+        [tenantId, at],
+      );
+      return r.rows[0];
+    },
+
+    shopperCustomer: async (tx, ctx, email) =>
+      (await checkout.customers.findOrCreateByEmail(tx, ctx, email)).customerId,
+
+    placeOrder: async (tx, ctx, input) => {
+      const o = await checkout.orders.create(tx, ctx, { ...input, lines: [...input.lines] });
+      return toSfOrder(o, await lineNames(tx, ctx.tenantId, o));
+    },
+
+    order: async (tx, ctx, id) => {
+      try {
+        const o = await checkout.orders.get(tx, ctx, id);
+        return toSfOrder(o, await lineNames(tx, ctx.tenantId, o));
+      } catch (e) {
+        // Someone else's order, or not a storefront order: the port says "not yours" with undefined.
+        if (isDomainError(e) && e.code === "NOT_FOUND") return undefined;
+        throw e;
+      }
+    },
+
+    sendSignInCode: ({ to, code, storeName }) =>
+      checkout.mailer.send({
+        to,
+        subject: `${code} is your ${storeName} sign-in code`,
+        text: `Your sign-in code for ${storeName} is ${code}.\n\nIt expires in 10 minutes. If you did not ask for it, ignore this email.`,
+      }),
   };
 }

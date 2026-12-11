@@ -29,7 +29,7 @@ export interface SfProduct {
  * What the storefront reads from other modules. Implemented in apps/api (modules never import each other); every
  * call runs inside the caller's tenant transaction, so RLS scopes it.
  */
-export interface StorefrontPorts {
+export interface StorefrontPorts extends CheckoutPorts {
   store(
     tx: TxHandle,
     tenantId: string,
@@ -67,4 +67,64 @@ export interface StorefrontPorts {
     tenantId: string,
     variantIds: readonly string[],
   ): Promise<ReadonlyMap<string, number>>;
+}
+
+/** Who is acting in a shopper request: the store's tenant and the request. */
+export interface ShopperCtx {
+  readonly tenantId: string;
+  readonly requestId: string;
+  readonly now: Date;
+  readonly ids: { uuidv7(): string };
+}
+
+/** A shopper's own order: no staff, payment, or stock detail. */
+export interface SfOrder {
+  readonly id: string;
+  readonly orderRef: string;
+  readonly status: string;
+  readonly currency: string;
+  readonly discountMinor: number;
+  readonly taxMinor: number;
+  readonly totalMinor: number;
+  readonly createdAt: string;
+  readonly lines: readonly {
+    readonly variantId: string;
+    /** "Product · Variant" as the catalogue names it now; the variant id when it has since been deleted. */
+    readonly name: string;
+    readonly qty: string;
+    readonly unitPriceMinor: number;
+    readonly totalMinor: number;
+  }[];
+}
+
+/** What checkout needs from other modules (P2-07c). Implemented in apps/api next to the read ports. */
+export interface CheckoutPorts {
+  /** The default price list valid at `at` (the one public prices come from), or undefined if none. */
+  checkoutPriceList(
+    tx: TxHandle,
+    tenantId: string,
+    at: Date,
+  ): Promise<{ id: string; currency: string } | undefined>;
+  /** The customer this verified email belongs to; creates one on first sign-in. */
+  shopperCustomer(tx: TxHandle, ctx: ShopperCtx, email: string): Promise<string>;
+  /** A pickup order for `customerId`, priced and reserved by the orders module. */
+  placeOrder(
+    tx: TxHandle,
+    ctx: ShopperCtx & { customerId: string },
+    input: {
+      branchId: string;
+      locationId: string;
+      priceListId: string;
+      notes: string;
+      lines: readonly { variantId: string; qty: string }[];
+    },
+  ): Promise<SfOrder>;
+  /** The order if `customerId` placed it, else undefined. */
+  order(
+    tx: TxHandle,
+    ctx: ShopperCtx & { customerId: string },
+    id: string,
+  ): Promise<SfOrder | undefined>;
+  /** Sends the sign-in code. Called after the code's transaction commits, never inside it. */
+  sendSignInCode(msg: { to: string; code: string; storeName: string }): Promise<void>;
 }

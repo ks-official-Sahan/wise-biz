@@ -213,9 +213,10 @@ describe("loadRegistry", () => {
       join(root, "modules", "registry.json"),
       JSON.stringify({ modules: ["_template", "sales"] }),
     );
+    const real = await realpath(root); // macOS: tmpdir() may sit behind a symlink (/tmp -> /private/tmp)
     expect(await loadRegistry(root)).toEqual([
-      { module: "_template", dir: join(root, "modules", "_template", "migrations") },
-      { module: "sales", dir: join(root, "modules", "sales", "migrations") },
+      { module: "_template", dir: join(real, "modules", "_template", "migrations") },
+      { module: "sales", dir: join(real, "modules", "sales", "migrations") },
     ]);
     await writeFile(join(root, "modules", "registry.json"), JSON.stringify({ modules: [1] }));
     await expect(loadRegistry(root)).rejects.toThrow(/expected/);

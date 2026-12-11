@@ -2,8 +2,7 @@ import { Button, TextField, Text, createStyles } from "@wise-biz/ui";
 import { useState } from "react";
 import { View } from "react-native";
 
-import type { CustomerPort } from "./CustomerSheet.tsx";
-import type { LookupResult, RecentCustomer } from "../model/attach.ts";
+import type { CustomerPort, LookupResult, RecentCustomer } from "../model/attach.ts";
 
 const useStyles = createStyles((t) => ({
   panel: { gap: t.space[3] },

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { apiOrigin, normalizeHost, publicApiUrl, siteOrigin } from "./url.ts";
+import { apiOrigin, normalizeHost, publicApiUrl, sameOrigin, siteOrigin } from "./url.ts";
 
 describe("normalizeHost", () => {
   it("lowercases and drops a trailing dot", () => {
@@ -48,5 +48,18 @@ describe("publicApiUrl", () => {
     expect(publicApiUrl("http://localhost:3001", "products/x%2F..", "h")).toMatch(
       /^http:\/\/localhost:3001\/v1\/storefront\/public\//,
     );
+  });
+});
+
+describe("sameOrigin", () => {
+  it("accepts the store's own origin, any case", () => {
+    expect(sameOrigin("https://Shop.Example.com", "shop.example.com")).toBe(true);
+    expect(sameOrigin("http://localhost:3003", "localhost:3003")).toBe(true);
+  });
+  it("refuses other sites, missing, opaque or malformed origins", () => {
+    expect(sameOrigin("https://evil.example", "shop.example.com")).toBe(false);
+    expect(sameOrigin("https://shop.example.com.evil.example", "shop.example.com")).toBe(false);
+    expect(sameOrigin(null, "shop.example.com")).toBe(false);
+    expect(sameOrigin("null", "shop.example.com")).toBe(false);
   });
 });

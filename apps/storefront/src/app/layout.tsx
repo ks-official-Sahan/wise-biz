@@ -1,9 +1,10 @@
 import { headers } from "next/headers";
 import Link from "next/link";
 
-import { getCategories, getStore, storeHost } from "@/lib/api.ts";
-import { storeThemeCss } from "@/lib/theme.ts";
-import { siteOrigin } from "@/lib/url.ts";
+import { CartLink } from "@sf/components/cart-link.tsx";
+import { getCategories, getStore, storeHost } from "@sf/lib/api.ts";
+import { storeThemeCss } from "@sf/lib/theme.ts";
+import { siteOrigin } from "@sf/lib/url.ts";
 
 import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
@@ -58,6 +59,7 @@ export default async function RootLayout({ children }: { readonly children: Reac
                 Search
               </button>
             </form>
+            {store.checkout && <CartLink />}
           </div>
           {top.length > 0 && (
             <nav aria-label="Categories" className="aisles">

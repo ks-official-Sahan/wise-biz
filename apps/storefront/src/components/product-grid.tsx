@@ -1,6 +1,6 @@
 import { ProductCard } from "./product-card.tsx";
 
-import type { Product } from "@/lib/types.ts";
+import type { Product } from "@sf/lib/types.ts";
 
 /** First row loads eagerly so the LCP image is not lazy. */
 const EAGER = 4;

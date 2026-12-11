@@ -1,12 +1,13 @@
 import Link from "next/link";
 
-import { AvailabilityTag } from "@/components/availability-tag.tsx";
-import { JsonLd } from "@/components/json-ld.tsx";
-import { Price } from "@/components/price.tsx";
-import { ProductImage } from "@/components/product-image.tsx";
-import { getCategories, getProduct, getStore, storeHost } from "@/lib/api.ts";
-import { breadcrumbJsonLd, displayPrice, productJsonLd } from "@/lib/seo.ts";
-import { siteOrigin } from "@/lib/url.ts";
+import { AddToCart } from "@sf/components/add-to-cart.tsx";
+import { AvailabilityTag } from "@sf/components/availability-tag.tsx";
+import { JsonLd } from "@sf/components/json-ld.tsx";
+import { Price } from "@sf/components/price.tsx";
+import { ProductImage } from "@sf/components/product-image.tsx";
+import { getCategories, getProduct, getStore, storeHost } from "@sf/lib/api.ts";
+import { breadcrumbJsonLd, displayPrice, productJsonLd } from "@sf/lib/seo.ts";
+import { siteOrigin } from "@sf/lib/url.ts";
 
 import type { Metadata } from "next";
 
@@ -90,28 +91,38 @@ export default async function ProductPage({ params }: Props) {
           <h1>{product.name}</h1>
           <Price minor={product.fromPriceMinor} currency={store.currency} from={priced.size > 1} />
           {product.description !== null && <p>{product.description}</p>}
-          {product.variants.length > 1 && (
-            <section aria-labelledby="options">
-              <h2 id="options" className="sr-only">
-                Options
-              </h2>
-              <ul className="variants">
-                {product.variants.map((v) => (
-                  <li key={v.id} className="variant">
-                    <span className="variant-name">{v.name}</span>
-                    <span className="variant-meta">
-                      <AvailabilityTag value={v.availability} />
-                      <Price minor={v.priceMinor} currency={store.currency} />
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </section>
+          {store.checkout ? (
+            <AddToCart product={product} currency={store.currency} />
+          ) : (
+            <>
+              {product.variants.length > 1 && (
+                <section aria-labelledby="options">
+                  <h2 id="options" className="sr-only">
+                    Options
+                  </h2>
+                  <ul className="variants">
+                    {product.variants.map((v) => (
+                      <li key={v.id} className="variant">
+                        <span className="variant-name">{v.name}</span>
+                        <span className="variant-meta">
+                          <AvailabilityTag value={v.availability} />
+                          <Price minor={v.priceMinor} currency={store.currency} />
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+              {product.variants.length === 1 && (
+                <AvailabilityTag value={product.variants[0]?.availability ?? null} />
+              )}
+            </>
           )}
-          {product.variants.length === 1 && (
-            <AvailabilityTag value={product.variants[0]?.availability ?? null} />
-          )}
-          <p className="pickup">Pay when you pick up in store. Online ordering opens soon.</p>
+          <p className="pickup">
+            {store.checkout
+              ? "Order now, pay when you pick up in store."
+              : "Pay when you pick up in store. Online ordering opens soon."}
+          </p>
         </div>
       </div>
     </>

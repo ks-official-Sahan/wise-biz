@@ -275,6 +275,7 @@ async function bootStack(): Promise<Stack> {
       INVITE_SECRET,
       PIN_PEPPER: "test-pin-pepper-".padEnd(40, "x"),
       CUSTOMER_KEK: "test-customer-kek-".padEnd(43, "x"),
+      STOREFRONT_SHOPPER_SECRET: "test-shopper-secret-".padEnd(40, "x"),
       STORAGE_BUCKET: "test-bucket",
       STORAGE_ACCESS_KEY_ID: "test-access",
       STORAGE_SECRET_ACCESS_KEY: "test-secret-not-real",

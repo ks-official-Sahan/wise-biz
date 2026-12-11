@@ -1,4 +1,4 @@
-import type { ProductImage as Image } from "@/lib/types.ts";
+import type { ProductImage as Image } from "@sf/lib/types.ts";
 
 /**
  * The media pipeline already serves 128/512/1024 renditions, so a plain <img> with srcset is enough; next/image would

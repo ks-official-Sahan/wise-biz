@@ -16,10 +16,12 @@ interface SiteRow {
   enabled: boolean;
   version: number;
   updated_at: Date;
+  pickup_branch_id: string | null;
+  pickup_location_id: string | null;
 }
 
 const COLUMNS =
-  "subdomain, custom_domain, domain_verified_at, verify_token, enabled, version, updated_at";
+  "subdomain, custom_domain, domain_verified_at, verify_token, enabled, version, updated_at, pickup_branch_id, pickup_location_id";
 
 const toDto = (r: SiteRow): SiteDto => ({
   subdomain: r.subdomain,
@@ -29,6 +31,8 @@ const toDto = (r: SiteRow): SiteDto => ({
   enabled: r.enabled,
   version: r.version,
   updatedAt: r.updated_at.toISOString(),
+  pickupBranchId: r.pickup_branch_id,
+  pickupLocationId: r.pickup_location_id,
 });
 
 /** The tenant's site, or undefined before the first PUT. RLS scopes the row. */
@@ -54,11 +58,14 @@ export async function putSiteCommand(
 ): Promise<CommandResult> {
   const tenantId = ctx.tenant.tenantId;
   const token = body.customDomain === null ? null : randomBytes(16).toString("hex");
+  // Omitted pickup keeps the stored pair (older clients send no pickup); null clears it.
+  const setPickup = body.pickupBranchId !== undefined;
   let row: SiteRow | undefined;
   try {
     const r = await tx.query<SiteRow>(
-      `insert into storefront.sites (tenant_id, subdomain, custom_domain, verify_token, enabled)
-       values ($1, $2, $3, $4, $5)
+      `insert into storefront.sites (tenant_id, subdomain, custom_domain, verify_token, enabled,
+                                     pickup_branch_id, pickup_location_id)
+       values ($1, $2, $3, $4, $5, $8, $9)
        on conflict (tenant_id) do update set
          subdomain = excluded.subdomain,
          enabled = excluded.enabled,
@@ -67,10 +74,22 @@ export async function putSiteCommand(
                                    then sites.domain_verified_at end,
          verify_token = case when sites.custom_domain is not distinct from excluded.custom_domain
                              then sites.verify_token else excluded.verify_token end,
+         pickup_branch_id = case when $7 then excluded.pickup_branch_id else sites.pickup_branch_id end,
+         pickup_location_id = case when $7 then excluded.pickup_location_id else sites.pickup_location_id end,
          version = sites.version + 1,
          updated_at = $6
        returning ${COLUMNS}`,
-      [tenantId, body.subdomain, body.customDomain, token, body.enabled, ctx.now],
+      [
+        tenantId,
+        body.subdomain,
+        body.customDomain,
+        token,
+        body.enabled,
+        ctx.now,
+        setPickup,
+        body.pickupBranchId ?? null,
+        body.pickupLocationId ?? null,
+      ],
     );
     row = r.rows[0];
   } catch (e) {
@@ -101,7 +120,13 @@ export async function putSiteCommand(
         action: "storefront.site.updated",
         entity: "storefront.site",
         entityId: tenantId,
-        after: { subdomain: dto.subdomain, customDomain: dto.customDomain, enabled: dto.enabled },
+        after: {
+          subdomain: dto.subdomain,
+          customDomain: dto.customDomain,
+          enabled: dto.enabled,
+          pickupBranchId: dto.pickupBranchId,
+          pickupLocationId: dto.pickupLocationId,
+        },
       },
     ],
     events: [

@@ -4,23 +4,12 @@ import { ScrollView, View } from "react-native";
 
 import { CreatePanel, FindPanel } from "./CustomerForms.tsx";
 
-import type { LookupResult, RecentCustomer } from "../model/attach.ts";
+import type { CustomerPort, RecentCustomer } from "../model/attach.ts";
 
 const useStyles = createStyles((t) => ({
   body: { padding: t.space[4], gap: t.space[3] },
   attached: { gap: t.space[2] },
 }));
-
-/** The controller's customer methods, as the sheet uses them. */
-export interface CustomerPort {
-  readonly recent: () => Promise<RecentCustomer[]>;
-  readonly lookup: (q: { phone?: string; email?: string }) => Promise<LookupResult>;
-  readonly quickCreate: (input: {
-    displayName: string;
-    phone?: string;
-    email?: string;
-  }) => Promise<RecentCustomer>;
-}
 
 export interface CustomerSheetProps {
   readonly visible: boolean;

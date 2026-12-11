@@ -35,3 +35,16 @@ export function publicApiUrl(
   url.searchParams.set("host", host);
   return url.toString();
 }
+
+/**
+ * CSRF check for the shopper route handlers: the browser's Origin must be this store. A POST without Origin is refused
+ * (every browser sends it on cross-site and same-site POSTs alike).
+ */
+export function sameOrigin(origin: string | null, host: string): boolean {
+  if (origin === null) return false;
+  try {
+    return normalizeHost(new URL(origin).host) === host;
+  } catch {
+    return false;
+  }
+}

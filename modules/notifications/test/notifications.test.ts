@@ -868,7 +868,8 @@ describe("delivery limits", () => {
     await runDeliveries({
       pool: worker,
       push: hang,
-      leaseMs: 0,
+      // A real lease: with leaseMs 0 the send budget is only sendTimeoutMs, and a slow claim under load skips the send.
+      leaseMs: 10_000,
       sendTimeoutMs: 50,
       onError: (e) => errors.push(e),
     });

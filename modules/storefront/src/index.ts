@@ -14,7 +14,16 @@ export { cacheTag, HOST_HEADER, LOW_STOCK } from "./http.ts";
 export type { Availability } from "./http.ts";
 export { createHostResolver, parseHost } from "./host.ts";
 export type { HostKey, HostResolver } from "./host.ts";
-export type { SfImage, SfProduct, SfVariant, StorefrontPorts } from "./ports.ts";
+export type {
+  CheckoutPorts,
+  SfImage,
+  SfOrder,
+  SfProduct,
+  SfVariant,
+  ShopperCtx,
+  StorefrontPorts,
+} from "./ports.ts";
+export { SHOPPER_TOKEN_HEADER } from "./checkout.ts";
 export {
   cloudflarePurger,
   createStorefrontPurgeConsumer,
@@ -23,7 +32,7 @@ export {
   STOREFRONT_PURGE_CONSUMER,
 } from "./purge.ts";
 export type { CachePurger, StorefrontPurgeConsumer } from "./purge.ts";
-export { PutSiteSchema, RESERVED_SUBDOMAINS, SiteSchema } from "./schemas.ts";
+export { PutSiteSchema, RESERVED_SUBDOMAINS, ShopperOrderSchema, SiteSchema } from "./schemas.ts";
 export type { PutSite, SiteDto } from "./schemas.ts";
 
 export const STOREFRONT_PERMISSIONS = definePermissions("storefront", ["read", "write"]);
@@ -34,7 +43,7 @@ export const STOREFRONT_PERMISSIONS = definePermissions("storefront", ["read", "
  */
 export function createStorefrontModule(
   ports: StorefrontPorts,
-  opts: { baseDomain: string; resolver?: HostResolver },
+  opts: { baseDomain: string; resolver?: HostResolver; shopperSecret: string },
 ) {
   return defineModule({
     name: "storefront",

@@ -1,13 +1,13 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
-import { JsonLd } from "@/components/json-ld.tsx";
-import { ProductGrid } from "@/components/product-grid.tsx";
-import { getCategories, getProducts, getStore, storeHost } from "@/lib/api.ts";
-import { breadcrumbJsonLd } from "@/lib/seo.ts";
-import { siteOrigin } from "@/lib/url.ts";
+import { JsonLd } from "@sf/components/json-ld.tsx";
+import { ProductGrid } from "@sf/components/product-grid.tsx";
+import { getCategories, getProducts, getStore, storeHost } from "@sf/lib/api.ts";
+import { breadcrumbJsonLd } from "@sf/lib/seo.ts";
+import { siteOrigin } from "@sf/lib/url.ts";
 
-import type { Category } from "@/lib/types.ts";
+import type { Category } from "@sf/lib/types.ts";
 import type { Metadata } from "next";
 
 interface Props {

@@ -1,4 +1,4 @@
-import { displayPrice } from "@/lib/seo.ts";
+import { displayPrice } from "@sf/lib/seo.ts";
 
 /** Heavy shelf numerals. `from` marks a product whose variants differ in price. */
 export function Price({

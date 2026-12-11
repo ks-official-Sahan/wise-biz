@@ -47,15 +47,24 @@ describe("infra schema", () => {
 
   it("claim statement uses outbox_unpublished_idx with 300k published + 600 unpublished rows", async () => {
     const T = "0190a000-0000-7000-8000-000000000001";
-    await migrator.query("select set_config('app.tenant_id', $1, false)", [T]);
-    await migrator.query(
-      `insert into infra.outbox (tenant_id,id,topic,key,type,version,payload,created_at,published_at)
-       select $1, uuidv7(), 't','k','t',1,'{}', now() - make_interval(secs => 400000 - g),
-              case when g <= 300000 then now() end
-         from generate_series(1, 300600) g`,
-      [T],
-    );
-    await migrator.query("analyze infra.outbox");
+    // One connection for the seed: tenant GUC and the timeout override must hold for the insert.
+    const seed = await migrator.connect();
+    try {
+      await seed.query("select set_config('app.tenant_id', $1, false)", [T]);
+      // Setup only: 300k rows can exceed the role's 15s statement_timeout under full-suite load.
+      await seed.query("set statement_timeout = 0");
+      await seed.query(
+        `insert into infra.outbox (tenant_id,id,topic,key,type,version,payload,created_at,published_at)
+         select $1, uuidv7(), 't','k','t',1,'{}', now() - make_interval(secs => 400000 - g),
+                case when g <= 300000 then now() end
+           from generate_series(1, 300600) g`,
+        [T],
+      );
+      await seed.query("analyze infra.outbox");
+      await seed.query("reset statement_timeout");
+    } finally {
+      seed.release();
+    }
     const c = await worker.connect();
     try {
       await c.query("begin");

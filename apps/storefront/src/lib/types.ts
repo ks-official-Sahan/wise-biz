@@ -6,6 +6,8 @@ export interface Store {
   readonly currency: string;
   readonly theme: unknown;
   readonly subdomain: string;
+  /** Online ordering is on and a pickup branch is set. */
+  readonly checkout: boolean;
 }
 
 export interface Category {
@@ -43,4 +45,23 @@ export interface Product {
 export interface ProductPage {
   readonly items: readonly Product[];
   readonly next: string | null;
+}
+
+/** A shopper's own order (modules/storefront/src/ports.ts SfOrder). */
+export interface Order {
+  readonly id: string;
+  readonly orderRef: string;
+  readonly status: string;
+  readonly currency: string;
+  readonly discountMinor: number;
+  readonly taxMinor: number;
+  readonly totalMinor: number;
+  readonly createdAt: string;
+  readonly lines: readonly {
+    readonly variantId: string;
+    readonly name: string;
+    readonly qty: string;
+    readonly unitPriceMinor: number;
+    readonly totalMinor: number;
+  }[];
 }

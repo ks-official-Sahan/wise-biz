@@ -12,7 +12,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { listProducts } from "../src/application/queries.ts";
 import { gs1CheckDigitOk, normaliseBarcode, upceToUpca } from "../src/domain/barcode.ts";
-import { createCatalogModule } from "../src/index.ts";
+import { createCatalogModule, variantNames } from "../src/index.ts";
 
 import type { TxHandle } from "@wise-biz/db";
 import type { AppEnv } from "@wise-biz/module-kit";
@@ -530,5 +530,23 @@ describe("media", () => {
       ).status,
     ).toBe(404);
     expect((await send("POST", `/v1/catalog/media/${uuidv7()}/confirm`, {})).status).toBe(404);
+  });
+});
+
+describe("variantNames", () => {
+  it("returns names for known ids only and skips the query for an empty list", async () => {
+    const p = await product({
+      variants: [
+        { sku: nextSku(), name: "Small" },
+        { sku: nextSku(), name: "Large" },
+      ],
+    });
+    const [a, b] = p.variants.map((v) => v.id);
+    const names = await withTenantTx(pool, { tenantId: T, requestId: "t" }, async (tx) => ({
+      empty: await variantNames(tx, T, []),
+      some: await variantNames(tx, T, [a ?? "", b ?? "", a ?? "", uuidv7()]),
+    }));
+    expect(names.empty.size).toBe(0);
+    expect(Object.fromEntries(names.some)).toEqual({ [a ?? ""]: "Small", [b ?? ""]: "Large" });
   });
 });

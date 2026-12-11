@@ -3,12 +3,15 @@ import { join } from "node:path";
 import { defineModule } from "@wise-biz/module-kit";
 import { definePermissions } from "@wise-biz/policy";
 
-import { createCustomerFromTerminal } from "./application/customers.ts";
+import {
+  createCustomerFromTerminal,
+  findOrCreateCustomerByEmail,
+} from "./application/customers.ts";
 import { createFieldCrypto } from "./crypto/index.ts";
 import { CUSTOMERS_EVENTS } from "./events.ts";
 import { mountRoutes } from "./http.ts";
 
-import type { TerminalCustomerContext } from "./application/customers.ts";
+import type { ShopperCustomerContext, TerminalCustomerContext } from "./application/customers.ts";
 import type { FieldCrypto } from "./crypto/index.ts";
 import type { CustomersDeps } from "./port.ts";
 import type { CreateCustomerCommand } from "@wise-biz/contracts";
@@ -34,7 +37,7 @@ export { customerEmail } from "./jobs/contact.ts";
 export type { CampaignJobDeps, CampaignMailer } from "./jobs/campaigns.ts";
 export { CampaignQueuedV1, CampaignSentV1 } from "./events.ts";
 
-export type { TerminalCustomerContext } from "./application/customers.ts";
+export type { ShopperCustomerContext, TerminalCustomerContext } from "./application/customers.ts";
 
 /**
  * Customer profiles with encrypted PII, groups, addresses and consent records, plus the terminal's quick-create.
@@ -47,6 +50,11 @@ export function createCustomers(deps: CustomersDeps): {
     t: TerminalCustomerContext,
     cmd: CreateCustomerCommand,
   ): ReturnType<typeof createCustomerFromTerminal>;
+  findOrCreateByEmail(
+    tx: TxHandle,
+    t: ShopperCustomerContext,
+    email: string,
+  ): ReturnType<typeof findOrCreateCustomerByEmail>;
 } {
   let crypto: FieldCrypto | undefined;
   const module = defineModule({
@@ -64,6 +72,10 @@ export function createCustomers(deps: CustomersDeps): {
     createFromTerminal: (tx, t, cmd) => {
       if (crypto === undefined) throw new Error("customers routes are not mounted");
       return createCustomerFromTerminal(tx, { ports: deps, crypto }, t, cmd);
+    },
+    findOrCreateByEmail: (tx, t, email) => {
+      if (crypto === undefined) throw new Error("customers routes are not mounted");
+      return findOrCreateCustomerByEmail(tx, { ports: deps, crypto }, t, email);
     },
   };
 }

@@ -574,12 +574,15 @@ describe("query plans on seeded data", () => {
     const seed = await admin.connect();
     try {
       await seed.query("set session_replication_role = replica");
+      // Setup only: the 100k-row seed can exceed the role's 15s statement_timeout under full-suite load.
+      await seed.query("set statement_timeout = 0");
       await seed.query(
         `insert into audit.audit_log (tenant_id, actor_type, actor_id, action, entity, entity_id, request_id, at, chain_seq, prev_hash, hash)
          select $1, 'user', 'u', 'sale.create', 'sale', 's' || g, 'r' || g, now() - (g || ' seconds')::interval, g,
                 repeat('a', 64), repeat('b', 64) from generate_series(1, 100000) g`,
         [BIG],
       );
+      await seed.query("reset statement_timeout");
     } finally {
       seed.release();
     }

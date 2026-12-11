@@ -1,6 +1,7 @@
 import { join } from "node:path";
 
 import { createPool, migrate, withTenantTx } from "@wise-biz/db";
+import { DomainError } from "@wise-biz/errors";
 import { uuidv7 } from "@wise-biz/ids";
 import { seedDemoTenant } from "@wise-biz/module-tenancy";
 import { testDatabase } from "@wise-biz/testing/containers";
@@ -23,7 +24,12 @@ const LIST = uuidv7();
 let db: TestDatabase;
 let pool: pg.Pool;
 let admin: pg.Pool;
-const ports = storefrontPorts(undefined);
+const unwired = () => Promise.reject(new Error("checkout deps are not used by these read tests"));
+const ports = storefrontPorts(undefined, {
+  customers: { findOrCreateByEmail: unwired },
+  orders: { create: unwired, get: unwired },
+  mailer: { send: unwired },
+});
 const read = <R>(fn: Parameters<typeof withTenantTx<R>>[2]): Promise<R> =>
   withTenantTx(pool, { tenantId: T, requestId: "req-12345678" }, fn);
 
@@ -106,11 +112,135 @@ describe("storefrontPorts", () => {
     expect(one?.variants.map((v) => v.sku)).toEqual(["TEA-100"]);
   });
 
+  it("picks the default price list for checkout, the one public prices come from", async () => {
+    const list = await read((tx) => ports.checkoutPriceList(tx, T, new Date()));
+    expect(list).toEqual({ id: LIST, currency: "LKR" });
+    const before = await read((tx) => ports.checkoutPriceList(tx, uuidv7(), new Date()));
+    expect(before).toBeUndefined();
+  });
+
   it("prices variants from the default list and reports missing stock as absent", async () => {
     const at = new Date();
     const prices = await read((tx) => ports.prices(tx, T, [VARIANT], at));
     expect(prices.get(VARIANT)).toBe(125000);
     const stock = await read((tx) => ports.stock(tx, T, [VARIANT]));
     expect(stock.has(VARIANT)).toBe(false);
+  });
+});
+
+describe("storefrontPorts with media, search and checkout", () => {
+  const sent: { to: string; subject: string; text: string }[] = [];
+  let getResult: () => Promise<unknown> = unwired;
+  const OTHER = uuidv7();
+  const order = {
+    id: uuidv7(),
+    orderRef: "WEB-0001",
+    status: "open",
+    currency: "LKR",
+    discountMinor: 0,
+    taxMinor: 0,
+    totalMinor: 250000,
+    paidMinor: 0,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    lines: [
+      { variantId: VARIANT, qty: "2", unitPriceMinor: 125000, totalMinor: 250000 },
+      { variantId: OTHER, qty: "1", unitPriceMinor: 0, totalMinor: 0 },
+    ],
+  };
+  const full = storefrontPorts("https://cdn.test", {
+    customers: { findOrCreateByEmail: () => Promise.resolve({ customerId: "c-1" }) as never },
+    orders: {
+      create: () => Promise.resolve(order) as never,
+      get: () => getResult() as never,
+    },
+    mailer: {
+      send: (m) => {
+        sent.push(m);
+        return Promise.resolve();
+      },
+    },
+  });
+  const ctx = { tenantId: T } as never;
+
+  it("serves confirmed images only, falling back to the original for a skipped width", async () => {
+    await admin.query(
+      `insert into catalog.product_media (tenant_id, product_id, asset_key, alt, content_type, sizes, uploaded_at, position)
+       values ($1, $2, 'tea/tin', 'Tea tin', 'image/webp', '{original,128}', now(), 0),
+              ($1, $2, 'tea/pending', null, 'image/webp', '{original}', null, 1)`,
+      [T, PRODUCT],
+    );
+    const p = await read((tx) => full.product(tx, T, PRODUCT));
+    expect(p?.images).toEqual([
+      {
+        variantId: null,
+        alt: "Tea tin",
+        src: {
+          128: "https://cdn.test/tea/tin/128.webp",
+          512: "https://cdn.test/tea/tin/original.webp",
+          1024: "https://cdn.test/tea/tin/original.webp",
+        },
+      },
+    ]);
+    expect(await read((tx) => full.product(tx, T, uuidv7()))).toBeUndefined();
+  });
+
+  it("pages products by id and says when there is a next page", async () => {
+    const second = uuidv7();
+    await admin.query(
+      `insert into catalog.products (id, tenant_id, name, created_by, updated_by)
+       values ($1, $2, 'Green tea', $3, $3)`,
+      [second, T, OWNER],
+    );
+    const first = await read((tx) => full.products(tx, T, { limit: 1 }));
+    expect(first.products.map((p) => p.id)).toEqual([PRODUCT]);
+    expect(first.next).toBe(PRODUCT);
+    const rest = await read((tx) => full.products(tx, T, { limit: 1, after: PRODUCT }));
+    expect(rest.products.map((p) => [p.id, p.variants])).toEqual([[second, []]]);
+    expect(rest.next).toBeNull();
+  });
+
+  it("collapses variant search hits to products and returns nothing for no hits", async () => {
+    await admin.query(
+      `insert into search.search_documents
+         (tenant_id, kind, entity_id, product_id, title, sku, tsv, source_time)
+       values ($1, 'variant', $2, $3, 'Ceylon black tea 100 g', 'TEA-100',
+               search.doc_tsv('Ceylon black tea 100 g', 'TEA-100', '{}', '{}'), now())`,
+      [T, VARIANT, PRODUCT],
+    );
+    const hits = await read((tx) => full.search(tx, T, "ceylon", 10));
+    expect(hits.map((p) => p.id)).toEqual([PRODUCT]);
+    expect(await read((tx) => full.search(tx, T, "qqqxxzz", 10))).toEqual([]);
+  });
+
+  it("skips the queries for empty variant lists", async () => {
+    const empty = await read(async (tx) => ({
+      prices: await full.prices(tx, T, [], new Date()),
+      stock: await full.stock(tx, T, []),
+    }));
+    expect(empty.prices.size + empty.stock.size).toBe(0);
+  });
+
+  it("places and reads an order with shopper line names, and hides orders that are not the shopper's", async () => {
+    expect(await read((tx) => full.shopperCustomer(tx, ctx, "a@example.test"))).toBe("c-1");
+    const placed = await read((tx) => full.placeOrder(tx, ctx, { lines: [] } as never));
+    expect(placed.lines.map((l) => l.name)).toEqual(["Ceylon black tea", OTHER]);
+    expect(placed).not.toHaveProperty("paidMinor");
+    getResult = () => Promise.resolve(order);
+    expect((await read((tx) => full.order(tx, ctx, order.id)))?.orderRef).toBe("WEB-0001");
+    getResult = () => Promise.reject(new DomainError("NOT_FOUND", "no such order"));
+    expect(await read((tx) => full.order(tx, ctx, order.id))).toBeUndefined();
+    getResult = () => Promise.reject(new Error("db down"));
+    await expect(read((tx) => full.order(tx, ctx, order.id))).rejects.toThrow("db down");
+  });
+
+  it("mails the sign-in code with the store name", async () => {
+    await full.sendSignInCode({ to: "a@example.test", code: "123456", storeName: "Demo Tea" });
+    expect(sent).toEqual([
+      expect.objectContaining({
+        to: "a@example.test",
+        subject: "123456 is your Demo Tea sign-in code",
+      }),
+    ]);
+    expect(sent[0]?.text).toContain("expires in 10 minutes");
   });
 });

@@ -4,7 +4,7 @@ import { AvailabilityTag } from "./availability-tag.tsx";
 import { Price } from "./price.tsx";
 import { ProductImage } from "./product-image.tsx";
 
-import type { Availability, Product } from "@/lib/types.ts";
+import type { Availability, Product } from "@sf/lib/types.ts";
 
 /** Best availability across variants: one in-stock variant makes the product in stock. */
 function productAvailability(p: Product): Availability | null {

@@ -1,6 +1,6 @@
 import { headers } from "next/headers";
 
-import { jsonLdHtml } from "@/lib/seo.ts";
+import { jsonLdHtml } from "@sf/lib/seo.ts";
 
 /** Structured data under the request's CSP nonce. */
 export async function JsonLd({ data }: { readonly data: unknown }) {

@@ -289,6 +289,50 @@ export function createApp(opts: CreateAppOptions): OpenAPIHono<AppEnv> {
       limited,
     ),
   );
+  // Public storefront writes (P2-07c): sign-in codes per email, orders per shopper session, IP as a loose backstop.
+  const shopperIp = { name: "shopper:ip", ...LIMITS.shopperPerIp, subject: ipOf };
+  const shopperEmail = async (c: Context<AppEnv>): Promise<string | null> => {
+    const email = await bodyEmail(c);
+    return email === null ? null : emailDigest(email);
+  };
+  app.use(
+    "/v1/storefront/public/otp",
+    rateLimit(
+      [
+        shopperIp,
+        { name: "shopper-code:email", ...LIMITS.shopperCodePerEmail, subject: shopperEmail },
+      ],
+      limited,
+    ),
+  );
+  app.use(
+    "/v1/storefront/public/otp/verify",
+    rateLimit(
+      [
+        shopperIp,
+        { name: "shopper-verify:email", ...LIMITS.shopperVerifyPerEmail, subject: shopperEmail },
+      ],
+      limited,
+    ),
+  );
+  app.use(
+    "/v1/storefront/public/orders",
+    rateLimit(
+      [
+        shopperIp,
+        {
+          name: "shopper-order:session",
+          ...LIMITS.shopperOrderPerSession,
+          // Digest, not the token: bucket keys must not hold a bearer secret.
+          subject: (c) => {
+            const token = c.req.header("x-shopper-token");
+            return token === undefined || token === "" ? null : sha256Hex(token);
+          },
+        },
+      ],
+      limited,
+    ),
+  );
   // Invite acceptance: per signed-in user (guessing tokens needs a session first), fail closed like the others.
   app.use(
     "/v1/tenancy/invites/accept",

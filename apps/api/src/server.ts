@@ -17,6 +17,7 @@ import {
   redisEnv,
   storageEnv,
   storefrontEnv,
+  shopperEnv,
   webauthnEnv,
 } from "@wise-biz/env";
 import { createMailer, mailerLogHooks } from "@wise-biz/mailer";
@@ -56,6 +57,7 @@ export const API_ENV = {
   ...customerEnv,
   ...webauthnEnv,
   ...storefrontEnv,
+  ...shopperEnv,
 };
 
 export interface RunningServer {
@@ -202,6 +204,8 @@ export async function startServer(
           ...(env.STOREFRONT_MEDIA_BASE_URL !== undefined && {
             mediaBaseUrl: env.STOREFRONT_MEDIA_BASE_URL,
           }),
+          shopperSecret: env.STOREFRONT_SHOPPER_SECRET,
+          mailer,
         },
       ),
       pool,

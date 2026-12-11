@@ -27,8 +27,17 @@ export const PutSiteSchema = z
       .refine((s) => !RESERVED_SUBDOMAINS.has(s), "reserved name"),
     enabled: z.boolean(),
     customDomain: z.string().trim().toLowerCase().regex(DOMAIN, "a domain name").nullable(),
+    /** Web orders are picked up here. Omit both to keep the stored pair; null both to turn checkout off. */
+    pickupBranchId: z.uuid().nullable().optional(),
+    pickupLocationId: z.uuid().nullable().optional(),
   })
   .strict()
+  .refine(
+    (b) =>
+      (b.pickupBranchId === undefined) === (b.pickupLocationId === undefined) &&
+      (b.pickupBranchId === null) === (b.pickupLocationId === null),
+    { message: "set pickup branch and location together", path: ["pickupLocationId"] },
+  )
   .openapi("PutStorefrontSite");
 export type PutSite = z.infer<typeof PutSiteSchema>;
 
@@ -42,6 +51,8 @@ export const SiteSchema = z
     enabled: z.boolean(),
     version: z.number().int(),
     updatedAt: z.string(),
+    pickupBranchId: z.string().nullable(),
+    pickupLocationId: z.string().nullable(),
   })
   .openapi("StorefrontSite");
 export type SiteDto = z.infer<typeof SiteSchema>;
@@ -56,3 +67,25 @@ export const PublicSearchQuery = z.object({
   q: z.string().trim().min(1).max(100),
   limit: z.coerce.number().int().min(1).max(48).default(24),
 });
+
+/** Normalised for lookup: trimmed, lowercased. 254 = the SMTP path limit. */
+// Normalise before the format check, so " A@B.com " is accepted as "a@b.com".
+const ShopperEmail = z.string().trim().toLowerCase().pipe(z.email().max(254));
+
+export const OtpRequestSchema = z.object({ email: ShopperEmail }).strict();
+
+export const OtpVerifySchema = z
+  .object({ email: ShopperEmail, code: z.string().regex(/^\d{6}$/, "6 digits") })
+  .strict();
+
+export const ShopperOrderSchema = z
+  .object({
+    lines: z
+      .array(z.object({ variantId: z.uuid(), qty: z.number().int().min(1).max(999) }).strict())
+      .min(1)
+      .max(100)
+      .refine((ls) => new Set(ls.map((l) => l.variantId)).size === ls.length, "duplicate item"),
+    notes: z.string().trim().max(500).optional(),
+  })
+  .strict();
+export type ShopperOrderBody = z.infer<typeof ShopperOrderSchema>;

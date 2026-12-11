@@ -57,14 +57,30 @@ export const emptyPorts: StorefrontPorts = {
   search: () => Promise.resolve([]),
   prices: () => Promise.resolve(new Map()),
   stock: () => Promise.resolve(new Map()),
+  checkoutPriceList: () => Promise.resolve(undefined),
+  shopperCustomer: () => Promise.reject(new Error("no shopper port in this test")),
+  placeOrder: () => Promise.reject(new Error("no order port in this test")),
+  order: () => Promise.resolve(undefined),
+  sendSignInCode: () => Promise.resolve(),
 };
+
+/** Test-only HMAC key; real deployments pass a random secret from the environment. */
+export const SHOPPER_SECRET = "test-shopper-secret-0123456789abcdef";
 
 /** Mounts the module like apps/api: optional user auth (role) for tenant T, policy, problem errors. */
 export function appFor(
   pool: pg.Pool,
-  opts: { tenantId?: string; role?: string; ports?: StorefrontPorts } = {},
+  opts: {
+    tenantId?: string;
+    role?: string;
+    ports?: StorefrontPorts;
+    clock?: { now(): number };
+  } = {},
 ): OpenAPIHono<AppEnv> {
-  const mod = createStorefrontModule(opts.ports ?? emptyPorts, { baseDomain: BASE });
+  const mod = createStorefrontModule(opts.ports ?? emptyPorts, {
+    baseDomain: BASE,
+    shopperSecret: SHOPPER_SECRET,
+  });
   const matrix = matrixFromRows(createCatalog(mod.permissions), [
     { role: "reader", permission: "storefront:read" },
     { role: "owner", permission: "storefront:read" },
@@ -95,7 +111,7 @@ export function appFor(
     const p = toProblem(err, "r");
     return c.json(p, p.status as 404);
   });
-  mod.routes(app, { pool, clock, ids });
+  mod.routes(app, { pool, clock: opts.clock ?? clock, ids });
   return app;
 }
 

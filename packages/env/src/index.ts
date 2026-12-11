@@ -21,6 +21,7 @@ export {
   redisEnv,
   storageEnv,
   storefrontEnv,
+  shopperEnv,
   webauthnEnv,
   workerEnv,
 } from "./fragments.ts";

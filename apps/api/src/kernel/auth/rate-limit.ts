@@ -168,6 +168,16 @@ export const LIMITS = {
    * has it: without a limit that is a way to probe the business's PINs one guess at a time.
    */
   setPinPerUser: { limit: 10, windowMs: MINUTE },
+  /**
+   * Storefront shopper sign-in and orders (P2-07c). The storefront's server calls the API, so the IP bucket may be the
+   * storefront host for every shopper unless TRUST_PROXY_HOPS covers it: keep it a loose backstop. The tight buckets
+   * are per email (each code request sends a mail) and per shopper session.
+   */
+  shopperPerIp: { limit: 120, windowMs: MINUTE },
+  shopperCodePerEmail: { limit: 3, windowMs: MINUTE },
+  /** A code allows 5 wrong guesses before it is spent; this bounds how fast new codes can be burned through. */
+  shopperVerifyPerEmail: { limit: 10, windowMs: MINUTE },
+  shopperOrderPerSession: { limit: 10, windowMs: MINUTE },
   /** Heartbeats per device (one a minute is normal). */
   heartbeatPerDevice: { limit: 30, windowMs: MINUTE },
 } as const;
