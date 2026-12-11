@@ -16,6 +16,7 @@ import {
   observabilityEnv,
   redisEnv,
   storageEnv,
+  storefrontEnv,
   webauthnEnv,
 } from "@wise-biz/env";
 import { createMailer, mailerLogHooks } from "@wise-biz/mailer";
@@ -54,6 +55,7 @@ export const API_ENV = {
   ...consoleEnv,
   ...customerEnv,
   ...webauthnEnv,
+  ...storefrontEnv,
 };
 
 export interface RunningServer {
@@ -193,6 +195,14 @@ export async function startServer(
           ? { secret: env.REALTIME_TICKET_SECRET, url: env.REALTIME_URL }
           : undefined,
         syncMetrics.onMetric,
+        {
+          ...(env.STOREFRONT_BASE_DOMAIN !== undefined && {
+            baseDomain: env.STOREFRONT_BASE_DOMAIN,
+          }),
+          ...(env.STOREFRONT_MEDIA_BASE_URL !== undefined && {
+            mediaBaseUrl: env.STOREFRONT_MEDIA_BASE_URL,
+          }),
+        },
       ),
       pool,
       ...(readPool && { readPool }),

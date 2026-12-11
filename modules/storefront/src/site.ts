@@ -1,0 +1,118 @@
+import { randomBytes } from "node:crypto";
+
+import { DomainError } from "@wise-biz/errors";
+
+import { STOREFRONT_SITE_TOPIC, StorefrontSiteUpdatedV1 } from "./events.ts";
+
+import type { PutSite, SiteDto } from "./schemas.ts";
+import type { TxHandle } from "@wise-biz/db";
+import type { CommandContext, CommandResult } from "@wise-biz/module-kit";
+
+interface SiteRow {
+  subdomain: string;
+  custom_domain: string | null;
+  domain_verified_at: Date | null;
+  verify_token: string | null;
+  enabled: boolean;
+  version: number;
+  updated_at: Date;
+}
+
+const COLUMNS =
+  "subdomain, custom_domain, domain_verified_at, verify_token, enabled, version, updated_at";
+
+const toDto = (r: SiteRow): SiteDto => ({
+  subdomain: r.subdomain,
+  customDomain: r.custom_domain,
+  domainVerified: r.domain_verified_at !== null,
+  verifyToken: r.verify_token,
+  enabled: r.enabled,
+  version: r.version,
+  updatedAt: r.updated_at.toISOString(),
+});
+
+/** The tenant's site, or undefined before the first PUT. RLS scopes the row. */
+export async function getSite(tx: TxHandle): Promise<SiteDto | undefined> {
+  const r = await tx.query<SiteRow>(`select ${COLUMNS} from storefront.sites`, []);
+  const row = r.rows[0];
+  return row === undefined ? undefined : toDto(row);
+}
+
+const CONFLICTS: Record<string, string> = {
+  sites_subdomain_key: "That subdomain is taken.",
+  sites_custom_domain_key: "That domain is already connected to another store.",
+};
+
+/**
+ * Upsert the tenant's site. A new or changed custom domain starts unverified with a fresh TXT token; clearing it drops
+ * the token. Taken subdomain/domain = 409.
+ */
+export async function putSiteCommand(
+  tx: TxHandle,
+  body: PutSite,
+  ctx: CommandContext,
+): Promise<CommandResult> {
+  const tenantId = ctx.tenant.tenantId;
+  const token = body.customDomain === null ? null : randomBytes(16).toString("hex");
+  let row: SiteRow | undefined;
+  try {
+    const r = await tx.query<SiteRow>(
+      `insert into storefront.sites (tenant_id, subdomain, custom_domain, verify_token, enabled)
+       values ($1, $2, $3, $4, $5)
+       on conflict (tenant_id) do update set
+         subdomain = excluded.subdomain,
+         enabled = excluded.enabled,
+         custom_domain = excluded.custom_domain,
+         domain_verified_at = case when sites.custom_domain is not distinct from excluded.custom_domain
+                                   then sites.domain_verified_at end,
+         verify_token = case when sites.custom_domain is not distinct from excluded.custom_domain
+                             then sites.verify_token else excluded.verify_token end,
+         version = sites.version + 1,
+         updated_at = $6
+       returning ${COLUMNS}`,
+      [tenantId, body.subdomain, body.customDomain, token, body.enabled, ctx.now],
+    );
+    row = r.rows[0];
+  } catch (e) {
+    const { code, constraint } = e as { code?: string; constraint?: string };
+    const msg = constraint === undefined ? undefined : CONFLICTS[constraint];
+    if (code === "23505" && msg !== undefined) throw new DomainError("CONFLICT", msg);
+    throw e;
+  }
+  if (row === undefined) throw new Error("storefront.sites upsert returned no row");
+  const dto = toDto(row);
+  const event = StorefrontSiteUpdatedV1.parse({
+    id: ctx.ids.uuidv7(),
+    type: StorefrontSiteUpdatedV1.type,
+    version: StorefrontSiteUpdatedV1.version,
+    source: "api/storefront",
+    tenantId,
+    subject: `site/${tenantId}`,
+    time: ctx.now.toISOString(),
+    correlationId: ctx.requestId,
+    actor: { type: "user", id: ctx.userId },
+    data: { subdomain: dto.subdomain, customDomain: dto.customDomain, enabled: dto.enabled },
+  });
+  return {
+    status: 200,
+    body: dto,
+    audit: [
+      {
+        action: "storefront.site.updated",
+        entity: "storefront.site",
+        entityId: tenantId,
+        after: { subdomain: dto.subdomain, customDomain: dto.customDomain, enabled: dto.enabled },
+      },
+    ],
+    events: [
+      {
+        id: event.id,
+        topic: STOREFRONT_SITE_TOPIC,
+        key: tenantId,
+        type: event.type,
+        version: event.version,
+        payload: event,
+      },
+    ],
+  };
+}

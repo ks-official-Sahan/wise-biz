@@ -20,6 +20,7 @@ export {
   realtimeEnv,
   redisEnv,
   storageEnv,
+  storefrontEnv,
   webauthnEnv,
   workerEnv,
 } from "./fragments.ts";

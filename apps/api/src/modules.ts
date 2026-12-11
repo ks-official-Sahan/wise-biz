@@ -12,6 +12,7 @@ import { createReportingModule } from "@wise-biz/module-reporting";
 import { createSalesModule } from "@wise-biz/module-sales";
 import { createSearchModule } from "@wise-biz/module-search";
 import { shortlinksModule } from "@wise-biz/module-shortlinks";
+import { createStorefrontModule } from "@wise-biz/module-storefront";
 import { createSupportModule } from "@wise-biz/module-support";
 import { createSyncModule } from "@wise-biz/module-sync";
 import { templateModule } from "@wise-biz/module-template";
@@ -21,6 +22,7 @@ import { createMemoryStore } from "@wise-biz/storage";
 
 import { ordersPorts } from "./orders-ports.ts";
 import { procurementRefs, procurementStock } from "./procurement-ports.ts";
+import { storefrontPorts } from "./storefront-ports.ts";
 import { createSyncPorts } from "./sync-ports.ts";
 
 import type { NonceStore } from "@wise-biz/http-signatures";
@@ -51,6 +53,8 @@ export function createModules(
   realtime?: RealtimeOptions,
   /** Sync push metrics sink (apply latency, batch size, rejections). */
   syncMetric?: OnSyncMetric,
+  /** Online store: tenant subdomain base and the public media origin (STOREFRONT_* env). */
+  storefront: { baseDomain?: string; mediaBaseUrl?: string } = {},
 ): readonly WbModule[] {
   // Customers is built first: its terminal quick-create (a sync command) shares the module's key cache.
   // Orders is built before sync: its terminal commands (advance, complete, redeem) go through sync push.
@@ -100,6 +104,10 @@ export function createModules(
     createLoyaltyModule(),
     // Quotes, orders and layaway; stock holds via inventory reservations; expiry sweep in apps/workers (P2-06a).
     ordersModule.module,
+    // Online store read side: site settings, tenant-by-host, public catalogue; CDN purge runs in apps/workers (P2-07a).
+    createStorefrontModule(storefrontPorts(storefront.mediaBaseUrl), {
+      baseDomain: storefront.baseDomain ?? "shop.localhost",
+    }),
     templateModule,
   ];
 }

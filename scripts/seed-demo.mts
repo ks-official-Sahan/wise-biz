@@ -9,7 +9,7 @@
  *
  * Imports use the workspace sources by relative path: the repository root does not depend on the @wise-biz packages.
  */
-import { createPool } from "../packages/db/src/index.ts";
+import { createPool, withTenantTx } from "../packages/db/src/index.ts";
 import { uuidv7 } from "../packages/ids/src/index.ts";
 import {
   defineEnv,
@@ -132,6 +132,13 @@ async function main(): Promise<void> {
       requestId: "db-seed",
     });
     process.stdout.write(`demo tenant ${DEMO_TENANT_ID}: ${result}\n`);
+    // Online store at demo.<STOREFRONT_BASE_DOMAIN> (P2-07). Idempotent: an existing site row is left as the owner set it.
+    await withTenantTx(pool, { tenantId: DEMO_TENANT_ID, requestId: "db-seed" }, (tx) =>
+      tx.query(
+        "insert into storefront.sites (tenant_id, subdomain, enabled) values ($1, 'demo', true) on conflict (tenant_id) do nothing",
+        [DEMO_TENANT_ID],
+      ),
+    );
   } finally {
     await pool.end();
     await identityPool.end();

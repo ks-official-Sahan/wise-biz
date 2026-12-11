@@ -50,6 +50,20 @@ describe("consumer set", () => {
       ],
       ["customers.stats", ["sales.sale.completed@v1", "sales.sale.voided@v1"]],
       [
+        "storefront.cache-purge",
+        [
+          "catalog.product.upserted@v1",
+          "catalog.variant.upserted@v1",
+          "catalog.variant.archived@v1",
+          "catalog.barcode.changed@v1",
+          "pricing.price_list.upserted@v1",
+          "pricing.price.changed@v1",
+          "pricing.promotion.published@v1",
+          "pricing.promotion.archived@v1",
+          "storefront.site.updated@v1",
+        ],
+      ],
+      [
         "notifications.fanout",
         [
           "inventory.balance.low@v1",

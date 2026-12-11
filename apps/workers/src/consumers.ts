@@ -8,11 +8,13 @@ import { createPricingFactsConsumer } from "@wise-biz/module-pricing";
 import { createReportingConsumer } from "@wise-biz/module-reporting";
 import { createSearchProjectionConsumer } from "@wise-biz/module-search";
 import { createReceiptLinkConsumer } from "@wise-biz/module-shortlinks";
+import { createStorefrontPurgeConsumer, noopPurger } from "@wise-biz/module-storefront";
 import { createSyncChangesConsumer } from "@wise-biz/module-sync";
 import { createInviteEmailConsumer, permissionHolders } from "@wise-biz/module-tenancy";
 
 import type { ConsumerDefinition } from "@wise-biz/events";
 import type { ImportJobDeps } from "@wise-biz/module-catalog";
+import type { CachePurger } from "@wise-biz/module-storefront";
 import type { ChangeNotice } from "@wise-biz/module-sync";
 import type { MailSender } from "@wise-biz/module-tenancy";
 
@@ -23,6 +25,8 @@ export interface ConsumerDeps {
   readonly mailer: MailSender;
   readonly consoleUrl: string;
   readonly inviteSecret: string;
+  /** Storefront CDN purge-by-tag (Cloudflare when CF_* is set); omit to skip purging (edge TTL is 5 s anyway). */
+  readonly purger?: CachePurger;
   /** Catalog import job (ADR 0012): the wb_worker pool, object storage, and where job failures are reported. */
   readonly imports: {
     readonly pool: ImportJobDeps["pool"];
@@ -55,6 +59,7 @@ export function createConsumers(deps: ConsumerDeps): readonly ConsumerDefinition
     }),
     createLoyaltyConsumer(),
     createCustomerStatsConsumer(),
+    createStorefrontPurgeConsumer(deps.purger ?? noopPurger),
     createNotificationsConsumer({
       holders: permissionHolders,
       // Stage 1 only flags email and push; the delivery loop in worker.ts sends them (ADR 0018).

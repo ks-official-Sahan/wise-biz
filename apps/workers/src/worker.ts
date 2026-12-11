@@ -15,6 +15,7 @@ import {
   mailEnv,
   observabilityEnv,
   redisEnv,
+  storefrontEnv,
   workerEnv,
 } from "@wise-biz/env";
 import { createPgBus } from "@wise-biz/events";
@@ -44,6 +45,7 @@ import { runAbandonSweep, runExpirySweep } from "@wise-biz/module-loyalty";
 import { createExpoPush, runDeliveries } from "@wise-biz/module-notifications";
 import { runCustomerMessages, runOrderExpirySweep } from "@wise-biz/module-orders";
 import { runDailyDigests, runExports } from "@wise-biz/module-reporting";
+import { cloudflarePurger } from "@wise-biz/module-storefront";
 import { letterhead } from "@wise-biz/module-tenancy";
 import { captureQuotaBlocked } from "@wise-biz/observability";
 import { createMemoryStore, guardFromEnv, storeFromEnv } from "@wise-biz/storage";
@@ -76,6 +78,7 @@ export const CONSUMER_ENV = {
   ...consoleEnv,
   ...storageEnv,
   ...customerEnv,
+  ...storefrontEnv,
 };
 const POOL_MAX = 10;
 const CHAINER_POOL_MAX = 4;
@@ -144,6 +147,10 @@ export function startWorker(
         mailer,
         consoleUrl: e.CONSOLE_URL,
         inviteSecret: e.INVITE_SECRET,
+        ...(e.CF_ZONE_ID !== undefined &&
+          e.CF_API_TOKEN !== undefined && {
+            purger: cloudflarePurger({ zoneId: e.CF_ZONE_ID, apiToken: e.CF_API_TOKEN }),
+          }),
         imports: {
           pool,
           store,

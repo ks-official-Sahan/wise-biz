@@ -1,0 +1,179 @@
+import { mediaObjectKey } from "@wise-biz/module-catalog";
+
+import type { TxHandle } from "@wise-biz/db";
+import type { MEDIA_WIDTHS } from "@wise-biz/module-catalog";
+import type { SfImage, SfProduct, StorefrontPorts } from "@wise-biz/module-storefront";
+
+type ContentType = Parameters<typeof mediaObjectKey>[2];
+
+interface ProductRow {
+  id: string;
+  name: string;
+  description: string | null;
+  category_id: string | null;
+  updated_at: Date;
+}
+
+/** Minor units come back from bigint as strings; anything past 2^53 is a data error, not a price. */
+function minor(v: string): number {
+  const n = Number(v);
+  if (!Number.isSafeInteger(n)) throw new Error("price out of safe integer range");
+  return n;
+}
+
+/**
+ * Storefront reads catalogue, pricing, inventory and tenancy rows. Same bridge pattern as orders-ports.ts: indexed
+ * queries in the caller's tenant transaction (RLS applies), so modules never read each other's tables.
+ * `mediaBaseUrl` is the public (CDN) origin of the media bucket; unset means products carry no images.
+ */
+export function storefrontPorts(mediaBaseUrl: string | undefined): StorefrontPorts {
+  /** Variants and confirmed images for a page of products: two queries whatever the page size. */
+  async function hydrate(
+    tx: TxHandle,
+    tenantId: string,
+    rows: readonly ProductRow[],
+  ): Promise<SfProduct[]> {
+    if (rows.length === 0) return [];
+    const ids = rows.map((r) => r.id);
+    const [variants, media] = await Promise.all([
+      tx.query<{
+        id: string;
+        product_id: string;
+        name: string;
+        sku: string;
+        attributes: Record<string, unknown>;
+      }>(
+        `select id, product_id, name, sku, attributes from catalog.variants
+          where tenant_id = $1 and product_id = any($2::uuid[]) and archived_at is null
+          order by product_id, id`,
+        [tenantId, ids],
+      ),
+      mediaBaseUrl === undefined
+        ? Promise.resolve({ rows: [] })
+        : tx.query<{
+            product_id: string;
+            variant_id: string | null;
+            asset_key: string;
+            alt: string | null;
+            content_type: ContentType;
+            sizes: string[];
+          }>(
+            `select product_id, variant_id, asset_key, alt, content_type, sizes from catalog.product_media
+              where tenant_id = $1 and product_id = any($2::uuid[]) and uploaded_at is not null
+              order by product_id, position, id`,
+            [tenantId, ids],
+          ),
+    ]);
+    const byProduct = new Map<
+      string,
+      { variants: SfProduct["variants"][number][]; images: SfImage[] }
+    >(ids.map((id) => [id, { variants: [], images: [] }]));
+    for (const v of variants.rows) {
+      byProduct
+        .get(v.product_id)
+        ?.variants.push({ id: v.id, name: v.name, sku: v.sku, attributes: v.attributes });
+    }
+    for (const m of media.rows) {
+      // A width the uploader skipped falls back to the original.
+      const url = (w: (typeof MEDIA_WIDTHS)[number]) =>
+        `${mediaBaseUrl ?? ""}/${mediaObjectKey(m.asset_key, m.sizes.includes(w) ? w : "original", m.content_type)}`;
+      byProduct.get(m.product_id)?.images.push({
+        variantId: m.variant_id,
+        alt: m.alt,
+        src: { 128: url("128"), 512: url("512"), 1024: url("1024") },
+      });
+    }
+    return rows.map((r) => {
+      const extra = byProduct.get(r.id) ?? { variants: [], images: [] };
+      return {
+        id: r.id,
+        name: r.name,
+        description: r.description,
+        categoryId: r.category_id,
+        updatedAt: r.updated_at.toISOString(),
+        variants: extra.variants,
+        images: extra.images,
+      };
+    });
+  }
+
+  return {
+    store: async (tx, tenantId) => {
+      const r = await tx.query<{ name: string; currency: string }>(
+        `select t.name, coalesce(
+            (select pl.currency from pricing.price_lists pl
+              where pl.tenant_id = t.id and pl.branch_id is null and pl.customer_group is null
+                and pl.archived_at is null
+                and (pl.valid_from is null or pl.valid_from <= now())
+                and (pl.valid_to is null or pl.valid_to > now())
+              order by pl.created_at, pl.id limit 1),
+            t.currency,
+            'XXX') as currency
+           from tenancy.tenants t where t.id = $1`,
+        [tenantId],
+      );
+      // XXX (ISO 4217 "no currency") only before onboarding sets one; such a store has no prices to show either.
+      return r.rows[0];
+    },
+
+    categories: async (tx, tenantId) => {
+      const r = await tx.query<{ id: string; parent_id: string | null; name: string }>(
+        "select id, parent_id, name from catalog.categories where tenant_id = $1 order by path, name",
+        [tenantId],
+      );
+      return r.rows.map((c) => ({ id: c.id, parentId: c.parent_id, name: c.name }));
+    },
+
+    products: async (tx, tenantId, q) => {
+      // Keyset on uuidv7 id (insertion order); one extra row tells us whether a next page exists.
+      const r = await tx.query<ProductRow>(
+        `select id, name, description, category_id, updated_at from catalog.products
+          where tenant_id = $1 and archived_at is null
+            and ($2::uuid is null or id > $2) and ($3::uuid is null or category_id = $3)
+          order by id limit $4`,
+        [tenantId, q.after ?? null, q.categoryId ?? null, q.limit + 1],
+      );
+      const page = r.rows.slice(0, q.limit);
+      const products = await hydrate(tx, tenantId, page);
+      return { products, next: r.rows.length > q.limit ? (page.at(-1)?.id ?? null) : null };
+    },
+
+    product: async (tx, tenantId, id) => {
+      const r = await tx.query<ProductRow>(
+        `select id, name, description, category_id, updated_at from catalog.products
+          where tenant_id = $1 and id = $2 and archived_at is null`,
+        [tenantId, id],
+      );
+      return (await hydrate(tx, tenantId, r.rows))[0];
+    },
+
+    prices: async (tx, tenantId, variantIds, at) => {
+      if (variantIds.length === 0) return new Map();
+      // The tenant-wide default list: no branch, no customer group, valid now; oldest first wins.
+      const r = await tx.query<{ variant_id: string; price_minor: string }>(
+        `with list as (
+           select id from pricing.price_lists
+            where tenant_id = $1 and branch_id is null and customer_group is null and archived_at is null
+              and (valid_from is null or valid_from <= $3) and (valid_to is null or valid_to > $3)
+            order by created_at, id limit 1)
+         select p.variant_id, p.price_minor from pricing.prices p join list on p.price_list_id = list.id
+          where p.tenant_id = $1 and p.variant_id = any($2::uuid[])`,
+        [tenantId, variantIds, at],
+      );
+      return new Map(r.rows.map((p) => [p.variant_id, minor(p.price_minor)]));
+    },
+
+    stock: async (tx, tenantId, variantIds) => {
+      if (variantIds.length === 0) return new Map();
+      // shortcut: counts all locations, upgrade when store picks a pickup location
+      const r = await tx.query<{ variant_id: string; available: string }>(
+        `select variant_id, sum(qty - reserved)::text as available from inventory.stock_balances
+          where tenant_id = $1 and variant_id = any($2::uuid[]) group by variant_id`,
+        [tenantId, variantIds],
+      );
+      return new Map(
+        r.rows.map((s) => [s.variant_id, Math.max(0, Math.floor(Number(s.available)))]),
+      );
+    },
+  };
+}

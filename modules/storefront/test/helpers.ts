@@ -1,0 +1,106 @@
+import { join } from "node:path";
+
+import { OpenAPIHono } from "@hono/zod-openapi";
+import { createPool, migrate } from "@wise-biz/db";
+import { DomainError, toProblem } from "@wise-biz/errors";
+import { uuidv7 } from "@wise-biz/ids";
+import { policyMiddleware } from "@wise-biz/module-kit";
+import { createCatalog, matrixFromRows } from "@wise-biz/policy";
+import { testDatabase } from "@wise-biz/testing/containers";
+
+import { createStorefrontModule } from "../src/index.ts";
+
+import type { StorefrontPorts } from "../src/index.ts";
+import type { AppEnv } from "@wise-biz/module-kit";
+import type pg from "pg";
+
+export const migrationsDir = join(import.meta.dirname, "..", "migrations");
+const infraDir = join(import.meta.dirname, "..", "..", "infra", "migrations");
+const auditDir = join(import.meta.dirname, "..", "..", "audit", "migrations");
+
+export const clock = { now: () => Date.UTC(2026, 0, 1) };
+export const ids = { uuidv7 };
+export const BASE = "shop.test";
+
+export interface Fixture {
+  pool: pg.Pool;
+  /** Superuser pool for test-side inspection and fixups (bypasses RLS). */
+  admin: pg.Pool;
+  drop: () => Promise<void>;
+}
+
+export async function setup(): Promise<Fixture> {
+  const db = await testDatabase();
+  await migrate(db.url("migrator"), [
+    { module: "infra", dir: infraDir },
+    { module: "audit", dir: auditDir },
+    { module: "storefront", dir: migrationsDir },
+  ]);
+  const pool = createPool(db.url("app"));
+  const admin = createPool(db.url("admin"));
+  return {
+    pool,
+    admin,
+    drop: async () => {
+      await pool.end();
+      await admin.end();
+      await db.drop();
+    },
+  };
+}
+
+export const emptyPorts: StorefrontPorts = {
+  store: () => Promise.resolve({ name: "Shop", currency: "USD" }),
+  categories: () => Promise.resolve([]),
+  products: () => Promise.resolve({ products: [], next: null }),
+  product: () => Promise.resolve(undefined),
+  prices: () => Promise.resolve(new Map()),
+  stock: () => Promise.resolve(new Map()),
+};
+
+/** Mounts the module like apps/api: optional user auth (role) for tenant T, policy, problem errors. */
+export function appFor(
+  pool: pg.Pool,
+  opts: { tenantId?: string; role?: string; ports?: StorefrontPorts } = {},
+): OpenAPIHono<AppEnv> {
+  const mod = createStorefrontModule(opts.ports ?? emptyPorts, { baseDomain: BASE });
+  const matrix = matrixFromRows(createCatalog(mod.permissions), [
+    { role: "reader", permission: "storefront:read" },
+    { role: "owner", permission: "storefront:read" },
+    { role: "owner", permission: "storefront:write" },
+  ]);
+  const app = new OpenAPIHono<AppEnv>({
+    defaultHook: (r) => {
+      if (!r.success) throw new DomainError("VALIDATION_FAILED", "invalid request");
+    },
+  });
+  app.use("*", async (c, next) => {
+    c.set("requestId", "req-12345678");
+    if (opts.tenantId !== undefined && opts.role !== undefined) {
+      c.set("auth", {
+        kind: "user",
+        userId: uuidv7(),
+        sessionId: "01900000-0000-7000-8000-0000000000aa",
+        tenantId: opts.tenantId,
+        roles: [opts.role],
+        branchScope: "all",
+        permissionsVersion: 1,
+      });
+    }
+    await next();
+  });
+  app.use("*", policyMiddleware(matrix));
+  app.onError((err, c) => {
+    const p = toProblem(err, "r");
+    return c.json(p, p.status as 404);
+  });
+  mod.routes(app, { pool, clock, ids });
+  return app;
+}
+
+export const putSite = (app: OpenAPIHono<AppEnv>, body: unknown) =>
+  app.request("/v1/storefront/site", {
+    method: "PUT",
+    headers: { "content-type": "application/json", "idempotency-key": `k-${uuidv7()}` },
+    body: JSON.stringify(body),
+  });

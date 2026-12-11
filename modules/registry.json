@@ -20,6 +20,7 @@
     "customers",
     "loyalty",
     "orders",
+    "storefront",
     "_template"
   ],
   "global": ["identity"]

@@ -4883,6 +4883,24 @@
         "required": ["receipt", "purchaseOrder"],
         "type": "object"
       },
+      "PutStorefrontSite": {
+        "additionalProperties": false,
+        "properties": {
+          "customDomain": {
+            "pattern": "^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$",
+            "type": ["string", "null"]
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "subdomain": {
+            "pattern": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$",
+            "type": "string"
+          }
+        },
+        "required": ["subdomain", "enabled", "customDomain"],
+        "type": "object"
+      },
       "Quote": {
         "properties": {
           "cashRoundingMinor": {
@@ -6197,7 +6215,7 @@
                 "additionalProperties": false,
                 "properties": {
                   "body": {
-                    "enum": ["geist", "inter", "ibm-plex-sans", "noto-sans"],
+                    "enum": ["archivo", "geist", "inter", "ibm-plex-sans", "noto-sans"],
                     "type": "string"
                   },
                   "numeric": {
@@ -7038,6 +7056,41 @@
           }
         },
         "required": ["items"],
+        "type": "object"
+      },
+      "StorefrontSite": {
+        "properties": {
+          "customDomain": {
+            "type": ["string", "null"]
+          },
+          "domainVerified": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "subdomain": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "string"
+          },
+          "verifyToken": {
+            "type": ["string", "null"]
+          },
+          "version": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "subdomain",
+          "customDomain",
+          "domainVerified",
+          "verifyToken",
+          "enabled",
+          "version",
+          "updatedAt"
+        ],
         "type": "object"
       },
       "Supplier": {
@@ -8827,7 +8880,7 @@
                 "additionalProperties": false,
                 "properties": {
                   "body": {
-                    "enum": ["geist", "inter", "ibm-plex-sans", "noto-sans"],
+                    "enum": ["archivo", "geist", "inter", "ibm-plex-sans", "noto-sans"],
                     "type": "string"
                   },
                   "numeric": {
@@ -18100,6 +18153,50 @@
         },
         "summary": "Hybrid search (full text + typo-tolerant trigram, reciprocal rank fusion) over sellable variants",
         "tags": ["search"]
+      }
+    },
+    "/v1/storefront/site": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorefrontSite"
+                }
+              }
+            },
+            "description": "Site"
+          }
+        },
+        "summary": "The tenant's storefront site settings",
+        "tags": ["storefront"]
+      },
+      "put": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutStorefrontSite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorefrontSite"
+                }
+              }
+            },
+            "description": "Saved"
+          }
+        },
+        "summary": "Create or update the storefront site (subdomain, custom domain, enabled)",
+        "tags": ["storefront"]
       }
     },
     "/v1/support/tickets": {

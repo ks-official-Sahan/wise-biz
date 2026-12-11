@@ -212,6 +212,17 @@ export const realtimeEnv = {
   REALTIME_MAX_CONNECTIONS: z.coerce.number().int().min(1).max(1_000_000).default(20_000),
 };
 
+/** Online store (P2-07). All optional: unset keeps the dev defaults and skips the CDN purge. */
+export const storefrontEnv = {
+  /** Base domain for tenant subdomains, e.g. shop.example.com (default shop.localhost). */
+  STOREFRONT_BASE_DOMAIN: z.string().min(1).optional(),
+  /** Public base URL product images are served from (bucket behind the CDN), no trailing slash. */
+  STOREFRONT_MEDIA_BASE_URL: z.url().optional(),
+  /** Cloudflare zone and API token (Cache Purge permission) for purge-by-tag; both empty = no purge. */
+  CF_ZONE_ID: z.string().min(1).optional(),
+  CF_API_TOKEN: z.string().min(1).optional(),
+};
+
 export const chainerEnv = {
   DATABASE_CHAINER_URL: pgUrl,
   AUDIT_CHAIN_INTERVAL_MS: z.coerce.number().int().min(100).max(300_000).default(2000),
