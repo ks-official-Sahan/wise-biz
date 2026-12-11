@@ -6,6 +6,7 @@ export interface NavItem {
     | "/"
     | "/catalog"
     | "/pricing"
+    | "/storefront"
     | "/branding"
     | "/sales"
     | "/reports"
@@ -184,6 +185,14 @@ export const NAV: readonly NavItem[] = [
     label: "Pricing",
     group: "sell",
     keywords: ["prices", "price list", "tax", "promotions", "discounts", "coupons", "fees"],
+    primary: false,
+  },
+  {
+    href: "/storefront",
+    icon: "store",
+    label: "Online store",
+    group: "sell",
+    keywords: ["storefront", "website", "shop", "domain", "dns", "traffic", "visitors"],
     primary: false,
   },
   {

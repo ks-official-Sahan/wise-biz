@@ -57,6 +57,7 @@ export const emptyPorts: StorefrontPorts = {
   search: () => Promise.resolve([]),
   prices: () => Promise.resolve(new Map()),
   stock: () => Promise.resolve(new Map()),
+  ordersByDay: () => Promise.resolve([]),
   checkoutPriceList: () => Promise.resolve(undefined),
   shopperCustomer: () => Promise.reject(new Error("no shopper port in this test")),
   placeOrder: () => Promise.reject(new Error("no order port in this test")),

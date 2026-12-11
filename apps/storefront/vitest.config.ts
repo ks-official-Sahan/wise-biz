@@ -13,7 +13,7 @@ const config: ViteUserConfig = mergeConfig(
 );
 // mergeConfig concatenates arrays; the coverage scope must replace the shared default, not extend it.
 if (config.test?.coverage !== undefined) {
-  config.test.coverage.include = ["src/lib/{cart,csp,seo,theme,url}.ts"];
+  config.test.coverage.include = ["src/lib/{cart,collect,csp,seo,theme,url}.ts"];
 }
 
 export default config;

@@ -53,9 +53,18 @@ export const SiteSchema = z
     updatedAt: z.string(),
     pickupBranchId: z.string().nullable(),
     pickupLocationId: z.string().nullable(),
+    /** The platform address the store is served at: `<subdomain>.<baseDomain>`. */
+    storeHost: z.string(),
+    /** What the tenant publishes at its DNS host: the CNAME for the custom domain and the TXT proof. Empty without one. */
+    dnsRecords: z.array(
+      z.object({ type: z.enum(["CNAME", "TXT"]), name: z.string(), value: z.string() }),
+    ),
   })
   .openapi("StorefrontSite");
 export type SiteDto = z.infer<typeof SiteSchema>;
+
+/** Verify takes no fields; the body must still be a JSON object (`{}`), as runCommand reads it. */
+export const VerifyDomainSchema = z.object({}).strict();
 
 export const PublicProductsQuery = z.object({
   category: z.uuid().optional(),

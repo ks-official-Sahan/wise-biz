@@ -16,6 +16,7 @@
   },
   "dependencies": {
     "@hono/zod-openapi": "1.6.3",
+    "@sahan-sac/analytics-kit": "0.2.0",
     "@wise-biz/contracts": "workspace:*",
     "@wise-biz/db": "workspace:*",
     "@wise-biz/errors": "workspace:*",

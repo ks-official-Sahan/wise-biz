@@ -5,10 +5,17 @@ import { DomainError } from "@wise-biz/errors";
 import { STOREFRONT_SITE_TOPIC, StorefrontSiteUpdatedV1 } from "./events.ts";
 
 import type { PutSite, SiteDto } from "./schemas.ts";
-import type { TxHandle } from "@wise-biz/db";
+import type { OutboxEvent, TxHandle } from "@wise-biz/db";
 import type { CommandContext, CommandResult } from "@wise-biz/module-kit";
 
-interface SiteRow {
+/** TXT label a tenant publishes its verify token under, e.g. `_wisebiz.shop.example.com`. */
+export const DNS_TXT_PREFIX = "_wisebiz";
+export const verifyName = (domain: string): string => `${DNS_TXT_PREFIX}.${domain}`;
+
+/** A site as stored, before the DNS instructions are added. */
+export type SiteRecord = Omit<SiteDto, "dnsRecords" | "storeHost">;
+
+export interface SiteRow {
   subdomain: string;
   custom_domain: string | null;
   domain_verified_at: Date | null;
@@ -20,10 +27,10 @@ interface SiteRow {
   pickup_location_id: string | null;
 }
 
-const COLUMNS =
+export const COLUMNS =
   "subdomain, custom_domain, domain_verified_at, verify_token, enabled, version, updated_at, pickup_branch_id, pickup_location_id";
 
-const toDto = (r: SiteRow): SiteDto => ({
+export const toDto = (r: SiteRow): SiteRecord => ({
   subdomain: r.subdomain,
   customDomain: r.custom_domain,
   domainVerified: r.domain_verified_at !== null,
@@ -35,11 +42,49 @@ const toDto = (r: SiteRow): SiteDto => ({
   pickupLocationId: r.pickup_location_id,
 });
 
-/** The tenant's site, or undefined before the first PUT. RLS scopes the row. */
-export async function getSite(tx: TxHandle): Promise<SiteDto | undefined> {
+/** Adds the DNS records the tenant must publish. Empty without a custom domain; `baseDomain` is the platform suffix. */
+export const withDnsRecords = (site: SiteRecord, baseDomain: string): SiteDto => ({
+  ...site,
+  storeHost: `${site.subdomain}.${baseDomain}`,
+  dnsRecords:
+    site.customDomain === null || site.verifyToken === null
+      ? []
+      : [
+          { type: "CNAME", name: site.customDomain, value: `${site.subdomain}.${baseDomain}` },
+          { type: "TXT", name: verifyName(site.customDomain), value: site.verifyToken },
+        ],
+});
+
+/** The tenant's site, or undefined before the first PUT. RLS scopes the row. No DNS records (see withDnsRecords). */
+export async function getSite(tx: TxHandle): Promise<SiteRecord | undefined> {
   const r = await tx.query<SiteRow>(`select ${COLUMNS} from storefront.sites`, []);
   const row = r.rows[0];
   return row === undefined ? undefined : toDto(row);
+}
+
+/** The outbox event for a site change: the purge consumer drops the tenant's edge cache. */
+export function siteUpdatedOutbox(ctx: CommandContext, dto: SiteRecord): OutboxEvent {
+  const tenantId = ctx.tenant.tenantId;
+  const event = StorefrontSiteUpdatedV1.parse({
+    id: ctx.ids.uuidv7(),
+    type: StorefrontSiteUpdatedV1.type,
+    version: StorefrontSiteUpdatedV1.version,
+    source: "api/storefront",
+    tenantId,
+    subject: `site/${tenantId}`,
+    time: ctx.now.toISOString(),
+    correlationId: ctx.requestId,
+    actor: { type: "user", id: ctx.userId },
+    data: { subdomain: dto.subdomain, customDomain: dto.customDomain, enabled: dto.enabled },
+  });
+  return {
+    id: event.id,
+    topic: STOREFRONT_SITE_TOPIC,
+    key: tenantId,
+    type: event.type,
+    version: event.version,
+    payload: event,
+  };
 }
 
 const CONFLICTS: Record<string, string> = {
@@ -55,6 +100,7 @@ export async function putSiteCommand(
   tx: TxHandle,
   body: PutSite,
   ctx: CommandContext,
+  baseDomain: string,
 ): Promise<CommandResult> {
   const tenantId = ctx.tenant.tenantId;
   const token = body.customDomain === null ? null : randomBytes(16).toString("hex");
@@ -100,21 +146,9 @@ export async function putSiteCommand(
   }
   if (row === undefined) throw new Error("storefront.sites upsert returned no row");
   const dto = toDto(row);
-  const event = StorefrontSiteUpdatedV1.parse({
-    id: ctx.ids.uuidv7(),
-    type: StorefrontSiteUpdatedV1.type,
-    version: StorefrontSiteUpdatedV1.version,
-    source: "api/storefront",
-    tenantId,
-    subject: `site/${tenantId}`,
-    time: ctx.now.toISOString(),
-    correlationId: ctx.requestId,
-    actor: { type: "user", id: ctx.userId },
-    data: { subdomain: dto.subdomain, customDomain: dto.customDomain, enabled: dto.enabled },
-  });
   return {
     status: 200,
-    body: dto,
+    body: withDnsRecords(dto, baseDomain),
     audit: [
       {
         action: "storefront.site.updated",
@@ -129,15 +163,6 @@ export async function putSiteCommand(
         },
       },
     ],
-    events: [
-      {
-        id: event.id,
-        topic: STOREFRONT_SITE_TOPIC,
-        key: tenantId,
-        type: event.type,
-        version: event.version,
-        payload: event,
-      },
-    ],
+    events: [siteUpdatedOutbox(ctx, dto)],
   };
 }

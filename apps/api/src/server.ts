@@ -27,6 +27,7 @@ import { captureQuotaBlocked } from "@wise-biz/observability";
 import { guardFromEnv, storeFromEnv } from "@wise-biz/storage";
 import { createClient } from "redis";
 
+import { tenantAnalytics, upstashPipelineAdapter } from "./analytics-redis.ts";
 import { createApp } from "./app.ts";
 import { redisIdempotencyCache } from "./idempotency-cache.ts";
 import { nodeRedisKernel, sessionResolver } from "./kernel/auth/index.ts";
@@ -117,6 +118,7 @@ export async function startServer(
     logger.error({ err }, "redis error");
   });
 
+  const analyticsRedis = upstashPipelineAdapter(redis);
   const syncMetrics = createSyncMetrics(logger);
   syncMetrics.start();
 
@@ -206,6 +208,8 @@ export async function startServer(
           }),
           shopperSecret: env.STOREFRONT_SHOPPER_SECRET,
           mailer,
+          // Null while Redis is down: the dashboard shows no traffic instead of failing, the beacon answers 204.
+          analytics: tenantAnalytics(() => (redis.isReady ? analyticsRedis : null)),
         },
       ),
       pool,

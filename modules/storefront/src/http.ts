@@ -3,11 +3,21 @@ import { withTenantTx } from "@wise-biz/db";
 import { DomainError } from "@wise-biz/errors";
 import { authorize, requireTenant, runCommand } from "@wise-biz/module-kit";
 
+import { mountAnalyticsRoutes } from "./analytics.ts";
 import { checkoutReady, mountCheckoutRoutes } from "./checkout.ts";
+import { verifyDomainCommand } from "./domain.ts";
 import { createHostResolver, parseHost } from "./host.ts";
-import { PublicProductsQuery, PublicSearchQuery, PutSiteSchema, SiteSchema } from "./schemas.ts";
-import { getSite, putSiteCommand } from "./site.ts";
+import {
+  PublicProductsQuery,
+  PublicSearchQuery,
+  PutSiteSchema,
+  SiteSchema,
+  VerifyDomainSchema,
+} from "./schemas.ts";
+import { getSite, putSiteCommand, withDnsRecords } from "./site.ts";
 
+import type { TenantAnalytics } from "./analytics.ts";
+import type { ResolveTxt } from "./domain.ts";
 import type { HostResolver } from "./host.ts";
 import type { SfProduct, StorefrontPorts } from "./ports.ts";
 import type { OpenAPIHono } from "@hono/zod-openapi";
@@ -64,6 +74,20 @@ const putSiteRoute = createRoute({
   },
 });
 
+const verifyDomainRoute = createRoute({
+  method: "post",
+  path: "/v1/storefront/site/domain/verify",
+  tags: ["storefront"],
+  summary: "Verify the custom domain against its TXT record (body: {})",
+  middleware: [needs("storefront:write")] as const,
+  responses: {
+    200: {
+      description: "Verified (or already verified)",
+      content: { "application/json": { schema: SiteSchema } },
+    },
+  },
+});
+
 export type Availability = "in" | "low" | "out";
 
 const availability = (units: number | undefined): Availability | null =>
@@ -99,7 +123,13 @@ export function mountStorefrontRoutes(
   app: OpenAPIHono<AppEnv>,
   deps: ModuleDeps,
   ports: StorefrontPorts,
-  opts: { baseDomain: string; resolver?: HostResolver; shopperSecret: string },
+  opts: {
+    baseDomain: string;
+    resolver?: HostResolver;
+    shopperSecret: string;
+    resolveTxt: ResolveTxt;
+    analytics?: TenantAnalytics | undefined;
+  },
 ): void {
   const resolver = opts.resolver ?? createHostResolver(deps.pool, deps.clock);
 
@@ -107,14 +137,26 @@ export function mountStorefrontRoutes(
     const tenant = requireTenant(c);
     const site = await withTenantTx(deps.pool, tenant, getSite);
     if (site === undefined) throw new DomainError("NOT_FOUND", "No storefront yet");
-    return c.json(site, 200);
+    return c.json(withDnsRecords(site, opts.baseDomain), 200);
   });
 
   app.openapi(putSiteRoute, async (c) => {
     const res = await runCommand(c, deps, {
       permission: "storefront:write",
       input: PutSiteSchema,
-      handler: putSiteCommand,
+      handler: (tx, body, ctx) => putSiteCommand(tx, body, ctx, opts.baseDomain),
+    });
+    return res as never;
+  });
+
+  app.openapi(verifyDomainRoute, async (c) => {
+    // Already verified: a read, so no audit row and no event. Everything else goes through runCommand.
+    const site = await withTenantTx(deps.pool, requireTenant(c), getSite);
+    if (site?.domainVerified === true) return c.json(withDnsRecords(site, opts.baseDomain), 200);
+    const res = await runCommand(c, deps, {
+      permission: "storefront:write",
+      input: VerifyDomainSchema,
+      handler: verifyDomainCommand(opts.resolveTxt, opts.baseDomain),
     });
     return res as never;
   });
@@ -188,5 +230,10 @@ export function mountStorefrontRoutes(
     baseDomain: opts.baseDomain,
     resolver,
     shopperSecret: opts.shopperSecret,
+  });
+  mountAnalyticsRoutes(app, deps, ports, {
+    baseDomain: opts.baseDomain,
+    resolver,
+    analytics: opts.analytics,
   });
 }

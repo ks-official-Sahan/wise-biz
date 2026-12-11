@@ -1,0 +1,179 @@
+/* Online store screen. Tokens only; controls are 48px, the store address field 56px (single-purpose form). */
+
+.address {
+  margin: 0;
+  font-size: var(--wb-font-size-sm);
+  color: var(--wb-color-text-muted);
+  overflow-wrap: anywhere;
+}
+.address a {
+  color: var(--wb-color-accent-text);
+}
+
+.form {
+  display: grid;
+  gap: var(--wb-space-4);
+}
+
+.spread {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--wb-space-3);
+}
+
+.label {
+  font-size: var(--wb-font-size-sm);
+  font-weight: var(--wb-weight-semibold);
+}
+
+.help {
+  margin: 0;
+  font-size: var(--wb-font-size-sm);
+  color: var(--wb-color-text-muted);
+}
+
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.switchRow {
+  display: flex;
+  align-items: center;
+  gap: var(--wb-space-3);
+  min-height: 48px;
+  cursor: pointer;
+}
+.switch {
+  width: 24px;
+  height: 24px;
+  margin: 0;
+  accent-color: var(--wb-color-accent);
+  cursor: inherit;
+}
+.switch:focus-visible {
+  outline: 2px solid var(--wb-color-focus-ring);
+  outline-offset: 2px;
+}
+
+.pair {
+  display: grid;
+  gap: var(--wb-space-3);
+  /* Top-align so a help line under one field does not stretch the other. */
+  align-items: start;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+}
+
+.tableWrap {
+  overflow-x: auto;
+}
+.table {
+  width: 100%;
+  min-width: 36rem;
+  border-collapse: collapse;
+  font-size: var(--wb-font-size-sm);
+}
+.table th,
+.table td {
+  padding: var(--wb-space-2) var(--wb-space-3);
+  text-align: start;
+  border-bottom: 1px solid var(--wb-color-border);
+  vertical-align: middle;
+}
+.mono {
+  font-family: var(--wb-font-mono, ui-monospace, monospace);
+  overflow-wrap: anywhere;
+}
+
+.segmented {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--wb-space-2);
+}
+.seg {
+  min-height: 48px;
+  padding: 0 var(--wb-space-4);
+  border: 1px solid var(--wb-color-border-strong);
+  border-radius: var(--wb-radius-control);
+  background: var(--wb-color-surface);
+  color: var(--wb-color-text);
+  font: inherit;
+  cursor: pointer;
+}
+.seg[aria-pressed="true"] {
+  background: var(--wb-color-accent-subtle);
+  border-color: var(--wb-color-accent);
+  font-weight: var(--wb-weight-semibold);
+}
+.seg:focus-visible {
+  outline: 2px solid var(--wb-color-focus-ring);
+  outline-offset: 2px;
+}
+
+.kpis {
+  display: grid;
+  gap: var(--wb-space-3);
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  margin: 0;
+}
+.kpi {
+  display: grid;
+  gap: var(--wb-space-1);
+  margin: 0;
+  padding: var(--wb-space-3);
+  border: 1px solid var(--wb-color-border);
+  border-radius: var(--wb-radius-card);
+}
+.kpi dt {
+  font-size: var(--wb-font-size-sm);
+  color: var(--wb-color-text-muted);
+}
+.kpi dd {
+  margin: 0;
+}
+.kpiValue {
+  font-size: var(--wb-font-size-xl);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.lists {
+  display: grid;
+  gap: var(--wb-space-4);
+  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+}
+.plain {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.rankRow {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--wb-space-3);
+  min-height: 48px;
+  align-items: center;
+  border-bottom: 1px solid var(--wb-color-border);
+}
+.truncate {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.num {
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+
+/* The domain form and its DNS records are two groups: space between them. */
+.sections {
+  display: grid;
+  gap: var(--wb-space-6);
+}

@@ -2,6 +2,7 @@ import { headers } from "next/headers";
 import Link from "next/link";
 
 import { CartLink } from "@sf/components/cart-link.tsx";
+import { PageViewBeacon } from "@sf/components/page-view-beacon.tsx";
 import { getCategories, getStore, storeHost } from "@sf/lib/api.ts";
 import { storeThemeCss } from "@sf/lib/theme.ts";
 import { siteOrigin } from "@sf/lib/url.ts";
@@ -76,6 +77,7 @@ export default async function RootLayout({ children }: { readonly children: Reac
         <main id="main" className="page">
           {children}
         </main>
+        <PageViewBeacon />
         <footer className="footer">
           <p>{store.name} · Order online, pay when you pick up.</p>
         </footer>

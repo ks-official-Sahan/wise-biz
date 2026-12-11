@@ -37,9 +37,17 @@ beforeAll(async () => {
   db = await testDatabase();
   await migrate(
     db.url("migrator"),
-    ["infra", "audit", "tenancy", "catalog", "pricing", "inventory", "theming", "search"].map(
-      (module) => ({ module, dir: join(modulesDir, module, "migrations") }),
-    ),
+    [
+      "infra",
+      "audit",
+      "tenancy",
+      "catalog",
+      "pricing",
+      "inventory",
+      "theming",
+      "search",
+      "orders",
+    ].map((module) => ({ module, dir: join(modulesDir, module, "migrations") })),
   );
   pool = createPool(db.url("app"));
   admin = createPool(db.url("admin"));
@@ -242,5 +250,30 @@ describe("storefrontPorts with media, search and checkout", () => {
       }),
     ]);
     expect(sent[0]?.text).toContain("expires in 10 minutes");
+  });
+});
+
+describe("storefrontPorts.ordersByDay", () => {
+  it("counts storefront orders per UTC day from fromDay, leaving out other channels and tenants", async () => {
+    const other = uuidv7();
+    const row = (tenant: string, n: number, channel: string, createdAt: string) =>
+      admin.query(
+        `insert into orders.orders (tenant_id, id, order_no, channel, kind, fulfilment, status,
+           branch_id, location_id, price_list_id, currency, total_minor, created_by, created_at)
+         values ($1, $2, $3, $4, 'standard', 'pickup', 'confirmed', $5, $5, $5, 'LKR', 1000, $6, $7)`,
+        [tenant, uuidv7(), n, channel, uuidv7(), OWNER, createdAt],
+      );
+    await row(T, 1, "storefront", "2026-01-02T10:00:00Z");
+    await row(T, 2, "storefront", "2026-01-02T23:59:59Z");
+    await row(T, 3, "storefront", "2026-01-03T00:00:00Z");
+    await row(T, 4, "counter", "2026-01-02T12:00:00Z");
+    await row(T, 5, "storefront", "2026-01-01T23:59:59Z");
+    await row(other, 1, "storefront", "2026-01-02T12:00:00Z");
+
+    const days = await read((tx) => ports.ordersByDay(tx, T, "2026-01-02"));
+    expect(days).toEqual([
+      { day: "2026-01-02", orders: 2 },
+      { day: "2026-01-03", orders: 1 },
+    ]);
   });
 });

@@ -67,6 +67,12 @@ export interface StorefrontPorts extends CheckoutPorts {
     tenantId: string,
     variantIds: readonly string[],
   ): Promise<ReadonlyMap<string, number>>;
+  /** Storefront orders per UTC day from `fromDay` (YYYY-MM-DD), days with none absent. One query (P2-07d). */
+  ordersByDay(
+    tx: TxHandle,
+    tenantId: string,
+    fromDay: string,
+  ): Promise<readonly { day: string; orders: number }[]>;
 }
 
 /** Who is acting in a shopper request: the store's tenant and the request. */

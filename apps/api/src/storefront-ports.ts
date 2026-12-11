@@ -248,6 +248,19 @@ export function storefrontPorts(
       );
     },
 
+    ordersByDay: async (tx, tenantId, fromDay) => {
+      // One query, UTC days. shortcut: no (tenant_id, channel, created_at) index yet, so the scan reads every storefront
+      // order of the tenant; orders_channel_idx covers the equality. Add the index in the orders module when volume shows.
+      const r = await tx.query<{ day: string; orders: string }>(
+        `select to_char(created_at at time zone 'UTC', 'YYYY-MM-DD') as day, count(*)::text as orders
+           from orders.orders
+          where tenant_id = $1 and channel = 'storefront' and created_at >= $2::timestamp at time zone 'UTC'
+          group by 1 order by 1`,
+        [tenantId, fromDay],
+      );
+      return r.rows.map((d) => ({ day: d.day, orders: Number(d.orders) }));
+    },
+
     checkoutPriceList: async (tx, tenantId, at) => {
       // Same list the public prices come from (see `prices`), so the shopper pays what the page showed.
       const r = await tx.query<{ id: string; currency: string }>(

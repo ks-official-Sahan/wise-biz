@@ -7071,6 +7071,25 @@
           "customDomain": {
             "type": ["string", "null"]
           },
+          "dnsRecords": {
+            "items": {
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "type": {
+                  "enum": ["CNAME", "TXT"],
+                  "type": "string"
+                },
+                "value": {
+                  "type": "string"
+                }
+              },
+              "required": ["type", "name", "value"],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "domainVerified": {
             "type": "boolean"
           },
@@ -7082,6 +7101,9 @@
           },
           "pickupLocationId": {
             "type": ["string", "null"]
+          },
+          "storeHost": {
+            "type": "string"
           },
           "subdomain": {
             "type": "string"
@@ -7105,7 +7127,9 @@
           "version",
           "updatedAt",
           "pickupBranchId",
-          "pickupLocationId"
+          "pickupLocationId",
+          "storeHost",
+          "dnsRecords"
         ],
         "type": "object"
       },
@@ -18171,6 +18195,232 @@
         "tags": ["search"]
       }
     },
+    "/v1/storefront/analytics": {
+      "get": {
+        "parameters": [
+          {
+            "in": "query",
+            "name": "range",
+            "required": false,
+            "schema": {
+              "default": "7",
+              "enum": ["7", "30", "90"],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "orders": {
+                      "items": {
+                        "properties": {
+                          "day": {
+                            "type": "string"
+                          },
+                          "orders": {
+                            "type": "number"
+                          }
+                        },
+                        "required": ["day", "orders"],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "totals": {
+                      "properties": {
+                        "conversionRate": {
+                          "type": ["number", "null"]
+                        },
+                        "orders": {
+                          "type": "number"
+                        }
+                      },
+                      "required": ["orders", "conversionRate"],
+                      "type": "object"
+                    },
+                    "traffic": {
+                      "properties": {
+                        "browsers": {
+                          "items": {
+                            "properties": {
+                              "label": {
+                                "type": "string"
+                              },
+                              "value": {
+                                "type": "number"
+                              }
+                            },
+                            "required": ["label", "value"],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "countries": {
+                          "items": {
+                            "properties": {
+                              "label": {
+                                "type": "string"
+                              },
+                              "value": {
+                                "type": "number"
+                              }
+                            },
+                            "required": ["label", "value"],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "days": {
+                          "items": {
+                            "properties": {
+                              "day": {
+                                "type": "string"
+                              },
+                              "views": {
+                                "type": "number"
+                              },
+                              "visitors": {
+                                "type": "number"
+                              }
+                            },
+                            "required": ["day", "views", "visitors"],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "devices": {
+                          "items": {
+                            "properties": {
+                              "label": {
+                                "type": "string"
+                              },
+                              "value": {
+                                "type": "number"
+                              }
+                            },
+                            "required": ["label", "value"],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "generatedAt": {
+                          "type": "string"
+                        },
+                        "live": {
+                          "type": "number"
+                        },
+                        "pages": {
+                          "items": {
+                            "properties": {
+                              "label": {
+                                "type": "string"
+                              },
+                              "value": {
+                                "type": "number"
+                              }
+                            },
+                            "required": ["label", "value"],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "range": {
+                          "anyOf": [
+                            {
+                              "enum": [7],
+                              "type": "number"
+                            },
+                            {
+                              "enum": [30],
+                              "type": "number"
+                            },
+                            {
+                              "enum": [90],
+                              "type": "number"
+                            }
+                          ]
+                        },
+                        "referrers": {
+                          "items": {
+                            "properties": {
+                              "label": {
+                                "type": "string"
+                              },
+                              "value": {
+                                "type": "number"
+                              }
+                            },
+                            "required": ["label", "value"],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "systems": {
+                          "items": {
+                            "properties": {
+                              "label": {
+                                "type": "string"
+                              },
+                              "value": {
+                                "type": "number"
+                              }
+                            },
+                            "required": ["label", "value"],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "totals": {
+                          "properties": {
+                            "previousViews": {
+                              "type": "number"
+                            },
+                            "previousVisitors": {
+                              "type": "number"
+                            },
+                            "views": {
+                              "type": "number"
+                            },
+                            "visitors": {
+                              "type": "number"
+                            }
+                          },
+                          "required": ["views", "visitors", "previousViews", "previousVisitors"],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "generatedAt",
+                        "range",
+                        "days",
+                        "totals",
+                        "live",
+                        "pages",
+                        "referrers",
+                        "countries",
+                        "devices",
+                        "browsers",
+                        "systems"
+                      ],
+                      "type": ["object", "null"]
+                    }
+                  },
+                  "required": ["traffic", "orders", "totals"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Analytics"
+          }
+        },
+        "summary": "Storefront traffic and orders for the last 7, 30 or 90 UTC days",
+        "tags": ["storefront"]
+      }
+    },
     "/v1/storefront/site": {
       "get": {
         "responses": {
@@ -18212,6 +18462,24 @@
           }
         },
         "summary": "Create or update the storefront site (subdomain, custom domain, enabled)",
+        "tags": ["storefront"]
+      }
+    },
+    "/v1/storefront/site/domain/verify": {
+      "post": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorefrontSite"
+                }
+              }
+            },
+            "description": "Verified (or already verified)"
+          }
+        },
+        "summary": "Verify the custom domain against its TXT record (body: {})",
         "tags": ["storefront"]
       }
     },

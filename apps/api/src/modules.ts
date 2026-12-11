@@ -25,6 +25,7 @@ import { procurementRefs, procurementStock } from "./procurement-ports.ts";
 import { storefrontPorts } from "./storefront-ports.ts";
 import { createSyncPorts } from "./sync-ports.ts";
 
+import type { AnalyticsStore } from "@sahan-sac/analytics-kit";
 import type { NonceStore } from "@wise-biz/http-signatures";
 import type { Mailer } from "@wise-biz/mailer";
 import type { CustomersDeps } from "@wise-biz/module-customers";
@@ -55,7 +56,14 @@ export function createModules(
   /** Sync push metrics sink (apply latency, batch size, rejections). */
   syncMetric: OnSyncMetric | undefined,
   /** Online store: tenant subdomain base, public media origin, shopper token key, and the mailer for sign-in codes. */
-  storefront: { baseDomain?: string; mediaBaseUrl?: string; shopperSecret: string; mailer: Mailer },
+  storefront: {
+    baseDomain?: string;
+    mediaBaseUrl?: string;
+    shopperSecret: string;
+    mailer: Mailer;
+    /** Traffic analytics per tenant (P2-07d); absent when Redis analytics is not wired. */
+    analytics?: (tenantId: string) => AnalyticsStore;
+  },
 ): readonly WbModule[] {
   // Customers is built first: its terminal quick-create (a sync command) shares the module's key cache.
   // Orders is built before sync: its terminal commands (advance, complete, redeem) go through sync push.
@@ -116,6 +124,7 @@ export function createModules(
       {
         baseDomain: storefront.baseDomain ?? "shop.localhost",
         shopperSecret: storefront.shopperSecret,
+        analytics: storefront.analytics,
       },
     ),
     templateModule,
