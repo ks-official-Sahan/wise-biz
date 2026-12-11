@@ -18,7 +18,8 @@ export function buildCsp(
       "'strict-dynamic'",
       ...(opts.dev ? ["'unsafe-eval'"] : []),
     ],
-    "style-src": ["'self'", `'nonce-${nonce}'`],
+    // Dev only: Next dev tools inject inline styles; a nonce would make browsers ignore unsafe-inline.
+    "style-src": opts.dev ? ["'self'", "'unsafe-inline'"] : ["'self'", `'nonce-${nonce}'`],
     "img-src": ["'self'", "data:", ...(opts.mediaOrigin === undefined ? [] : [opts.mediaOrigin])],
     "font-src": ["'self'"],
     "connect-src": ["'self'", ...(opts.dev ? ["ws:"] : [])],

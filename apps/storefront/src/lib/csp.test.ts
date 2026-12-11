@@ -11,12 +11,14 @@ describe("buildCsp", () => {
     expect(csp).toContain("upgrade-insecure-requests");
     expect(csp).not.toContain("unsafe-eval");
     expect(csp).not.toContain("ws:");
+    expect(csp).not.toContain("unsafe-inline");
   });
 
   it("allows eval and websockets only in dev", () => {
     const csp = buildCsp("n", { dev: true });
     expect(csp).toContain("'unsafe-eval'");
     expect(csp).toContain("connect-src 'self' ws:");
+    expect(csp).toContain("style-src 'self' 'unsafe-inline'");
     expect(csp).not.toContain("upgrade-insecure-requests");
   });
 
