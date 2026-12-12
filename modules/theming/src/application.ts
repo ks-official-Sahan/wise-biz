@@ -11,6 +11,7 @@ import {
 } from "./events.ts";
 
 import type {
+  FontFormat,
   SaveCardTemplateSchema,
   SaveFontSchema,
   SaveLogoSchema,
@@ -561,17 +562,28 @@ export async function loadFont(tx: TxHandle, tenantId: string) {
   return { font: row === undefined ? null : toFont(row) };
 }
 
-/** The only shape a font key may have: one the upload route signed for this business. */
-export const isFontKey = (tenantId: string, key: string): boolean =>
-  key.startsWith(`tenants/${tenantId}/font/`) &&
-  /^[0-9a-f-]{36}\.woff2$/.test(key.slice(`tenants/${tenantId}/font/`.length));
+/** The format a font key names, when it has the only shape a key may have: one the upload route signed here. */
+export function fontKeyFormat(tenantId: string, key: string): FontFormat | null {
+  const prefix = `tenants/${tenantId}/font/`;
+  if (!key.startsWith(prefix)) return null;
+  const m = /^[0-9a-f-]{36}\.(woff2|ttf|otf)$/.exec(key.slice(prefix.length));
+  return (m?.[1] as FontFormat | undefined) ?? null;
+}
+
+/** The first four bytes each format opens with (TTF: version 1.0, or Apple's "true"). */
+const SIGNATURES: Record<FontFormat, readonly string[]> = {
+  woff2: ["wOF2"],
+  ttf: ["\x00\x01\x00\x00", "true"],
+  otf: ["OTTO"],
+};
 
 /**
- * The same bytes again when the stream opens with the WOFF2 signature "wOF2", else null (the stream is let go).
+ * The same bytes again when the stream opens with the signature of `format`, else null (the stream is let go).
  * Reads only the first chunks, so a caller may serve the result as it streams.
  */
-export async function woff2Stream(
+export async function fontStream(
   stream: ReadableStream<Uint8Array>,
+  format: FontFormat,
 ): Promise<ReadableStream<Uint8Array> | null> {
   const reader = stream.getReader();
   const head: Uint8Array[] = [];
@@ -587,7 +599,7 @@ export async function woff2Stream(
     await reader.cancel().catch(() => undefined);
     throw err;
   }
-  if (sig.length < 4 || String.fromCharCode(...sig) !== "wOF2") {
+  if (sig.length < 4 || !SIGNATURES[format].includes(String.fromCharCode(...sig))) {
     await reader.cancel().catch(() => undefined);
     return null;
   }
@@ -604,7 +616,7 @@ export async function woff2Stream(
   });
 }
 
-/** Set or clear the business body font, with an optimistic version. A new key must name an uploaded WOFF2. */
+/** Set or clear the business body font, with an optimistic version. A new key must name an uploaded font file. */
 export async function saveFontCommand(
   tx: TxHandle,
   ctx: CommandContext,
@@ -614,14 +626,16 @@ export async function saveFontCommand(
   const tenantId = ctx.tenant.tenantId;
   // Checked before the row lock, so the object-store read never holds it.
   if (body.key !== null) {
-    if (!isFontKey(tenantId, body.key))
+    const format = fontKeyFormat(tenantId, body.key);
+    if (format === null)
       throw new DomainError("VALIDATION_FAILED", "That font was not uploaded here.");
     const obj = await store.get(body.key);
     if (obj === null)
       throw new DomainError("VALIDATION_FAILED", "Upload the font before saving it.");
-    // A signature check only, against a renamed TTF or image: renderers sanitise the font tables themselves.
-    const font = await woff2Stream(obj);
-    if (font === null) throw new DomainError("VALIDATION_FAILED", "The font must be a WOFF2 file.");
+    // A signature check only, against a renamed file or image: renderers sanitise the font tables themselves.
+    const font = await fontStream(obj, format);
+    if (font === null)
+      throw new DomainError("VALIDATION_FAILED", "The font must be a WOFF2, TTF or OTF file.");
     await font.cancel();
   }
   const cur = await tx.query<FontRow>(

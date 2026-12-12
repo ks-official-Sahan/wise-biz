@@ -91,7 +91,7 @@ function Editor({
         setLoaded(source);
       },
       () => {
-        if (live) setProblem("This font could not be read. Try another WOFF2 file.");
+        if (live) setProblem("This font could not be read. Try another font file.");
       },
     );
     return () => {
@@ -150,7 +150,7 @@ function Editor({
         setKey(k);
         setPicked(bytes);
         setLicence(false);
-        if (trimmed === "") setName(file.name.replace(/\.woff2$/i, "").slice(0, 60));
+        if (trimmed === "") setName(file.name.replace(/\.(woff2|ttf|otf)$/i, "").slice(0, 60));
       });
     } catch (e) {
       setProblem(e instanceof Error ? e.message : "The upload failed. Try again.");
@@ -173,8 +173,8 @@ function Editor({
         <Row>
           <input
             type="file"
-            accept=".woff2,font/woff2"
-            aria-label="Choose a WOFF2 font file under 2 MB"
+            accept=".woff2,.ttf,.otf,font/woff2,font/ttf,font/otf"
+            aria-label="Choose a WOFF2, TTF or OTF font file under 2 MB"
             disabled={busy}
             onChange={(e) => {
               void choose(e.target.files?.[0]);

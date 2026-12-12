@@ -567,8 +567,11 @@ describe("fonts", () => {
   }
   /** The WOFF2 signature, then filler: the server reads only the first four bytes. */
   const WOFF2 = new Uint8Array([0x77, 0x4f, 0x46, 0x32, 1, 2, 3, 4]);
-  const upload = async (app: ReturnType<typeof appFor>, bytes = WOFF2) => {
-    const res = await send(app, "POST", "/v1/theming/font/uploads", { bytes: bytes.length });
+  const upload = async (app: ReturnType<typeof appFor>, bytes = WOFF2, format?: string) => {
+    const res = await send(app, "POST", "/v1/theming/font/uploads", {
+      bytes: bytes.length,
+      ...(format === undefined ? {} : { format }),
+    });
     expect(res.status).toBe(201);
     const u = await body<{ key: string; headers: Record<string, string> }>(res);
     store.objects.set(u.key, bytes);
@@ -621,6 +624,36 @@ describe("fonts", () => {
       "select payload->'data'->>'key' as k from infra.outbox where type = 'theming.font.changed' order by created_at, id",
     );
     expect(events).toEqual([{ k: u.key }, { k: null }]);
+  });
+
+  it("takes a TTF or OTF upload for the native tills and serves it as its own type", async () => {
+    const app = appFor(T1, "writer");
+    const TTF = new Uint8Array([0, 1, 0, 0, 5, 6]);
+    const cur = (await body<{ font: Font | null }>(await app.request("/v1/theming/font"))).font;
+    const u = await upload(app, TTF, "ttf");
+    expect(u.key).toMatch(new RegExp(`^tenants/${T1}/font/[0-9a-f-]{36}\\.ttf$`));
+    expect(u.headers).toEqual({ "content-type": "font/ttf", "content-length": "6" });
+    const saved = await send(app, "PUT", "/v1/theming/font", {
+      version: cur?.version,
+      key: u.key,
+      name: "Brand Sans",
+      licenceConfirmed: true,
+    });
+    expect(saved.status).toBe(200);
+    const file = await app.request("/v1/theming/font/file");
+    expect(file.headers.get("content-type")).toBe("font/ttf");
+    expect(new Uint8Array(await file.arrayBuffer())).toEqual(TTF);
+    // The signature must match the key: WOFF2 bytes under an .otf key, or a renamed image, never save.
+    const otf = await upload(app, WOFF2, "otf");
+    const { version } = await body<Font>(saved);
+    const put = (key: string) =>
+      send(app, "PUT", "/v1/theming/font", { version, key, name: "B", licenceConfirmed: true });
+    expect((await put(otf.key)).status).toBe(422);
+    store.objects.set(otf.key, new TextEncoder().encode("OTTO...."));
+    expect((await put(otf.key)).status).toBe(200);
+    expect(
+      (await send(app, "POST", "/v1/theming/font/uploads", { bytes: 8, format: "svg" })).status,
+    ).toBe(422);
   });
 
   it("refuses no licence, a stale version, a foreign key, a missing upload and a file that is not WOFF2", async () => {

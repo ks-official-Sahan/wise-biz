@@ -2309,6 +2309,11 @@
             "maximum": 2097152,
             "minimum": 1,
             "type": "integer"
+          },
+          "format": {
+            "default": "woff2",
+            "enum": ["woff2", "ttf", "otf"],
+            "type": "string"
           }
         },
         "required": ["bytes"],
@@ -21344,7 +21349,7 @@
             "description": "OK"
           }
         },
-        "summary": "Set (licence confirmed, uploaded WOFF2) or clear (key null) the body font; optimistic version",
+        "summary": "Set (licence confirmed, uploaded WOFF2, TTF or OTF) or clear (key null) the body font; optimistic version",
         "tags": ["theming"]
       }
     },
@@ -21353,6 +21358,16 @@
         "responses": {
           "200": {
             "content": {
+              "font/otf": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "font/ttf": {
+                "schema": {
+                  "type": "string"
+                }
+              },
               "font/woff2": {
                 "schema": {
                   "type": "string"
@@ -21365,7 +21380,7 @@
             "description": "No font saved"
           }
         },
-        "summary": "The saved body font file (font/woff2)",
+        "summary": "The saved body font file (font/woff2, font/ttf or font/otf, by its key)",
         "tags": ["theming"]
       }
     },
@@ -21393,7 +21408,7 @@
             "description": "Created"
           }
         },
-        "summary": "A presigned PUT for one WOFF2 font; save its key with PUT /v1/theming/font",
+        "summary": "A presigned PUT for one WOFF2, TTF or OTF font; save its key with PUT /v1/theming/font",
         "tags": ["theming"]
       }
     },

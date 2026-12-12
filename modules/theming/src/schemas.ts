@@ -206,9 +206,15 @@ export const LogoStateSchema = z.object({ logo: LogoSchema.nullable() }).meta({ 
 
 export const MAX_FONT_BYTES = 2 * 1024 * 1024;
 
-/** WOFF2 only: compressed, and the one format every target (browsers, React Native) loads. */
+/** Served type per format: WOFF2 for browsers and desktop, TTF or OTF for iOS and Android tills (ADR 0034). */
+export const FONT_TYPES = { woff2: "font/woff2", ttf: "font/ttf", otf: "font/otf" } as const;
+export type FontFormat = keyof typeof FONT_TYPES;
+
 export const FontUploadSchema = z
-  .strictObject({ bytes: z.number().int().min(1).max(MAX_FONT_BYTES) })
+  .strictObject({
+    bytes: z.number().int().min(1).max(MAX_FONT_BYTES),
+    format: z.enum(["woff2", "ttf", "otf"]).default("woff2"),
+  })
   .meta({ id: "FontUpload" });
 
 /** A key saves only with a display name and the owner's licence confirmation; a null key clears the font. */
