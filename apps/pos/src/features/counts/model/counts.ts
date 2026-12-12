@@ -133,7 +133,7 @@ interface ScanRow {
   readonly payload: string | null;
 }
 
-const nameOf = (payload: string | null, fallback: string): string => {
+export const nameOf = (payload: string | null, fallback: string): string => {
   if (payload === null) return fallback;
   const v = JSON.parse(payload) as { productName?: string; name?: string };
   return v.name === undefined || v.name === v.productName
@@ -141,7 +141,7 @@ const nameOf = (payload: string | null, fallback: string): string => {
     : `${v.productName ?? ""} ${v.name}`.trim();
 };
 
-const reasonOf = (ack: string | null): string | undefined => {
+export const reasonOf = (ack: string | null): string | undefined => {
   if (ack === null) return undefined;
   return (JSON.parse(ack) as { error?: { message?: string } }).error?.message;
 };

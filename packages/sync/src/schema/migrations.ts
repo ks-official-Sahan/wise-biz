@@ -137,6 +137,18 @@ export const MIGRATIONS: readonly { readonly version: number; readonly sql: read
         `CREATE INDEX local_count_scans_count_idx ON local_count_scans (count_id, created_at)`,
       ],
     },
+    {
+      // Transfers received on this till; `seq` joins the outbox row so the screen shows sent, waiting or refused, and a
+      // transfer is never received twice while offline.
+      version: 4,
+      sql: [
+        `CREATE TABLE local_transfer_receipts (
+         transfer_id text PRIMARY KEY,
+         seq integer NOT NULL,
+         created_at integer NOT NULL
+       ) WITHOUT ROWID`,
+      ],
+    },
   ];
 
 export const LATEST_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

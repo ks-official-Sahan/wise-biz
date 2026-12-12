@@ -155,6 +155,7 @@ describe("openLocalDb", () => {
       "local_returns",
       "local_sales",
       "local_shifts",
+      "local_transfer_receipts",
       "variant_index",
       "variant_search",
     ]);
@@ -175,7 +176,7 @@ describe("openLocalDb", () => {
   });
 
   it("a failed migration leaves no half-applied version", async () => {
-    expect(MIGRATIONS.map((m) => m.version)).toEqual([1, 2, 3]);
+    expect(MIGRATIONS.map((m) => m.version)).toEqual([1, 2, 3, 4]);
     const adapter = betterSqliteAdapter(tmp());
     const begin = adapter.begin.bind(adapter);
     let begins = 0;

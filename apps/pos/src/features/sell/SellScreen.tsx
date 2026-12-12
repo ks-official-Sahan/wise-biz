@@ -29,6 +29,8 @@ import { buildReceiptDoc } from "../tender/model/receipt-doc.ts";
 import { loadReceiptLogo, loadReceiptTemplate } from "../tender/model/receipt-template.ts";
 import { createTenderSession } from "../tender/model/session.ts";
 import { TenderSheet } from "../tender/ui/TenderSheet.tsx";
+import { RECEIVE_PERMISSION } from "../transfers/model/transfers.ts";
+import { ReceiveSheet } from "../transfers/ui/ReceiveSheet.tsx";
 
 import { toQty4 } from "./model/qty.ts";
 import { permissionsOf } from "./model/rules.ts";
@@ -120,6 +122,10 @@ export function SellScreen({
   const [ordersOpen, setOrdersOpen] = useState(false);
   const [quoteOpen, setQuoteOpen] = useState(false);
   const [countOpen, setCountOpen] = useState(false);
+  const [receiveOpen, setReceiveOpen] = useState(false);
+  const canReceive = useAppSelector((st) =>
+    permissionsOf(st.session.operator?.permissions).has(RECEIVE_PERMISSION),
+  );
   const canCount = useAppSelector((st) =>
     permissionsOf(st.session.operator?.permissions).has(COUNT_PERMISSION),
   );
@@ -250,6 +256,7 @@ export function SellScreen({
       !ordersOpen &&
       !quoteOpen &&
       !countOpen &&
+      !receiveOpen &&
       tender === undefined,
   );
 
@@ -475,6 +482,16 @@ export function SellScreen({
               testID="count"
             />
           ) : null}
+          {canReceive ? (
+            <Button
+              label="Receive"
+              variant="ghost"
+              onPress={() => {
+                setReceiveOpen(true);
+              }}
+              testID="receive"
+            />
+          ) : null}
           <Button
             label="Till"
             variant="ghost"
@@ -643,6 +660,13 @@ export function SellScreen({
         }}
       />
 
+      <ReceiveSheet
+        visible={receiveOpen}
+        operatorId={operatorId}
+        onClose={() => {
+          setReceiveOpen(false);
+        }}
+      />
       <CountSheet
         visible={countOpen}
         operatorId={operatorId}
