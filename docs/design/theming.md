@@ -60,7 +60,7 @@ Theme resolution: platform default → tenant theme → branch override → term
 ## Fonts
 
 - Choose from a curated list (Google Fonts with OFL license, subsetted, self-hosted via media-kit/R2) or upload (owner confirms license; WOFF2, TTF or OTF, ADR 0034; size limit). WOFF2 serves browsers and desktop tills; iOS and Android tills need TTF or OTF. An upload replaces the body font only (2 MiB, checked for the signature its extension names, saved in `theming.fonts` with who confirmed the licence and when); the curated body font stays as its fallback, and the numeric font stays curated because an upload's tabular figures cannot be checked.
-- POS caches fonts offline. Fallback stack always defined; numeric font must have tabular figures.
+- POS caches fonts offline: iOS and Android tills keep the uploaded TTF or OTF on the device and load it in the background, never blocking start-up or checkout (web and desktop tills fetch it on each start). Fallback stack always defined; numeric font must have tabular figures.
 
 ## Assets
 

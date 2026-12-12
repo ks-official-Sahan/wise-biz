@@ -29,3 +29,11 @@ or tablet till. The owner chose to accept TTF and OTF uploads rather than limit 
   the file. The signature check is a type check, not validation of the font tables.
 - The POS does not load the uploaded font yet. That needs a device-authenticated font route, an offline cache, and
   `expo-font` loading on the till; it is a follow-up, recorded in PROGRESS.
+
+## Status note (2026-12-12)
+
+The follow-up above is built; the decision is unchanged. `GET /v1/theming/font/file` also accepts a signed till
+request (tenant from the device, 404 for another business). `theming.font.changed@v1` reaches tills through the
+`theme` sync dataset. iOS and Android tills keep one TTF or OTF file in the app's document folder and register it with
+`expo-font`; web and desktop tills load the bytes through `FontFace` without an offline copy. The font loads in the
+background: the curated body font shows until it lands, and on any failure.
