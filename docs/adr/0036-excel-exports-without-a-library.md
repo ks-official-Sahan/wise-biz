@@ -34,7 +34,8 @@ library.
   existed read as CSV.
 - Both formats compress as rows arrive and wait for the compressor after every database page. The finished file is
   kept as a list of parts, and `ObjectStore.put` streams the list with its total length, so the file is never joined
-  into one buffer. 1M rows peak at about 205 MB RSS, against the 256 MB budget.
+  into one buffer. The writer alone, fed 1M rows in a bare Node process, peaks at about 205 MB RSS against the
+  256 MB budget. The whole job (database pages, upload, worker baseline) has not been measured at 1M rows.
 - There is no PDF export of sale lines.
 
 ## Consequences
