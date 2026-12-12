@@ -52,10 +52,13 @@ describe("gap cases", () => {
   });
 
   it("names sources and unwired evidence plainly", () => {
-    expect(evidenceSourceText("ledger")).toBe("Stock ledger");
+    expect(evidenceSourceText("inventory.ledger")).toBe("Stock ledger");
+    expect(evidenceSourceText("returnsWithoutReceipt")).toBe("Returns without receipt");
     expect(evidenceSourceText("void_events")).toBe("void events");
     expect(unavailableText([])).toBeNull();
-    expect(unavailableText(["sales_voids"])).toMatch(/Not checked yet: sales voids/);
+    expect(unavailableText(["voids", "operatorsOnShift"])).toMatch(
+      /Not checked yet: Voids, Shifts at the branch\./,
+    );
     expect(assigneeText(null)).toBe("Unassigned");
     expect(assigneeText(ID)).toBe("Member 0190a000…");
   });

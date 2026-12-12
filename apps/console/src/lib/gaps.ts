@@ -178,9 +178,13 @@ export function gapValueText(valueMinor: number | null, currency: string): strin
   return valueMinor === null ? "No cost on file, not valued" : formatPrice(valueMinor, currency);
 }
 
+// Keys are the API's source names: "inventory.ledger" plus the sales-owned GAP_EVIDENCE_SOURCES.
 const SOURCE_LABEL: Readonly<Record<string, string>> = {
-  ledger: "Stock ledger",
-  sales: "Sales",
+  "inventory.ledger": "Stock ledger",
+  voids: "Voids",
+  returnsWithoutReceipt: "Returns without receipt",
+  priceOverrides: "Price overrides",
+  operatorsOnShift: "Shifts at the branch",
 };
 
 /** Plain name for an evidence source. Unknown sources show their raw name. */
@@ -191,7 +195,7 @@ export function evidenceSourceText(source: string): string {
 /** Sentence for sources not wired yet, so an empty evidence list is not read as "nothing happened". */
 export function unavailableText(unavailable: readonly string[]): string | null {
   if (unavailable.length === 0) return null;
-  const names = unavailable.map((u) => u.replace(/_/g, " ")).join(", ");
+  const names = unavailable.map(evidenceSourceText).join(", ");
   return `Not checked yet: ${names}. Their events are missing from this list, not zero.`;
 }
 

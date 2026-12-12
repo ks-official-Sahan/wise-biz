@@ -10,7 +10,13 @@ import { createPayments } from "@wise-biz/module-payments";
 import { createPricingModule } from "@wise-biz/module-pricing";
 import { createProcurementModule } from "@wise-biz/module-procurement";
 import { createReportingModule } from "@wise-biz/module-reporting";
-import { createSalesModule } from "@wise-biz/module-sales";
+import {
+  createSalesModule,
+  priceOverrideEvidence,
+  returnWithoutReceiptEvidence,
+  shiftEvidence,
+  voidEvidence,
+} from "@wise-biz/module-sales";
 import { createSearchModule } from "@wise-biz/module-search";
 import { createPayLinkIssuer, createShortlinks } from "@wise-biz/module-shortlinks";
 import { createStorefrontModule } from "@wise-biz/module-storefront";
@@ -31,7 +37,7 @@ import type { NonceStore } from "@wise-biz/http-signatures";
 import type { Mailer } from "@wise-biz/mailer";
 import type { CustomersDeps } from "@wise-biz/module-customers";
 import type { BranchExists, IsActiveMember } from "@wise-biz/module-devices";
-import type { LocationExists } from "@wise-biz/module-inventory";
+import type { GapEvidencePorts, LocationExists } from "@wise-biz/module-inventory";
 import type { WbModule } from "@wise-biz/module-kit";
 import type { OrdersDeps } from "@wise-biz/module-orders";
 import type { PaymentsDeps } from "@wise-biz/module-payments";
@@ -107,7 +113,7 @@ export function createModules(
     createCatalogModule({ store }),
     // A batch with its own sale price wins over the list in the quote (inventory owns batches).
     createPricingModule({ batchPrices: batchSalePrices }),
-    createInventoryModule({ locationExists }),
+    createInventoryModule({ locationExists, gapEvidence }),
     // Commands arrive through sync (P1-06), which applies them with salesPorts (sales-ports.ts).
     createSalesModule(),
     // Terminals push signed command batches here; each command goes to its owning module through syncPorts.
@@ -182,6 +188,24 @@ const branchExists: BranchExists = async (tx, tenantId, branchId) => {
 };
 
 /** Stock lives at locations, and tenancy owns them (same bridge as branchExists). */
+// Gap-case evidence (P2-04b): sales reads its own tables; shifts are per branch, so the case location's branch comes
+// from tenancy first (an archived location still has one: old cases keep their evidence).
+const gapEvidence: GapEvidencePorts = {
+  voids: voidEvidence,
+  returnsWithoutReceipt: returnWithoutReceiptEvidence,
+  priceOverrides: priceOverrideEvidence,
+  operatorsOnShift: async (tx, tenantId, q) => {
+    const r = await tx.query<{ branch_id: string }>(
+      "select branch_id from tenancy.locations where tenant_id = $1 and id = $2",
+      [tenantId, q.locationId],
+    );
+    const branchId = r.rows[0]?.branch_id;
+    return branchId === undefined
+      ? []
+      : shiftEvidence(tx, tenantId, { branchId, locationId: q.locationId, from: q.from, to: q.to });
+  },
+};
+
 const locationExists: LocationExists = async (tx, tenantId, locationId) => {
   // Archived locations are refused like archived branches (branchExists above): stock cannot be posted to them.
   const r = await tx.query(
