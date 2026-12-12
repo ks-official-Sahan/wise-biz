@@ -58,11 +58,9 @@ interface Claimed {
   tokens: string[];
 }
 
-/** Businesses with due rows, the one waiting longest first (ids are UUIDv7, so the smallest id is the oldest row). */
-const TENANTS_SQL = `SELECT tenant_id FROM notifications.notifications
-  WHERE ((email_pending AND $1) OR (push_pending AND $2))
-    AND (delivery_lease_until IS NULL OR delivery_lease_until < now())
-  GROUP BY tenant_id ORDER BY min(id::text) LIMIT 50`;
+/** Businesses with due rows, the one waiting longest first: ids only, through the discovery function (ADR 0033). */
+const TENANTS_SQL =
+  "SELECT t AS tenant_id FROM notifications.tenants_with_due_deliveries($1, $2) t";
 
 /** Messages per push request the service accepts; a group of notifications is sent and marked together up to this. */
 const PUSH_GROUP = 100;

@@ -27,6 +27,8 @@ let db: TestDatabase;
 let app: pg.Pool;
 let worker: pg.Pool;
 let admin: pg.Pool;
+/** Superuser: bypasses RLS, for test setup that must see every business. */
+let root: pg.Pool;
 
 beforeAll(async () => {
   db = await testDatabase();
@@ -37,11 +39,13 @@ beforeAll(async () => {
   app = createPool(db.url("app"), { max: 10 });
   worker = createPool(db.url("worker"), { max: 10 });
   admin = createPool(db.url("migrator"));
+  root = createPool(db.url("admin"));
 });
 afterAll(async () => {
   await app.end();
   await worker.end();
   await admin.end();
+  await root.end();
   await db.drop();
 });
 
@@ -766,7 +770,7 @@ describe("preferences and push tokens", () => {
 describe("delivery limits", () => {
   // runDeliveries serves every business, so rows other tests left owed would be sent (and counted) in these runs.
   beforeEach(async () => {
-    const owed = await worker.query<{ tenant_id: string }>(
+    const owed = await root.query<{ tenant_id: string }>(
       "SELECT DISTINCT tenant_id FROM notifications.notifications WHERE email_pending OR push_pending",
     );
     for (const { tenant_id: t } of owed.rows)
@@ -894,5 +898,34 @@ describe("delivery limits", () => {
     const states = [(await pending(t, a))?.push_pending, (await pending(t, b))?.push_pending];
     expect(states.filter((s) => s === true)).toHaveLength(1);
     expect(calls).toBe(2);
+  });
+});
+
+describe("worker discovery", () => {
+  it("gives a bare wb_worker query no rows; the discovery function returns business ids only", async () => {
+    const t = uuidv7();
+    await deliver(t, [uuidv7()], "inventory.balance.low", LOW);
+    await withTenantTx(admin, ctx(t, uuidv7()), (tx) =>
+      tx.query("UPDATE notifications.notifications SET email_pending = true WHERE tenant_id = $1", [
+        t,
+      ]),
+    );
+    const all = await root.query<{ n: number }>(
+      "SELECT count(*)::int AS n FROM notifications.notifications WHERE tenant_id = $1",
+      [t],
+    );
+    expect(all.rows[0]?.n).toBeGreaterThan(0);
+    const bare = await worker.query<{ n: number }>(
+      "SELECT count(*)::int AS n FROM notifications.notifications",
+    );
+    expect(bare.rows[0]?.n).toBe(0);
+    const due = await worker.query<{ t: string }>(
+      "SELECT t FROM notifications.tenants_with_due_deliveries(true, false) t",
+    );
+    expect(due.rows.map((r) => r.t)).toContain(t);
+    const none = await worker.query(
+      "SELECT * FROM notifications.tenants_with_due_deliveries(false, false)",
+    );
+    expect(none.rows).toHaveLength(0);
   });
 });
