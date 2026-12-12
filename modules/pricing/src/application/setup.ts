@@ -633,7 +633,7 @@ export async function updateFeeCommand(
 
 // --- FX rates ---
 
-interface FxRow {
+export interface FxRow {
   id: string;
   base: string;
   quote: string;
@@ -641,7 +641,7 @@ interface FxRow {
   valid_from: Date;
   source: string;
 }
-const toFx = (r: FxRow) => ({
+export const toFx = (r: FxRow) => ({
   id: r.id,
   base: r.base,
   quote: r.quote,

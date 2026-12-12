@@ -52,6 +52,7 @@ export function pricingEvent(
   ctx: CommandContext,
   subject: string,
   data: unknown,
+  actor: { type: "user" | "system"; id: string } = { type: "user", id: ctx.userId },
 ): OutboxEvent {
   const e = def.parse({
     id: ctx.ids.uuidv7(),
@@ -62,7 +63,7 @@ export function pricingEvent(
     subject,
     time: ctx.now.toISOString(),
     correlationId: ctx.requestId,
-    actor: { type: "user", id: ctx.userId },
+    actor,
     data,
   });
   return {

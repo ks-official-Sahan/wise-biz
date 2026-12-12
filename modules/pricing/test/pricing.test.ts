@@ -10,9 +10,15 @@ import { createCatalog, matrixFromRows } from "@wise-biz/policy";
 import { testDatabase } from "@wise-biz/testing/containers";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { createPricingFactsConsumer, createPricingModule, knownFxRates } from "../src/index.ts";
+import {
+  createPricingFactsConsumer,
+  createPricingModule,
+  FX_SYSTEM_ACTOR,
+  knownFxRates,
+  runFxRefresh,
+} from "../src/index.ts";
 
-import type { Quote } from "../src/index.ts";
+import type { FxRateProvider, Quote } from "../src/index.ts";
 import type { AppEnv } from "@wise-biz/module-kit";
 import type pg from "pg";
 
@@ -479,6 +485,107 @@ describe("fees and fx", () => {
     );
     // 301.25 took effect on 29 Oct (after `at`), 999 is future-dated, and the reverse pair is another rate.
     expect(known).toEqual([true, false, false, false, false]);
+  });
+});
+
+describe("fx provider refresh (worker job)", () => {
+  const DAY = 86_400_000;
+  const A = uuidv7();
+  const B = uuidv7();
+  const seed = (tenant: string, base: string, rate: string, ageMs: number) =>
+    withTenantTx(pool, { tenantId: tenant, requestId: "seed" }, (tx) =>
+      tx.query(
+        `insert into pricing.fx_rates (tenant_id, id, base, quote, rate, valid_from) values ($1, $2, $3, 'LKR', $4, $5)`,
+        [tenant, uuidv7(), base, rate, new Date(now - ageMs)],
+      ),
+    );
+  const current = (tenant: string) =>
+    admin
+      .query<{ base: string; rate: string; source: string }>(
+        `select distinct on (base) base, rate::text, source from pricing.fx_rates
+          where tenant_id = $1 and valid_from <= $2 order by base, valid_from desc, id desc`,
+        [tenant, new Date(now)],
+      )
+      .then((r) => r.rows);
+  const calls: { base: string; quote: string }[][] = [];
+  const errors: object[] = [];
+  const asOf = () => new Date(now - 2 * 3_600_000);
+  const provider: FxRateProvider = {
+    rates: (pairs) => {
+      calls.push([...pairs]);
+      return Promise.resolve([
+        { base: "EUR", quote: "LKR", rate: "330.12", asOf: asOf() },
+        { base: "USD", quote: "LKR", rate: "300.9", asOf: asOf() },
+        { base: "CHF", quote: "LKR", rate: "-1", asOf: asOf() },
+      ]);
+    },
+  };
+  const deps = () => ({
+    pool: worker,
+    provider,
+    ids: { uuidv7 },
+    now: () => new Date(now),
+    logger: { error: (o: object) => errors.push(o) },
+  });
+
+  it("refreshes stale pairs once per as-of time, never over a fresh manual rate", async () => {
+    await seed(A, "EUR", "320", 8 * DAY); // stale manual: replaced
+    await seed(A, "USD", "299", DAY); // fresh manual: kept
+    await seed(A, "GBP", "380", 30 * DAY); // provider has no GBP: untouched
+    await seed(B, "EUR", "321", 10 * DAY);
+    await seed(B, "CHF", "340", 10 * DAY); // provider answers garbage: skipped, logged
+
+    expect(await runFxRefresh(deps())).toBe(2);
+    // One provider call for every distinct pair across tenants.
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toEqual(
+      expect.arrayContaining([
+        { base: "EUR", quote: "LKR" },
+        { base: "USD", quote: "LKR" },
+        { base: "GBP", quote: "LKR" },
+        { base: "CHF", quote: "LKR" },
+      ]),
+    );
+    expect(calls[0]?.filter((p) => p.base === "EUR")).toHaveLength(1);
+    expect(await current(A)).toEqual([
+      { base: "EUR", rate: "330.1200000000", source: "provider" },
+      { base: "GBP", rate: "380.0000000000", source: "manual" },
+      { base: "USD", rate: "299.0000000000", source: "manual" },
+    ]);
+    expect((await current(B)).map((r) => r.source)).toEqual(["manual", "provider"]);
+    expect(errors).toEqual([expect.objectContaining({ base: "CHF", quote: "LKR" })]);
+
+    const ev = await admin.query<{ payload: { actor: unknown; data: unknown } }>(
+      "select payload from infra.outbox where tenant_id = $1 and type = 'pricing.fx_rate.recorded'",
+      [A],
+    );
+    expect(ev.rows).toHaveLength(1);
+    expect(ev.rows[0]?.payload).toMatchObject({
+      actor: { type: "system", id: FX_SYSTEM_ACTOR },
+      data: { base: "EUR", quote: "LKR", rate: "330.12", validFrom: asOf().toISOString() },
+    });
+    const au = await admin.query(
+      "select 1 from audit.audit_log where tenant_id = $1 and action = 'pricing.fx_rate.recorded' and actor_type = 'system'",
+      [A],
+    );
+    expect(au.rowCount).toBe(1);
+
+    // Same as-of time again: nothing new.
+    expect(await runFxRefresh(deps())).toBe(0);
+  });
+
+  it("a provider failure writes nothing and is logged", async () => {
+    errors.length = 0;
+    const down: FxRateProvider = { rates: () => Promise.reject(new Error("timeout")) };
+    expect(await runFxRefresh({ ...deps(), provider: down })).toBe(0);
+    expect(errors).toEqual([expect.objectContaining({ job: "pricing-fx-refresh" })]);
+  });
+
+  it("the pair scan is a definer function the worker can call and nobody else", async () => {
+    const r = await pool.query(
+      "select has_function_privilege('pricing.fx_pairs()', 'execute') as x",
+    );
+    expect(r.rows[0]).toEqual({ x: false });
   });
 });
 
