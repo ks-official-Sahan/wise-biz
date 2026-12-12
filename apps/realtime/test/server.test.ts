@@ -19,7 +19,7 @@ const ticket = (over: Partial<{ ch: string[]; exp: number; tid: string }> = {}) 
     v: 1,
     tid: over.tid ?? TENANT,
     sub: "device-1",
-    ch: over.ch ?? ["all:prices", "l:L1:stock_branch"],
+    ch: over.ch ?? ["all:prices", "l:L1"],
     exp: over.exp ?? Math.floor(Date.now() / 1000) + 60,
   });
 
@@ -117,7 +117,7 @@ describe("realtime stream", () => {
     const body = await s.until((t) => t.includes("event: hint"));
     expect(Date.now() - sent).toBeLessThan(1000);
     expect(body).toContain("event: ready");
-    expect(body).toContain('"channels":["all:prices","l:L1:stock_branch"]');
+    expect(body).toContain('"channels":["all:prices","l:L1"]');
     await s.cancel();
     expect(body).toContain(
       'event: hint\ndata: {"hints":[{"channel":"all:prices","dataset":"prices"}]}',

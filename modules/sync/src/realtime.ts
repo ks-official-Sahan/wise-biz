@@ -14,9 +14,9 @@ import type { Dataset } from "./datasets.ts";
 
 /**
  * Realtime hints (ADR 0015). A notice only says "this dataset moved"; the terminal then pulls with its cursor, so a
- * lost, early or duplicated notice costs one poll and never data. Channels:
- *   t:{tenant}:all:{dataset}         branch-independent datasets
- *   t:{tenant}:l:{location}:{dataset}      stock or counts of one location (the ticket lists the branch's locations)
+ * lost, early or duplicated notice costs one poll and never data. Channels (ADR 0035):
+ *   t:{tenant}:all:{dataset}   branch-independent datasets
+ *   t:{tenant}:l:{location}    every location-scoped dataset of one location; the message names the dataset
  * Redis pub/sub key: `rt:{tenantId}:{channel after the tenant}`.
  */
 export const MAX_TICKET_CHANNELS = 64;
@@ -24,15 +24,17 @@ const TICKET_TOKEN = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
 
 export interface ChangeNotice {
   readonly tenantId: string;
-  /** Channel without the tenant prefix: `all:prices`, `l:{location}:stock_branch`. */
+  /** Channel without the tenant prefix: `all:prices`, `l:{location}`. */
   readonly channel: string;
   readonly dataset: Dataset;
 }
 
-export const channelFor = (dataset: Dataset, scopeKey: string): string =>
-  scopeKey === "all" ? `all:${dataset}` : `l:${scopeKey}:${dataset}`;
+const locationChannel = (locationId: string): string => `l:${locationId}`;
 
-/** Distinct channels touched by a set of change rows (a price change carries hundreds of rows, one notice each). */
+export const channelFor = (dataset: Dataset, scopeKey: string): string =>
+  scopeKey === "all" ? `all:${dataset}` : locationChannel(scopeKey);
+
+/** Distinct channel and dataset pairs in a set of change rows (a price change carries hundreds of rows, one notice). */
 export function noticesOf(
   tenantId: string,
   rows: readonly { dataset: Dataset; scopeKey: string }[],
@@ -40,7 +42,8 @@ export function noticesOf(
   const seen = new Map<string, ChangeNotice>();
   for (const r of rows) {
     const channel = channelFor(r.dataset, r.scopeKey);
-    if (!seen.has(channel)) seen.set(channel, { tenantId, channel, dataset: r.dataset });
+    const key = `${channel}|${r.dataset}`;
+    if (!seen.has(key)) seen.set(key, { tenantId, channel, dataset: r.dataset });
   }
   return [...seen.values()];
 }
@@ -48,16 +51,16 @@ export function noticesOf(
 export const redisChannel = (tenantId: string, channel: string): string =>
   `rt:${tenantId}:${channel}`;
 
-/** What a terminal may listen to: every branch-independent dataset plus the location datasets of its branch. */
+/**
+ * What a terminal may listen to: every branch-independent dataset, then one channel per location of its branch when
+ * any synced dataset is location-scoped. Shared channels go first, so the cap only ever drops locations.
+ */
 export function channelsForBranch(
   datasets: readonly Dataset[],
   locationIds: readonly string[],
 ): string[] {
-  const out: string[] = [];
-  for (const d of datasets) {
-    if (isLocationScoped(d)) for (const l of locationIds) out.push(channelFor(d, l));
-    else out.push(channelFor(d, "all"));
-  }
+  const out = datasets.filter((d) => !isLocationScoped(d)).map((d) => channelFor(d, "all"));
+  if (datasets.some(isLocationScoped)) out.push(...locationIds.map(locationChannel));
   return out.slice(0, MAX_TICKET_CHANNELS);
 }
 

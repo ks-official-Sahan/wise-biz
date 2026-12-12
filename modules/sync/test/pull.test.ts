@@ -826,12 +826,10 @@ describe("realtime hints", () => {
       "all:prices",
       "all:tax",
       "all:promotions",
-      `l:${LOC}:stock_branch`,
       "all:loyalty",
       "all:theme",
       "all:receipt_template",
-      `l:${LOC}:counts`,
-      `l:${LOC}:transfers`,
+      `l:${LOC}`,
     ]);
     expect(verifyTicket(SECRET, body.token, 1_000_000)).toMatchObject({
       tid: T,

@@ -103,6 +103,25 @@ describe("Hub", () => {
     expect(s.chunks.length).toBeGreaterThanOrEqual(38);
   });
 
+  it("keeps each dataset of one location channel when they move in the same window (ADR 0035)", async () => {
+    const { sub, publish } = fakeSubscriber();
+    const hub = new Hub(sub);
+    const s = fakeSink();
+    await hub.open(T1, ["l:L1"], s.sink);
+    publish(T1, "l:L1", msg("stock_branch"));
+    await vi.advanceTimersByTimeAsync(1);
+    publish(T1, "l:L1", msg("counts"));
+    publish(T1, "l:L1", msg("transfers"));
+    publish(T1, "l:L1", msg("counts"));
+    await vi.advanceTimersByTimeAsync(MIN_GAP_MS);
+    expect(s.chunks).toHaveLength(2);
+    expect(hints(s.chunks[1])).toEqual([
+      { channel: "l:L1", dataset: "counts" },
+      { channel: "l:L1", dataset: "transfers" },
+    ]);
+    expect(hub.stats.coalesced).toBe(1);
+  });
+
   it("subscribes once per tenant and unsubscribes when its last stream closes", async () => {
     const { sub, calls } = fakeSubscriber();
     const hub = new Hub(sub);

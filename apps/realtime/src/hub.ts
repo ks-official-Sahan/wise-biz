@@ -34,7 +34,8 @@ export interface Stats {
 }
 
 export class Stream {
-  private readonly pending = new Map<string, Dataset>();
+  /** Keyed by channel and dataset: a location channel carries several datasets (ADR 0035). */
+  private readonly pending = new Map<string, { channel: string; dataset: Dataset }>();
   private lastFlush = Number.NEGATIVE_INFINITY;
   private timer: NodeJS.Timeout | undefined;
   private closed = false;
@@ -52,8 +53,9 @@ export class Stream {
 
   hint(channel: string, dataset: Dataset): void {
     if (this.closed) return;
-    if (this.pending.has(channel)) this.hub.stats.coalesced++;
-    this.pending.set(channel, dataset);
+    const key = `${channel}|${dataset}`;
+    if (this.pending.has(key)) this.hub.stats.coalesced++;
+    this.pending.set(key, { channel, dataset });
     if (this.timer !== undefined) return;
     const wait = Math.max(0, this.lastFlush + MIN_GAP_MS - Date.now());
     this.timer = setTimeout(() => {
@@ -64,7 +66,7 @@ export class Stream {
   private flush(): void {
     this.timer = undefined;
     if (this.closed || this.pending.size === 0) return;
-    const hints = [...this.pending].map(([channel, dataset]) => ({ channel, dataset }));
+    const hints = [...this.pending.values()];
     this.pending.clear();
     this.lastFlush = Date.now();
     this.write(`event: hint\ndata: ${JSON.stringify({ hints })}\n\n`);

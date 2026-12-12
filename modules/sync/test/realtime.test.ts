@@ -48,28 +48,35 @@ describe("stream ticket", () => {
 describe("channels", () => {
   it("names branch-independent and per-location channels", () => {
     expect(channelFor("prices", "all")).toBe("all:prices");
-    expect(channelFor("stock_branch", "L1")).toBe("l:L1:stock_branch");
+    expect(channelFor("stock_branch", "L1")).toBe("l:L1");
+    expect(channelFor("transfers", "L1")).toBe("l:L1");
     expect(redisChannel(TID, "all:prices")).toBe(`rt:${TID}:all:prices`);
   });
 
-  it("a branch hears every shared dataset and only its own locations' stock, capped", () => {
-    expect(channelsForBranch(["catalog", "stock_branch", "counts"], ["L1", "L2"])).toEqual([
+  it("a branch hears every shared dataset and one channel per own location, shared first, capped", () => {
+    expect(channelsForBranch(["stock_branch", "catalog", "counts"], ["L1", "L2"])).toEqual([
       "all:catalog",
-      "l:L1:stock_branch",
-      "l:L2:stock_branch",
-      "l:L1:counts",
-      "l:L2:counts",
+      "l:L1",
+      "l:L2",
     ]);
+    expect(channelsForBranch(["catalog"], ["L1"])).toEqual(["all:catalog"]);
     const many = Array.from({ length: 200 }, (_, i) => `L${String(i)}`);
-    expect(channelsForBranch(["stock_branch"], many)).toHaveLength(MAX_TICKET_CHANNELS);
+    const capped = channelsForBranch(["stock_branch", "catalog", "counts", "transfers"], many);
+    expect(capped).toHaveLength(MAX_TICKET_CHANNELS);
+    expect(capped[0]).toBe("all:catalog");
   });
 
-  it("one notice per distinct channel", () => {
+  it("one notice per distinct channel and dataset", () => {
     const rows = [
       { dataset: "prices" as const, scopeKey: "all" },
       { dataset: "prices" as const, scopeKey: "all" },
       { dataset: "stock_branch" as const, scopeKey: "L1" },
+      { dataset: "counts" as const, scopeKey: "L1" },
     ];
-    expect(noticesOf(TID, rows).map((n) => n.channel)).toEqual(["all:prices", "l:L1:stock_branch"]);
+    expect(noticesOf(TID, rows).map((n) => [n.channel, n.dataset])).toEqual([
+      ["all:prices", "prices"],
+      ["l:L1", "stock_branch"],
+      ["l:L1", "counts"],
+    ]);
   });
 });
