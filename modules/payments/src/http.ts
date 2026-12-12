@@ -22,6 +22,7 @@ import {
   manualRefundCommand,
   toCtx,
 } from "./application/intents.ts";
+import { createLinkCommand } from "./application/links.ts";
 import { listIssues, reconciliationDay, resolveIssueCommand } from "./application/recon-api.ts";
 import {
   cancelTerminalIntent,
@@ -33,6 +34,7 @@ import {
 import { applyGatewayEvent } from "./application/webhook.ts";
 import {
   CreateIntentSchema,
+  CreateLinkSchema,
   DayParam,
   EmptyBody,
   IdParam,
@@ -42,6 +44,7 @@ import {
   IssueListQuery,
   IssuePageSchema,
   IssueSchema,
+  LinkSchema,
   ProviderParam,
   ReconDaySchema,
   ResolveBodySchema,
@@ -153,6 +156,17 @@ const routes = {
       body: { required: true, content: { "application/json": { schema: ResolveBodySchema } } },
     },
     responses: { 200: json(IssueSchema, "Resolved issue") },
+  }),
+  createLink: createRoute({
+    method: "post",
+    path: "/v1/payments/links",
+    tags: ["payments"],
+    summary: "Share a pay link for an order's balance or part of it; Idempotency-Key required",
+    middleware: [needs("payments:write")] as const,
+    request: {
+      body: { required: true, content: { "application/json": { schema: CreateLinkSchema } } },
+    },
+    responses: { 201: json(LinkSchema, "Pay link") },
   }),
   terminalCreate: createRoute({
     method: "post",
@@ -335,6 +349,14 @@ export function mountPaymentsRoutes(
       handler: (tx, b, ctx) => resolveIssueCommand(tx, ctx, id, b),
     }).then(asRouteResponse);
   });
+
+  app.openapi(routes.createLink, (c) =>
+    runCommand(c, deps, {
+      permission: "payments:write",
+      input: CreateLinkSchema,
+      handler: (tx, b, ctx) => createLinkCommand(tx, ctx, b, pay),
+    }).then(asRouteResponse),
+  );
 
   const terminalCtx = (c: Context<AppEnv>) => {
     const d = requireTerminal(c);

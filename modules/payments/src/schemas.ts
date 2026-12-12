@@ -24,6 +24,22 @@ export const TerminalIntentSchema = z
   .strict();
 export type TerminalIntent = z.infer<typeof TerminalIntentSchema>;
 
+/** A pay link for an order: the whole balance due when it is opened, or a fixed part of it. */
+export const CreateLinkSchema = z
+  .object({ orderId: z.uuid(), amountMinor: Minor.optional() })
+  .strict();
+export type CreateLink = z.infer<typeof CreateLinkSchema>;
+
+export const LinkSchema = z.object({
+  id: z.string(),
+  orderId: z.string(),
+  code: z.string(),
+  url: z.string(),
+  amountMinor: z.number().int().nullable(),
+  currency: z.string(),
+  expiresAt: z.string(),
+});
+
 export const EmptyBody = z.object({}).strict();
 export const RefundBodySchema = z.object({ amountMinor: Minor, reason: z.literal("manual") });
 export type RefundBody = z.infer<typeof RefundBodySchema>;

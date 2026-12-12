@@ -88,6 +88,19 @@ export const ReconIssueResolvedV1 = defineEvent(
   z.object({ issueId: z.string(), kind: z.string(), intentId: z.string().nullable() }),
 );
 
+/** Staff shared a pay link for an order (P2-08b-4). The link code is a bearer secret: never in the event. */
+export const PaymentLinkCreatedV1 = defineEvent(
+  "payments.link.created",
+  1,
+  z.object({
+    linkId: z.string(),
+    orderId: z.string(),
+    amountMinor: minor.nullable(),
+    currency: z.string(),
+    expiresAt: z.string(),
+  }),
+);
+
 export const PAYMENT_EVENTS = [
   IntentCreatedV1,
   IntentSucceededV1,
@@ -100,4 +113,5 @@ export const PAYMENT_EVENTS = [
   SettlementReconciledV1,
   ReconIssueOpenedV1,
   ReconIssueResolvedV1,
+  PaymentLinkCreatedV1,
 ] as const;

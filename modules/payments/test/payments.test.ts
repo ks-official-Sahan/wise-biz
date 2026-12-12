@@ -9,7 +9,7 @@ import { EXPIRY_SCAN_SQL, createPayments, runExpiry, runRefunds } from "../src/i
 import { appFor, fakeOrders, hook, ids, newSim, post, setup } from "./helpers.ts";
 
 import type { Fixture } from "./helpers.ts";
-import type { PaymentsDeps } from "../src/index.ts";
+import type { PayLinkIssuer, PaymentsDeps } from "../src/index.ts";
 
 let f: Fixture;
 beforeAll(async () => {
@@ -631,4 +631,167 @@ describe("storefront pay online", () => {
     expect(none.sf.accepts("USD")).toBe(false);
     expect(s.sf.accepts("USD")).toBe(true);
   });
+});
+
+describe("payment links", () => {
+  const CODE = "0123456789ABCDEFGHJKMNPQRS";
+  function linked(deps: Partial<PaymentsDeps> = {}, withIssuer = true) {
+    const gateway = newSim();
+    const orders = fakeOrders();
+    const T = uuidv7();
+    const issued: Parameters<PayLinkIssuer["issue"]>[1][] = [];
+    const payLinks: PayLinkIssuer = {
+      issue: (_tx, link) => {
+        issued.push(link);
+        return Promise.resolve({ code: CODE, url: `https://pay.test/p/${CODE}` });
+      },
+    };
+    const all: PaymentsDeps = { gateway, orders, ...(withIssuer ? { payLinks } : {}), ...deps };
+    const p = createPayments(all);
+    const app = appFor(f.pool, all, { tenantId: T });
+    const t = () => ({ tenantId: T, requestId: "req-12345678", now: new Date(), ids });
+    const open = (link: { id: string; orderId: string; amountMinor: number | null }) =>
+      withTenantTx(f.pool, t(), (tx) => p.links.open(tx, t(), link));
+    const quote = (link: { orderId: string; amountMinor: number | null }) =>
+      withTenantTx(f.pool, t(), (tx) => p.links.quote(tx, T, link));
+    const row = async (id: string) =>
+      (await f.admin.query("select * from payments.intents where id = $1", [id])).rows[0] as Record<
+        string,
+        unknown
+      >;
+    return { gateway, orders, T, p, app, issued, t, open, quote, row };
+  }
+
+  it("staff issue a link for the balance or part of it: 7-day expiry, audited, one event, no code in either", async () => {
+    const s = linked();
+    const orderId = uuidv7();
+    const before = Date.now();
+    const r = await post(s.app, "/v1/payments/links", { orderId });
+    expect(r.status).toBe(201);
+    const body = (await r.json()) as Record<string, unknown>;
+    expect(body).toMatchObject({
+      code: CODE,
+      url: `https://pay.test/p/${CODE}`,
+      orderId,
+      amountMinor: null,
+      currency: "USD",
+    });
+    const expires = Date.parse(String(body.expiresAt));
+    expect(expires - before).toBeGreaterThanOrEqual(7 * 86_400_000);
+    expect(expires - Date.now()).toBeLessThanOrEqual(7 * 86_400_000);
+    expect(s.issued).toEqual([
+      expect.objectContaining({ id: body.id, tenantId: s.T, orderId, amountMinor: null }),
+    ]);
+    const audit = await f.admin.query<{ actor_type: string; after: unknown }>(
+      "select actor_type, after from audit.audit_log where entity_id = $1 and action = 'payments.link.created'",
+      [body.id],
+    );
+    expect(audit.rows).toHaveLength(1);
+    expect(audit.rows[0]?.actor_type).toBe("user");
+    expect(JSON.stringify(audit.rows[0]?.after)).not.toContain(CODE);
+    const events = await f.admin.query<{ payload: unknown }>(
+      "select payload from infra.outbox where tenant_id = $1 and type = 'payments.link.created'",
+      [s.T],
+    );
+    expect(events.rows).toHaveLength(1);
+    expect(JSON.stringify(events.rows[0]?.payload)).not.toContain(CODE);
+
+    const part = await post(s.app, "/v1/payments/links", { orderId, amountMinor: 2000 });
+    expect(part.status).toBe(201);
+    expect(await part.json()).toMatchObject({ amountMinor: 2000, currency: "USD" });
+  });
+
+  it("refuses amounts over the balance, settled or closed orders, unknown orders, no gateway, no issuer and readers", async () => {
+    const s = linked();
+    const orderId = uuidv7();
+    const code = async (app: typeof s.app, body: object) =>
+      (await post(app, "/v1/payments/links", body)).status;
+    expect(await code(s.app, { orderId, amountMinor: 5001 })).toBe(409);
+    s.orders.due = { currency: "USD", dueMinor: 0, open: true };
+    expect(await code(s.app, { orderId })).toBe(409);
+    s.orders.due = { currency: "USD", dueMinor: 100, open: false };
+    expect(await code(s.app, { orderId })).toBe(409);
+    s.orders.due = null;
+    expect(await code(s.app, { orderId })).toBe(404);
+    s.orders.due = { currency: "USD", dueMinor: 5000, open: true };
+    const none = linked({ gateway: undefined });
+    expect(await code(none.app, { orderId })).toBe(409);
+    const off = linked({}, false);
+    expect(await code(off.app, { orderId })).toBe(409);
+    const reader = appFor(
+      f.pool,
+      {
+        gateway: s.gateway,
+        orders: s.orders,
+        payLinks: { issue: () => Promise.reject(new Error("no")) },
+      },
+      { tenantId: s.T, roles: ["reader"] },
+    );
+    expect(await code(reader, { orderId })).toBe(404);
+    expect(await code(s.app, { orderId, amountMinor: 0 })).toBe(422);
+    expect(s.issued).toEqual([]);
+  });
+
+  it("a link pays its own amount capped by the balance, and reuses only its own intent", async () => {
+    const s = linked();
+    const orderId = uuidv7();
+    const L = uuidv7();
+    const a = await s.open({ id: L, orderId, amountMinor: 2000 });
+    expect(await s.row(a)).toMatchObject({
+      created_by: L,
+      method: "card_online",
+      order_id: orderId,
+    });
+    expect(Number((await s.row(a)).amount_minor)).toBe(2000);
+    expect(await s.open({ id: L, orderId, amountMinor: 2000 })).toBe(a);
+    const other = await s.open({ id: uuidv7(), orderId, amountMinor: 2000 });
+    expect(other).not.toBe(a);
+    // Same order, same amount: a link and a shopper never share an intent.
+    const full = await s.open({ id: L, orderId, amountMinor: null });
+    const shopperCtx = { ...s.t(), customerId: uuidv7() };
+    const shopper = await withTenantTx(f.pool, shopperCtx, (tx) =>
+      s.p.storefront.open(tx, shopperCtx, orderId),
+    );
+    expect(shopper).not.toBe(full);
+    expect(await s.open({ id: L, orderId, amountMinor: null })).toBe(full);
+    const audit = await f.admin.query<{ actor_type: string; actor_id: string }>(
+      "select actor_type, actor_id from audit.audit_log where entity_id = $1 and action = 'payments.intent.created'",
+      [a],
+    );
+    expect(audit.rows).toEqual([{ actor_type: "system", actor_id: L }]);
+
+    s.orders.due = { currency: "USD", dueMinor: 1500, open: true };
+    const capped = await s.open({ id: L, orderId, amountMinor: 2000 });
+    expect(capped).not.toBe(a);
+    expect(Number((await s.row(capped)).amount_minor)).toBe(1500);
+    const whole = await s.open({ id: uuidv7(), orderId, amountMinor: null });
+    expect(Number((await s.row(whole)).amount_minor)).toBe(1500);
+  });
+
+  it("quotes what a link would charge now, or nothing when the order cannot be paid online", async () => {
+    const s = linked();
+    const orderId = uuidv7();
+    expect(await s.quote({ orderId, amountMinor: 2000 })).toEqual({
+      currency: "USD",
+      amountMinor: 2000,
+    });
+    expect(await s.quote({ orderId, amountMinor: null })).toEqual({
+      currency: "USD",
+      amountMinor: 5000,
+    });
+    s.orders.due = { currency: "USD", dueMinor: 1500, open: true };
+    expect(await s.quote({ orderId, amountMinor: 2000 })).toEqual({
+      currency: "USD",
+      amountMinor: 1500,
+    });
+    s.orders.due = { currency: "USD", dueMinor: 0, open: true };
+    expect(await s.quote({ orderId, amountMinor: null })).toBeUndefined();
+    s.orders.due = { currency: "USD", dueMinor: 100, open: false };
+    expect(await s.quote({ orderId, amountMinor: null })).toBeUndefined();
+    s.orders.due = null;
+    expect(await s.quote({ orderId, amountMinor: null })).toBeUndefined();
+    const none = linked({ gateway: undefined });
+    expect(await none.quote({ orderId, amountMinor: null })).toBeUndefined();
+  });
+  // Overpayment by two links: the orders port refuses the second capture and it is refunded (test 7).
 });

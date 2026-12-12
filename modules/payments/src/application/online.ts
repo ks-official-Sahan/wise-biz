@@ -8,22 +8,27 @@ import type { Ctx } from "./shared.ts";
 import type { TxHandle } from "@wise-biz/db";
 import type pg from "pg";
 
-/** A signed-in shopper paying their own order (P2-08b). Ownership is checked by the storefront before calling. */
-export interface ShopperPayCtx {
+/** Someone paying an order online without a staff session: a signed-in shopper (P2-08b) or a pay link (P2-08b-4). */
+export interface PayCtx {
   readonly tenantId: string;
   readonly requestId: string;
   readonly now: Date;
   readonly ids: { uuidv7(): string };
+}
+
+/** A signed-in shopper paying their own order (P2-08b). Ownership is checked by the storefront before calling. */
+export interface ShopperPayCtx extends PayCtx {
   readonly customerId: string;
 }
 
-// Shoppers are not users: the intent is opened by the system on their behalf.
-const ctxOf = (t: ShopperPayCtx): Ctx => ({
+// Shoppers and links are not users: the intent is opened by the system on their behalf. A link acts as itself, so
+// each link reuses only its own intent.
+const ctxOf = (t: PayCtx, actorId: string = SYSTEM_ACTOR): Ctx => ({
   tenantId: t.tenantId,
   requestId: t.requestId,
   now: t.now,
   ids: t.ids,
-  actor: { type: "system", id: SYSTEM_ACTOR },
+  actor: { type: "system", id: actorId },
 });
 
 /** True when the configured gateway can take a hosted card payment in `currency`. */
@@ -34,14 +39,16 @@ export function acceptsOnline(deps: PaymentsDeps, currency: string): boolean {
 }
 
 /**
- * Inside the storefront's tx: reuse the order's live card intent for the current balance, else open one. A per-order
- * advisory lock serialises double clicks. Audit and outbox rows go in the same tx.
+ * Inside the caller's tx: reuse the order's live card intent for this payer and amount, else open one. The amount is
+ * the balance due, or `by.amountMinor` capped by it. A per-order advisory lock serialises double clicks. Audit and
+ * outbox rows go in the same tx.
  */
 export async function openOrderIntent(
   tx: TxHandle,
   deps: PaymentsDeps,
-  t: ShopperPayCtx,
+  t: PayCtx,
   orderId: string,
+  by: { actorId: string; amountMinor?: number } = { actorId: SYSTEM_ACTOR },
 ): Promise<string> {
   const gw = deps.gateway;
   if (gw === undefined) throw conflict("online payment is not available");
@@ -52,21 +59,22 @@ export async function openOrderIntent(
   if (due === null) throw notFound();
   if (!due.open || due.dueMinor <= 0) throw conflict("order is not open for payment");
   if (!acceptsOnline(deps, due.currency)) throw conflict("online payment is not available");
+  const amountMinor = Math.min(by.amountMinor ?? due.dueMinor, due.dueMinor);
 
   const live = await tx.query<{ id: string }>(
     `select id from payments.intents
       where tenant_id = $1 and order_id = $2 and method = 'card_online' and state in ('created', 'pending')
         and amount_minor = $3 and currency = $4 and expires_at > $5 and created_by = $6
       order by id desc limit 1`,
-    // Only reuse a shopper intent: a staff-opened one carries the staff return URL.
-    [t.tenantId, orderId, due.dueMinor, due.currency, t.now, SYSTEM_ACTOR],
+    // Only reuse this payer's intent: a staff-opened or another link's one carries a different return URL.
+    [t.tenantId, orderId, amountMinor, due.currency, t.now, by.actorId],
   );
   if (live.rows[0] !== undefined) return live.rows[0].id;
 
-  const ctx = ctxOf(t);
+  const ctx = ctxOf(t, by.actorId);
   const row = await insertIntent(tx, ctx, deps, {
     orderId,
-    amountMinor: due.dueMinor,
+    amountMinor,
     currency: due.currency,
     method: "card_online",
     provider: gw.provider,
@@ -80,7 +88,7 @@ export async function openOrderIntent(
 export async function orderRedirect(
   pool: pg.Pool,
   deps: PaymentsDeps,
-  t: ShopperPayCtx,
+  t: PayCtx,
   intentId: string,
   returnUrl: string,
   log: { error(o: object, m?: string): void },
@@ -88,6 +96,37 @@ export async function orderRedirect(
   const view = await attachGateway(pool, deps, ctxOf(t), intentId, log, returnUrl);
   return view?.state === "pending" ? (view.redirectUrl ?? undefined) : undefined;
 }
+
+/** A stored pay link as the shortlinks module reads it back. */
+export interface LinkRef {
+  readonly id: string;
+  readonly orderId: string;
+  readonly amountMinor: number | null;
+}
+
+/** Read-only, in the caller's tx: what opening the link would charge now, or undefined when nothing can be paid. */
+export async function quoteLink(
+  tx: TxHandle,
+  deps: PaymentsDeps,
+  tenantId: string,
+  link: Pick<LinkRef, "orderId" | "amountMinor">,
+): Promise<{ currency: string; amountMinor: number } | undefined> {
+  if (deps.gateway === undefined) return undefined;
+  const due = await deps.orders.balanceDue(tx, tenantId, link.orderId);
+  if (due === null || !due.open || due.dueMinor <= 0 || !acceptsOnline(deps, due.currency))
+    return undefined;
+  return {
+    currency: due.currency,
+    amountMinor: Math.min(link.amountMinor ?? due.dueMinor, due.dueMinor),
+  };
+}
+
+/** Inside the caller's tx: open (or reuse) the link's own intent. */
+export const openLinkIntent = (tx: TxHandle, deps: PaymentsDeps, t: PayCtx, link: LinkRef) =>
+  openOrderIntent(tx, deps, t, link.orderId, {
+    actorId: link.id,
+    ...(link.amountMinor === null ? {} : { amountMinor: link.amountMinor }),
+  });
 
 /** Staff cancelling an order: the user who cancels it. */
 export interface OrderRefundCtx {
