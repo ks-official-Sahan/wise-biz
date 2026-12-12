@@ -63,6 +63,17 @@ export const UpsertPricesSchema = z
 /** `variantId` narrows to one variant's price versions (a PO line's cost); the version unique index serves it. */
 export const PriceListQuery = z.object({ ...page, variantId: uuid.optional() });
 
+/** At most 100 ids keeps the query string under common proxy limits; the console sends a long order in chunks. */
+export const CURRENT_PRICES_MAX = 100;
+/** `asOf` is the caller's local date: the price in force there, not on the server's calendar. */
+export const CurrentPricesQuery = z.object({
+  asOf: date,
+  variantIds: z
+    .string()
+    .transform((s) => s.split(",").filter((p) => p !== ""))
+    .pipe(z.array(uuid).min(1).max(CURRENT_PRICES_MAX)),
+});
+
 // --- Purchase orders ---
 
 const LineInput = z.object({ variantId: uuid, orderedQty: posQty, unitCostMinor: minorAmount });
@@ -214,6 +225,10 @@ export const PriceSchema = z
     validFrom: z.string(),
   })
   .meta({ id: "SupplierPrice" });
+
+export const CurrentPricesSchema = z
+  .object({ items: z.array(PriceSchema) })
+  .meta({ id: "CurrentSupplierPrices" });
 
 export const PricePageSchema = z
   .object({ items: z.array(PriceSchema), nextCursor: z.string().nullable() })

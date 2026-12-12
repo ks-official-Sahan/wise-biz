@@ -107,8 +107,7 @@ export const procurementKeys = {
   all: (t: string) => [t, "procurement"] as const,
   suppliers: (t: string, archived: boolean) => [t, "procurement", "suppliers", archived] as const,
   supplierNames: (t: string) => [t, "procurement", "supplier-names"] as const,
-  prices: (t: string, supplierId: string, variantId = "") =>
-    [t, "procurement", "prices", supplierId, variantId] as const,
+  prices: (t: string, supplierId: string) => [t, "procurement", "prices", supplierId] as const,
   pos: (t: string, status: PoStatus | "") => [t, "procurement", "pos", status] as const,
   po: (t: string, id: string) => [t, "procurement", "po", id] as const,
   transfers: (t: string, status: TransferStatus | "") =>
@@ -145,23 +144,13 @@ export const useSuppliers = (t: string, includeArchived: boolean) =>
     staleTime: STALE.list,
   });
 
-export const pricesPath = (
-  supplierId: string,
-  variantId: string,
-  after: string | null,
-): `/v1/${string}` =>
-  `/v1/procurement/suppliers/${encodeURIComponent(supplierId)}/prices?${pageQuery(
-    variantId === "" ? {} : { variantId },
-    after,
-  )}`;
-
 export const useSupplierPrices = (t: string, supplierId: string) =>
   useInfiniteQuery({
     queryKey: procurementKeys.prices(t, supplierId),
     queryFn: ({ signal, pageParam }) =>
       api<{ items: SupplierPrice[]; nextCursor: string | null }>(
         "GET",
-        pricesPath(supplierId, "", pageParam),
+        `/v1/procurement/suppliers/${encodeURIComponent(supplierId)}/prices?${pageQuery({}, pageParam)}`,
         { signal },
       ),
     initialPageParam: null as string | null,
@@ -172,16 +161,40 @@ export const useSupplierPrices = (t: string, supplierId: string) =>
 /** Today in the browser's time zone as YYYY-MM-DD, the form a supplier price's `validFrom` takes. */
 export const localToday = (): string => new Date().toLocaleDateString("en-CA");
 
-/** The price in force on `today` (YYYY-MM-DD): the latest `validFrom` not after it. Null when none has started. */
-export function currentPrice<P extends Pick<SupplierPrice, "validFrom">>(
-  prices: readonly P[],
-  today: string,
-): P | null {
-  let best: P | null = null;
-  for (const p of prices)
-    if (p.validFrom <= today && (best === null || p.validFrom > best.validFrom)) best = p;
-  return best;
+/** The server caps one request at 100 variants (query-string size); longer orders go in chunks. */
+const CURRENT_PRICES_MAX = 100;
+
+/** The requests that read each variant's price in force on `asOf` (YYYY-MM-DD, the browser's date). */
+export function currentPricesPaths(
+  supplierId: string,
+  variantIds: readonly string[],
+  asOf: string,
+): `/v1/${string}`[] {
+  const ids = [...new Set(variantIds)];
+  const paths: `/v1/${string}`[] = [];
+  for (let i = 0; i < ids.length; i += CURRENT_PRICES_MAX) {
+    const q = new URLSearchParams({
+      asOf,
+      variantIds: ids.slice(i, i + CURRENT_PRICES_MAX).join(","),
+    });
+    paths.push(`/v1/procurement/suppliers/${encodeURIComponent(supplierId)}/prices/current?${q}`);
+  }
+  return paths;
 }
+
+/** Each variant's price in force on `asOf`; a variant with none is absent. */
+export const fetchCurrentPrices = async (
+  supplierId: string,
+  variantIds: readonly string[],
+  asOf: string,
+): Promise<SupplierPrice[]> =>
+  (
+    await Promise.all(
+      currentPricesPaths(supplierId, variantIds, asOf).map((path) =>
+        api<{ items: SupplierPrice[] }>("GET", path),
+      ),
+    )
+  ).flatMap((r) => r.items);
 
 export const usePos = (t: string, status: PoStatus | "") =>
   useInfiniteQuery({

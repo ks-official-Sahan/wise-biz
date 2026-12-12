@@ -276,6 +276,63 @@ describe("suppliers and price lists", () => {
     expect(one.body.items.map((p: { variantId: string }) => p.variantId)).toEqual([VARIANT_A]);
     expect((await call(app, "GET", `/suppliers/${uuidv7()}/prices`)).status).toBe(404);
   });
+
+  it("reads the price in force on a date for many variants in one request", async () => {
+    const app = owner();
+    const s = await newSupplier(app, "Current Co");
+    const at = (variantId: string, validFrom: string, unitCostMinor: number) => ({
+      variantId,
+      unitCostMinor,
+      currency: "USD",
+      minOrderQty: "1",
+      validFrom,
+    });
+    await call(app, "PUT", `/suppliers/${s.id}/prices`, {
+      items: [
+        at(VARIANT_A, "2026-10-01", 100),
+        at(VARIANT_A, "2026-11-01", 120),
+        at(VARIANT_A, "2026-12-01", 140),
+        at(VARIANT_B, "2026-12-01", 500),
+      ],
+    });
+    const current = (asOf: string, ids: readonly string[]) =>
+      call(
+        app,
+        "GET",
+        `/suppliers/${s.id}/prices/current?asOf=${asOf}&variantIds=${ids.join(",")}`,
+      );
+    const costs = (r: { body: Record<string, unknown> }) =>
+      (r.body.items as { variantId: string; unitCostMinor: number }[])
+        .map((p) => [p.variantId, p.unitCostMinor])
+        .sort((x, y) => String(x[0]).localeCompare(String(y[0])));
+
+    // B's only price starts later; a variant with no price is simply absent.
+    const nov = await current("2026-11-15", [VARIANT_A, VARIANT_B, uuidv7()]);
+    expect(nov.status).toBe(200);
+    expect(costs(nov)).toEqual([[VARIANT_A, 120]]);
+    // A price starts on its validFrom day.
+    expect(costs(await current("2026-12-01", [VARIANT_A, VARIANT_B]))).toEqual(
+      [
+        [VARIANT_A, 140],
+        [VARIANT_B, 500],
+      ].sort((x, y) => String(x[0]).localeCompare(String(y[0]))),
+    );
+
+    expect((await current("2026-11-15", [])).status).toBe(422);
+    expect((await current("2026-13-40", [VARIANT_A])).status).toBe(422);
+    expect((await current("2026-11-15", ["not-a-uuid"])).status).toBe(422);
+    const tooMany = Array.from({ length: 101 }, () => uuidv7());
+    expect((await current("2026-11-15", tooMany)).status).toBe(422);
+    expect(
+      (
+        await call(
+          app,
+          "GET",
+          `/suppliers/${uuidv7()}/prices/current?asOf=2026-11-15&variantIds=${VARIANT_A}`,
+        )
+      ).status,
+    ).toBe(404);
+  });
 });
 
 describe("purchase orders", () => {
@@ -629,6 +686,15 @@ describe("tenant isolation", () => {
     expect((await call(other, "GET", "/suppliers?limit=200")).body.items).toEqual([]);
     expect((await call(other, "GET", `/purchase-orders/${po.id}`)).status).toBe(404);
     expect((await call(other, "GET", `/suppliers/${s.id}/prices`)).status).toBe(404);
+    expect(
+      (
+        await call(
+          other,
+          "GET",
+          `/suppliers/${s.id}/prices/current?asOf=2026-11-15&variantIds=${VARIANT_A}`,
+        )
+      ).status,
+    ).toBe(404);
 
     const count = await withTenantTx(pool, ctx(T2), (tx) =>
       tx.query<{ n: string }>("select count(*)::text as n from procurement.purchase_orders"),

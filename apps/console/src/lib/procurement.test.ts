@@ -9,7 +9,7 @@ import {
   buildSupplier,
   buildTransfer,
   checkQty,
-  currentPrice,
+  currentPricesPaths,
   inTransitText,
   lineTotalMinor,
   openQty,
@@ -299,20 +299,15 @@ describe("forms", () => {
 });
 
 describe("supplier prices", () => {
-  const p = (validFrom: string, unitCostMinor: number) => ({
-    id: validFrom,
-    variantId: ID,
-    unitCostMinor,
-    currency: "USD",
-    minOrderQty: "1",
-    validFrom,
-  });
-
-  it("picks the latest price already in force", () => {
-    const list = [p("2026-01-01", 100), p("2026-12-01", 120), p("2027-01-01", 999)];
-    expect(currentPrice(list, "2026-12-12")?.unitCostMinor).toBe(120);
-    expect(currentPrice(list, "2026-12-01")?.unitCostMinor).toBe(120);
-    expect(currentPrice([p("2027-01-01", 999)], "2026-12-12")).toBeNull();
+  it("reads current prices in requests of at most 100 variants, each variant once", () => {
+    const ids = Array.from({ length: 150 }, (_, i) => `v${String(i).padStart(3, "0")}`);
+    const paths = currentPricesPaths("s/1", [...ids, "v000"], "2026-12-13");
+    expect(paths).toHaveLength(2);
+    const q = paths.map((p) => new URL(p, "http://x").searchParams);
+    expect(paths[0]?.startsWith("/v1/procurement/suppliers/s%2F1/prices/current?")).toBe(true);
+    expect(q.map((x) => x.get("asOf"))).toEqual(["2026-12-13", "2026-12-13"]);
+    expect(q.map((x) => x.get("variantIds")?.split(",").length)).toEqual([100, 50]);
+    expect(currentPricesPaths("s", [], "2026-12-13")).toEqual([]);
   });
 
   it("builds an upsert in the supplier's currency and flags bad rows beside their inputs", () => {

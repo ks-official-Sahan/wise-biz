@@ -1786,6 +1786,18 @@
         "pattern": "^[A-Z]{3}$",
         "type": "string"
       },
+      "CurrentSupplierPrices": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SupplierPrice"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["items"],
+        "type": "object"
+      },
       "Cursor": {
         "maxLength": 512,
         "minLength": 1,
@@ -18609,6 +18621,52 @@
           }
         },
         "summary": "Upsert prices per variant and valid-from date (supplier currency only)",
+        "tags": ["procurement"]
+      }
+    },
+    "/v1/procurement/suppliers/{id}/prices/current": {
+      "get": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "asOf",
+            "required": true,
+            "schema": {
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "variantIds",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CurrentSupplierPrices"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "The price in force on a date for up to 100 variants (absent when none has started)",
         "tags": ["procurement"]
       }
     },

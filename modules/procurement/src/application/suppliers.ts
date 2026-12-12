@@ -18,6 +18,7 @@ import type { RefsPort } from "../port.ts";
 import type {
   CreateSupplierSchema,
   PriceItemSchema,
+  CurrentPricesQuery,
   PriceListQuery,
   SupplierListQuery,
   UpdateSupplierSchema,
@@ -106,6 +107,7 @@ type CreateInput = z.infer<typeof CreateSupplierSchema>;
 type UpdateInput = z.infer<typeof UpdateSupplierSchema>;
 type ListInput = z.infer<typeof SupplierListQuery>;
 type PriceInput = z.infer<typeof PriceListQuery>;
+type CurrentInput = z.infer<typeof CurrentPricesQuery>;
 type PriceItem = z.infer<typeof PriceItemSchema>;
 
 function supplierEvent(ctx: CommandContext, s: Supplier, prices: readonly Price[]) {
@@ -177,6 +179,23 @@ export async function listPrices(
     params,
   );
   return page(r.rows.map(toPrice), q.limit);
+}
+
+/** Per variant, the price with the latest `validFrom` on or before `asOf`; the version unique index serves it. */
+export async function currentPrices(
+  tx: TxHandle,
+  tenantId: string,
+  supplierId: string,
+  q: CurrentInput,
+) {
+  await getSupplier(tx, tenantId, supplierId);
+  const r = await tx.query<PriceRow>(
+    `select distinct on (variant_id) ${PRICE_COLS} from procurement.supplier_prices
+      where tenant_id = $1 and supplier_id = $2 and variant_id = any($3::uuid[]) and valid_from <= $4::date
+      order by variant_id, valid_from desc`,
+    [tenantId, supplierId, q.variantIds, q.asOf],
+  );
+  return { items: r.rows.map(toPrice) };
 }
 
 export async function createSupplierCommand(

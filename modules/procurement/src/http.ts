@@ -17,6 +17,7 @@ import {
   archiveSupplierCommand,
   createSupplierCommand,
   getSupplier,
+  currentPrices,
   listPrices,
   listSuppliers,
   updateSupplierCommand,
@@ -44,6 +45,8 @@ import {
   PoListQuery,
   PoPageSchema,
   PoSchema,
+  CurrentPricesQuery,
+  CurrentPricesSchema,
   PriceListQuery,
   PricePageSchema,
   PriceSchema,
@@ -137,6 +140,15 @@ const routes = {
     middleware: read,
     request: { ...params, query: PriceListQuery },
     responses: ok(PricePageSchema),
+  }),
+  currentPrices: createRoute({
+    method: "get",
+    path: "/v1/procurement/suppliers/{id}/prices/current",
+    tags,
+    summary: "The price in force on a date for up to 100 variants (absent when none has started)",
+    middleware: read,
+    request: { ...params, query: CurrentPricesQuery },
+    responses: ok(CurrentPricesSchema),
   }),
   upsertPrices: createRoute({
     method: "put",
@@ -318,6 +330,11 @@ export function mountRoutes(
     const { id } = c.req.valid("param");
     const q = c.req.valid("query");
     return c.json(await reading(c, (tx, t) => listPrices(tx, t, id, q)), 200);
+  });
+  app.openapi(routes.currentPrices, async (c) => {
+    const { id } = c.req.valid("param");
+    const q = c.req.valid("query");
+    return c.json(await reading(c, (tx, t) => currentPrices(tx, t, id, q)), 200);
   });
   app.openapi(routes.listPos, async (c) => {
     const q = c.req.valid("query");

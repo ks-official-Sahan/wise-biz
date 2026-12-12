@@ -11,10 +11,9 @@ import { newId, priceText } from "@/lib/pricing.ts";
 import {
   actionErrorText,
   buildPo,
-  currentPrice,
+  fetchCurrentPrices,
   localToday,
   poForm,
-  pricesPath,
   procurementKeys,
   useAttemptKey,
   useSupplierNames,
@@ -25,7 +24,7 @@ import { useTenant } from "@/lib/tenant.tsx";
 import s from "./procurement.module.css";
 
 import type { Hit } from "@/components/variant-picker.tsx";
-import type { DraftLine, PoForm, PurchaseOrder, SupplierPrice } from "@/lib/procurement.ts";
+import type { DraftLine, PoForm, PurchaseOrder } from "@/lib/procurement.ts";
 import type { SubmitEvent } from "react";
 
 const EMPTY: PoForm = {
@@ -103,32 +102,36 @@ export function PoDialog({
   /** Fills empty costs from the supplier's price in force today. A miss or a failed lookup leaves the field empty. */
   const prefill = (supplierId: string, lines: readonly Pick<DraftLine, "key" | "variantId">[]) => {
     const sup = suppliers.get(supplierId);
-    if (sup === undefined) return;
-    const today = localToday();
-    // shortcut: one request per line, reading only the first page of a variant's prices; fine for a hand-built
-    // order with short price histories. Batch by variant ids if lines get bulk-added.
-    for (const l of lines)
-      void qc
-        .query({
-          queryKey: procurementKeys.prices(t, supplierId, l.variantId),
-          queryFn: ({ signal }) =>
-            api<{ items: SupplierPrice[] }>("GET", pricesPath(supplierId, l.variantId, null), {
-              signal,
-            }),
-          staleTime: 60_000,
-        })
-        .then((res) => {
-          if (supplierRef.current !== supplierId) return;
-          const p = currentPrice(res.items, today);
-          if (p?.currency !== sup.currency) return;
-          const cost = priceText(p.unitCostMinor, p.currency);
-          setForm((f) => ({
-            ...f,
-            lines: f.lines.map((x) => (x.key === l.key && x.cost === "" ? { ...x, cost } : x)),
-          }));
-          setPrefilled((cur) => new Map(cur).set(l.key, cost));
-        })
-        .catch(() => undefined);
+    if (sup === undefined || lines.length === 0) return;
+    fetchCurrentPrices(
+      supplierId,
+      lines.map((l) => l.variantId),
+      localToday(),
+    )
+      .then((prices) => {
+        if (supplierRef.current !== supplierId) return;
+        const byVariant = new Map(
+          prices
+            .filter((p) => p.currency === sup.currency)
+            .map((p) => [p.variantId, priceText(p.unitCostMinor, p.currency)]),
+        );
+        const costs = new Map(
+          lines.flatMap((l) => {
+            const cost = byVariant.get(l.variantId);
+            return cost === undefined ? [] : [[l.key, cost] as const];
+          }),
+        );
+        if (costs.size === 0) return;
+        setForm((f) => ({
+          ...f,
+          lines: f.lines.map((x) => {
+            const cost = costs.get(x.key);
+            return cost !== undefined && x.cost === "" ? { ...x, cost } : x;
+          }),
+        }));
+        setPrefilled((cur) => new Map([...cur, ...costs]));
+      })
+      .catch(() => undefined);
   };
   const addLine = (h: Hit) => {
     const line = { key: newId(), variantId: h.variantId, qty: "", cost: "" };
