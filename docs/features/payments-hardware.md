@@ -60,7 +60,7 @@ Letterheads: upload (PDF/PNG/SVG via media-kit) or build in the template editor;
 ## Barcodes
 
 - Formats: EAN-13/8, UPC-A/E, Code128, Code39, QR, DataMatrix, GS1-128.
-- Custom barcode products: in-store EAN-13 with prefix 20–29 encoding SKU + weight or price; parser rules configurable per tenant.
+- Custom barcode products: in-store EAN-13 with prefix 20–29 encoding SKU + weight or price; parser rules configurable per tenant (console Settings → Barcode labels: prefix, item digits, weight, price or count; synced to tills in the `catalog` dataset).
 - Barcode generation and label printing for products without manufacturer codes; batch label printing after receiving.
 
 ## Keyboard and touch
