@@ -101,6 +101,29 @@ describe("CompleteSale", () => {
   });
 });
 
+describe("gateway (QR) tender", () => {
+  const qr = { id: id(7), kind: "bank_transfer", amountMinor: 1000, gateway: { intentId: id(8) } };
+  it("accepts a bank transfer settled through a gateway intent", () => {
+    expect(CompleteSaleSchema.parse({ ...sale, tenders: [qr] }).tenders[0]?.gateway).toEqual({
+      intentId: id(8),
+    });
+  });
+  it.each([
+    ["on a cash tender", { ...qr, kind: "cash" }],
+    ["with cash handed over", { ...qr, receivedMinor: 1000 }],
+    ["with a non-v7 intent id", { ...qr, gateway: { intentId: id(8).replace("-7abc", "-4abc") } }],
+  ])("rejects a gateway %s", (_name, t) => {
+    expect(CompleteSaleSchema.safeParse({ ...sale, tenders: [t] }).success).toBe(false);
+  });
+  it("rejects one intent settling two tenders", () => {
+    const half = { ...qr, amountMinor: 500 };
+    const tenders = [half, { ...half, id: id(9) }];
+    expect(CompleteSaleSchema.safeParse({ ...sale, tenders }).success).toBe(false);
+    const distinct = [half, { ...half, id: id(9), gateway: { intentId: id(11) } }];
+    expect(CompleteSaleSchema.safeParse({ ...sale, tenders: distinct }).success).toBe(true);
+  });
+});
+
 describe("CompleteReturn", () => {
   const ret = {
     id: id(10),

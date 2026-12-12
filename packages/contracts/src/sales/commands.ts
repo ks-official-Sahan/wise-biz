@@ -68,11 +68,32 @@ const TenderSchema = z
         brand: z.string().trim().min(1).max(20).optional(),
       })
       .optional(),
+    /** A QR / bank transfer the shopper paid through the payments gateway (P2-08). The server claims the intent. */
+    gateway: z.object({ intentId: uuid7 }).optional(),
   })
   .refine((t) => t.kind !== "card" || t.card !== undefined, {
     path: ["card"],
     message: "required for card",
-  });
+  })
+  .refine(
+    (t) =>
+      t.gateway === undefined ||
+      (t.kind === "bank_transfer" && t.receivedMinor === undefined && t.changeMinor === undefined),
+    { path: ["gateway"], message: "only on a bank transfer, without cash handed over" },
+  );
+
+/** One gateway intent settles at most one tender: a duplicate would claim the same payment twice. */
+const TendersSchema = z
+  .array(TenderSchema)
+  .min(1)
+  .max(20)
+  .refine(
+    (ts) => {
+      const ids = ts.flatMap((t) => (t.gateway ? [t.gateway.intentId] : []));
+      return new Set(ids).size === ids.length;
+    },
+    { message: "a gateway intent settles one tender" },
+  );
 
 const SaleLineSchema = z.object({
   variantId: uuid7,
@@ -114,7 +135,7 @@ export const CompleteSaleSchema = z
     coupons: z.array(z.string().min(1).max(32)).max(10).optional(),
     customerGroup: z.string().trim().min(1).max(60).optional(),
     lines: z.array(SaleLineSchema).min(1).max(500),
-    tenders: z.array(TenderSchema).min(1).max(20),
+    tenders: TendersSchema,
     subtotalMinor: minor,
     discountMinor: minor,
     feeMinor: minor,
@@ -258,7 +279,7 @@ export const CompleteReturnSchema = z
       )
       .min(1)
       .max(500),
-    tenders: z.array(TenderSchema).min(1).max(20),
+    tenders: TendersSchema,
     totalMinor: minor,
     meta: CommandMetaSchema,
   })
