@@ -1,8 +1,9 @@
 "use client";
 
+import { uuidv7 } from "@wise-biz/ids";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Suspense, useEffect, useState, useSyncExternalStore } from "react";
+import { Suspense, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
 import { Alert, Button, Card, Stack } from "@/components/ui.tsx";
 import { ApiError, api } from "@/lib/api.ts";
@@ -44,6 +45,8 @@ function AcceptInvite() {
   const invite = useSyncExternalStore(subscribeNothing, readInvite, readNothing);
   const [state, setState] = useState<"ready" | "busy" | "error">("ready");
   const [error, setError] = useState<string | null>(null);
+  // One key per page visit: a retry after a lost response replays the acceptance instead of a 409 "already a member".
+  const acceptKey = useMemo(() => uuidv7(), []);
 
   // The token must not stay in the URL (history, screenshots, Referer). It is read (and remembered) by `readInvite`
   // during render, before this effect can run, so stripping it cannot lose it.
@@ -84,7 +87,10 @@ function AcceptInvite() {
           className={s.full}
           onClick={() => {
             setState("busy");
-            void api("POST", "/v1/tenancy/invites/accept", { body: invite })
+            void api("POST", "/v1/tenancy/invites/accept", {
+              body: invite,
+              idempotencyKey: acceptKey,
+            })
               .then(() => {
                 router.replace("/");
               })
