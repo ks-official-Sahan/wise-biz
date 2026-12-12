@@ -3,10 +3,14 @@ import { join } from "node:path";
 import { defineModule } from "@wise-biz/module-kit";
 import { definePermissions } from "@wise-biz/policy";
 
+import { acceptsOnline, openOrderIntent, orderRedirect } from "./application/online.ts";
 import { PAYMENT_EVENTS } from "./events.ts";
 import { mountPaymentsRoutes } from "./http.ts";
 
+import type { ShopperPayCtx } from "./application/online.ts";
 import type { PaymentsDeps } from "./port.ts";
+import type { TxHandle } from "@wise-biz/db";
+import type pg from "pg";
 
 export * from "./events.ts";
 export { transition, isOpen } from "./domain.ts";
@@ -22,6 +26,7 @@ export {
 export type { JobDeps } from "./jobs.ts";
 export type { OrderPaymentPort, PaymentsDeps } from "./port.ts";
 export type { IntentView } from "./schemas.ts";
+export type { ShopperPayCtx } from "./application/online.ts";
 
 export const PAYMENTS_PERMISSIONS = definePermissions("payments", ["read", "write", "refund"]);
 
@@ -36,5 +41,20 @@ export function createPayments(deps: PaymentsDeps) {
       mountPaymentsRoutes(app, d, deps);
     },
   });
-  return { module };
+  /** Pay-online facet for the storefront (P2-08b): open in the caller's tx, redirect after commit. */
+  const storefront = {
+    accepts: (currency: string) => acceptsOnline(deps, currency),
+    open: (tx: TxHandle, t: ShopperPayCtx, orderId: string) =>
+      openOrderIntent(tx, deps, t, orderId),
+    redirect: (
+      pool: pg.Pool,
+      t: ShopperPayCtx,
+      intentId: string,
+      returnUrl: string,
+      log: { error(o: object, m?: string): void },
+    ) => orderRedirect(pool, deps, t, intentId, returnUrl, log),
+  };
+  return { module, storefront };
 }
+
+export type PaymentsStorefront = ReturnType<typeof createPayments>["storefront"];

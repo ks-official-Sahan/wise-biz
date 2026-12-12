@@ -72,6 +72,7 @@ export function createModules(
   // Customers is built first: its terminal quick-create (a sync command) shares the module's key cache.
   // Orders is built before sync: its terminal commands (advance, complete, redeem) go through sync push.
   const ordersModule = createOrders(ordersPorts);
+  const paymentsModule = createPayments({ ...payments, orders: ordersModule.payments });
   const customersModule = createCustomers({
     keyWrapper: envKeyWrapper(customers.kek),
     refs: { tenantCountry },
@@ -118,13 +119,14 @@ export function createModules(
     // Quotes, orders and layaway; stock holds via inventory reservations; expiry sweep in apps/workers (P2-06a).
     ordersModule.module,
     // Online payments: intents, signed gateway webhooks, refunds; expiry and refund retries run in apps/workers (P2-08a).
-    createPayments({ ...payments, orders: ordersModule.payments }).module,
+    paymentsModule.module,
     // Online store read side: site settings, tenant-by-host, public catalogue; CDN purge runs in apps/workers (P2-07a).
-    // Checkout (P2-07c): email sign-in codes, pay-at-pickup orders through the orders module.
+    // Checkout (P2-07c): email sign-in codes, pickup orders through the orders module; pay online via payments (P2-08b).
     createStorefrontModule(
       storefrontPorts(storefront.mediaBaseUrl, {
         customers: customersModule,
         orders: ordersModule.storefront,
+        payments: paymentsModule.storefront,
         mailer: storefront.mailer,
       }),
       {

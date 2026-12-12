@@ -1,4 +1,5 @@
 import type { TxHandle } from "@wise-biz/db";
+import type pg from "pg";
 
 export interface SfImage {
   readonly variantId: string | null;
@@ -92,6 +93,10 @@ export interface SfOrder {
   readonly discountMinor: number;
   readonly taxMinor: number;
   readonly totalMinor: number;
+  /** Settled so far (online or at the counter); the balance is `totalMinor - paidMinor`. */
+  readonly paidMinor: number;
+  /** True when the shopper can pay the balance online now (gateway takes the currency, order open, balance due). */
+  readonly payOnline: boolean;
   readonly createdAt: string;
   readonly lines: readonly {
     readonly variantId: string;
@@ -131,6 +136,20 @@ export interface CheckoutPorts {
     ctx: ShopperCtx & { customerId: string },
     id: string,
   ): Promise<SfOrder | undefined>;
+  /** Reuses or opens the online payment for the balance of an order the shopper owns. Throws CONFLICT if it cannot. */
+  openPayment(
+    tx: TxHandle,
+    ctx: ShopperCtx & { customerId: string },
+    orderId: string,
+  ): Promise<string>;
+  /** After commit: the gateway's hosted page for the payment, or undefined when the gateway is unavailable. */
+  paymentRedirect(
+    pool: pg.Pool,
+    ctx: ShopperCtx & { customerId: string },
+    paymentId: string,
+    returnUrl: string,
+    log: { error(o: object, m?: string): void },
+  ): Promise<string | undefined>;
   /** Sends the sign-in code. Called after the code's transaction commits, never inside it. */
   sendSignInCode(msg: { to: string; code: string; storeName: string }): Promise<void>;
 }

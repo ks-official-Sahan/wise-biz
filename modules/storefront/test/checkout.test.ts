@@ -1,4 +1,7 @@
+import { DomainError } from "@wise-biz/errors";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+
+import { returnUrlFor } from "../src/checkout.ts";
 
 import { BASE, appFor, emptyPorts, putSite, setup } from "./helpers.ts";
 
@@ -53,6 +56,8 @@ function fakes() {
       discountMinor: 0,
       taxMinor: 0,
       totalMinor: 500,
+      paidMinor: 0,
+      payOnline: true,
       createdAt: ctx.now.toISOString(),
       lines: input.lines.map((l) => ({ ...l, name: "Tea", unitPriceMinor: 500, totalMinor: 500 })),
     };
@@ -77,7 +82,16 @@ function fakes() {
       return Promise.resolve(o?.customerId === ctx.customerId ? o.order : undefined);
     },
   };
-  return { ports, sent, placed };
+  const opened = vi.fn<StorefrontPorts["openPayment"]>((_tx, _ctx, orderId) =>
+    Promise.resolve(`pay-${orderId}`),
+  );
+  const redirected = vi.fn<StorefrontPorts["paymentRedirect"]>(
+    (_pool, _ctx, paymentId, returnUrl) =>
+      Promise.resolve(`http://gw.test/pay/${paymentId}?r=${encodeURIComponent(returnUrl)}`),
+  );
+  ports.openPayment = opened;
+  ports.paymentRedirect = redirected;
+  return { ports, sent, placed, opened, redirected };
 }
 
 const post = (
@@ -250,5 +264,67 @@ describe("pickup orders", () => {
     expect((await read(theirs)).status).toBe(404);
     expect((await post(ports, "/signout", {}, { "x-shopper-token": mine })).status).toBe(204);
     expect((await read(mine)).status).toBe(401);
+  });
+});
+
+describe("pay online", () => {
+  const line = { lines: [{ variantId: VAR, qty: 1 }] };
+  const place = async (ports: StorefrontPorts, token: string, key: string) =>
+    (
+      (await (
+        await post(ports, "/orders", line, { "x-shopper-token": token, "idempotency-key": key })
+      ).json()) as SfOrder
+    ).id;
+
+  it("hands the owner the gateway page with a return to their order page; others get 404", async () => {
+    const { ports, sent, opened, redirected } = fakes();
+    await setPickup(true);
+    const mine = await signIn(ports, sent, "payer@example.com");
+    const theirs = await signIn(ports, sent, "nosy@example.com");
+    const id = await place(ports, mine, "key-pay-0001");
+    const res = await post(ports, `/orders/${id}/pay`, {}, { "x-shopper-token": mine });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    const { redirectUrl } = (await res.json()) as { redirectUrl: string };
+    expect(redirectUrl).toBe(
+      `http://gw.test/pay/pay-${id}?r=${encodeURIComponent(`https://${HOST}/o/${id}`)}`,
+    );
+    expect(opened.mock.calls[0]?.[1]).toMatchObject({ tenantId: A });
+    expect((await post(ports, `/orders/${id}/pay`, {}, { "x-shopper-token": theirs })).status).toBe(
+      404,
+    );
+    expect(opened).toHaveBeenCalledTimes(1);
+    expect(redirected).toHaveBeenCalledTimes(1);
+    expect((await post(ports, `/orders/${id}/pay`, {})).status).toBe(401);
+    expect(
+      (await post(ports, "/orders/not-a-uuid/pay", {}, { "x-shopper-token": mine })).status,
+    ).toBe(404);
+  });
+
+  it("is 409 when the gateway cannot open the page, and passes payment refusals through", async () => {
+    const { ports, sent, opened, redirected } = fakes();
+    await setPickup(true);
+    const token = await signIn(ports, sent, "late@example.com");
+    const id = await place(ports, token, "key-pay-0002");
+    redirected.mockResolvedValueOnce(undefined);
+    const down = await post(ports, `/orders/${id}/pay`, {}, { "x-shopper-token": token });
+    expect(down.status).toBe(409);
+    expect(await down.json()).toMatchObject({ code: "CONFLICT" });
+    opened.mockRejectedValueOnce(new DomainError("CONFLICT", "order is not open for payment"));
+    expect((await post(ports, `/orders/${id}/pay`, {}, { "x-shopper-token": token })).status).toBe(
+      409,
+    );
+  });
+
+  it("builds the return URL from the store host only", () => {
+    const o = "0192f8c6-0000-7000-8000-00000000e001";
+    expect(returnUrlFor("Shop.Example.com", o)).toBe(`https://shop.example.com/o/${o}`);
+    expect(returnUrlFor("demo.shop.localhost:3003", o)).toBe(
+      `http://demo.shop.localhost:3003/o/${o}`,
+    );
+    expect(returnUrlFor("shop.example.com.", o)).toBe(`https://shop.example.com/o/${o}`);
+    expect(returnUrlFor("evil.com/x", o)).toBeUndefined();
+    expect(returnUrlFor("a@evil.com", o)).toBeUndefined();
+    expect(returnUrlFor("", o)).toBeUndefined();
   });
 });

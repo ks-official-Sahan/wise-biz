@@ -20,8 +20,9 @@ import {
 import type { PaymentsDeps } from "../port.ts";
 import type { CreateIntent, IntentListQueryT, IntentView, RefundBody } from "../schemas.ts";
 import type { Ctx, IntentRow } from "./shared.ts";
-import type { TxHandle } from "@wise-biz/db";
+import type { AuditEntry, OutboxEvent, TxHandle } from "@wise-biz/db";
 import type { CommandContext, CommandResult } from "@wise-biz/module-kit";
+import type { GatewayMethod } from "@wise-biz/payments-adapters/gateway";
 import type pg from "pg";
 
 export const toCtx = (c: CommandContext): Ctx => ({
@@ -76,6 +77,30 @@ export async function createIntentCommand(
   if (!caps.includes("*") && !caps.includes(currency))
     throw conflict("currency is not supported by the gateway");
 
+  const row = await insertIntent(tx, ctx, deps, {
+    orderId: input.orderId ?? null,
+    amountMinor,
+    currency,
+    method: input.method,
+    provider: gw.provider,
+  });
+  return { status: 201, body: { id: row.id }, audit: [row.audit], events: [row.event] };
+}
+
+/** Inserts a `created` intent with its first event row; the caller persists the audit entry and the outbox event. */
+export async function insertIntent(
+  tx: TxHandle,
+  ctx: Ctx,
+  deps: PaymentsDeps,
+  input: {
+    orderId: string | null;
+    amountMinor: number;
+    currency: string;
+    method: GatewayMethod;
+    provider: string;
+  },
+): Promise<{ id: string; audit: AuditEntry; event: OutboxEvent }> {
+  const { orderId, amountMinor, currency, method, provider } = input;
   const id = ctx.ids.uuidv7();
   const expiresAt = new Date(ctx.now.getTime() + (deps.intentTtlMs ?? DEFAULT_INTENT_TTL_MS));
   await tx.query(
@@ -85,11 +110,11 @@ export async function createIntentCommand(
     [
       ctx.tenantId,
       id,
-      input.orderId ?? null,
+      orderId,
       amountMinor,
       currency,
-      input.method,
-      gw.provider,
+      method,
+      provider,
       expiresAt,
       ctx.actor.id,
       ctx.now,
@@ -97,25 +122,20 @@ export async function createIntentCommand(
   );
   await addEvent(tx, ctx, id, "created", amountMinor, { currency });
   return {
-    status: 201,
-    body: { id },
-    audit: [
-      auditEntry(ctx, "payments.intent.created", "payments.intent", id, {
-        amountMinor,
-        currency,
-        method: input.method,
-      }),
-    ],
-    events: [
-      paymentsEvent(IntentCreatedV1, ctx, id, {
-        intentId: id,
-        orderId: input.orderId ?? null,
-        amountMinor,
-        currency,
-        method: input.method,
-        state: "created",
-      }),
-    ],
+    id,
+    audit: auditEntry(ctx, "payments.intent.created", "payments.intent", id, {
+      amountMinor,
+      currency,
+      method,
+    }),
+    event: paymentsEvent(IntentCreatedV1, ctx, id, {
+      intentId: id,
+      orderId,
+      amountMinor,
+      currency,
+      method,
+      state: "created",
+    }),
   };
 }
 
@@ -129,6 +149,8 @@ export async function attachGateway(
   ctx: Ctx,
   intentId: string,
   log: { error(o: object, m?: string): void },
+  /** Where the hosted page sends the payer back (storefront); never taken from a client. */
+  returnUrl?: string,
 ): Promise<IntentView | undefined> {
   const gw = deps.gateway;
   const row = await withTenantTx(pool, tenantOf(ctx), (tx) =>
@@ -145,6 +167,7 @@ export async function attachGateway(
       method: row.method,
       expiresAt: row.expires_at,
       idempotencyKey: intentId,
+      ...(returnUrl === undefined ? {} : { returnUrl }),
     });
   } catch (err) {
     // Stays `created`; a retry with the same Idempotency-Key attaches it.

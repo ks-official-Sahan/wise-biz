@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
+import { PayOnline } from "@sf/components/pay-online.tsx";
 import { SignOut } from "@sf/components/sign-out.tsx";
 import { displayPrice } from "@sf/lib/seo.ts";
 import { getOrder } from "@sf/lib/shopper.ts";
@@ -43,14 +44,21 @@ export default async function OrderPage({ params }: { readonly params: Promise<{
 
   const cancelled = order.status === "cancelled";
   const stage = STAGE[order.status] ?? 0;
+  const dueMinor = Math.max(0, order.totalMinor - order.paidMinor);
+  const paid = dueMinor === 0;
+  const status = cancelled
+    ? order.paidMinor > 0
+      ? "This order was cancelled. Contact the store about your refund."
+      : "This order was cancelled. You have not been charged."
+    : stage === 2 && paid
+      ? "Your order is ready. Bring the order number."
+      : NEXT[stage];
   return (
     <article className="order">
       <header className="page-head">
         <p className="muted">Order number</p>
         <h1 className="num order-ref">{order.orderRef}</h1>
-        <p role="status">
-          {cancelled ? "This order was cancelled. You have not been charged." : NEXT[stage]}
-        </p>
+        <p role="status">{status}</p>
       </header>
 
       {!cancelled && (
@@ -94,9 +102,18 @@ export default async function OrderPage({ params }: { readonly params: Promise<{
               <dd>{displayPrice(order.taxMinor, order.currency)}</dd>
             </>
           )}
-          <dt className="order-due">Pay at pickup</dt>
-          <dd className="order-due price">{displayPrice(order.totalMinor, order.currency)}</dd>
+          {order.paidMinor > 0 && !paid && (
+            <>
+              <dt>Paid online</dt>
+              <dd>{displayPrice(order.paidMinor, order.currency)}</dd>
+            </>
+          )}
+          <dt className="order-due">{paid ? "Paid" : "Pay at pickup"}</dt>
+          <dd className="order-due price">
+            {displayPrice(paid ? order.paidMinor : dueMinor, order.currency)}
+          </dd>
         </dl>
+        {order.payOnline && <PayOnline orderId={order.id} />}
       </section>
 
       <div className="form-alt">

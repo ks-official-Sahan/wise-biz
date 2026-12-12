@@ -28,6 +28,7 @@ const unwired = () => Promise.reject(new Error("checkout deps are not used by th
 const ports = storefrontPorts(undefined, {
   customers: { findOrCreateByEmail: unwired },
   orders: { create: unwired, get: unwired },
+  payments: { accepts: () => false, open: unwired, redirect: unwired },
   mailer: { send: unwired },
 });
 const read = <R>(fn: Parameters<typeof withTenantTx<R>>[2]): Promise<R> =>
@@ -161,6 +162,11 @@ describe("storefrontPorts with media, search and checkout", () => {
       create: () => Promise.resolve(order) as never,
       get: () => getResult() as never,
     },
+    payments: {
+      accepts: (currency) => currency === "LKR",
+      open: () => Promise.resolve("pay-1"),
+      redirect: () => Promise.resolve("http://gw.test/pay/1"),
+    },
     mailer: {
       send: (m) => {
         sent.push(m);
@@ -232,7 +238,17 @@ describe("storefrontPorts with media, search and checkout", () => {
     expect(await read((tx) => full.shopperCustomer(tx, ctx, "a@example.test"))).toBe("c-1");
     const placed = await read((tx) => full.placeOrder(tx, ctx, { lines: [] } as never));
     expect(placed.lines.map((l) => l.name)).toEqual(["Ceylon black tea", OTHER]);
-    expect(placed).not.toHaveProperty("paidMinor");
+    // The shopper sees the balance, never staff, tender or refund detail.
+    expect(placed).toMatchObject({ paidMinor: 0, payOnline: true });
+    for (const k of ["payments", "cancelRefundMinor", "customerId", "branchId", "notes"])
+      expect(placed).not.toHaveProperty(k);
+    getResult = () => Promise.resolve({ ...order, paidMinor: 250000 });
+    expect((await read((tx) => full.order(tx, ctx, order.id)))?.payOnline).toBe(false);
+    getResult = () => Promise.resolve({ ...order, status: "cancelled" });
+    expect((await read((tx) => full.order(tx, ctx, order.id)))?.payOnline).toBe(false);
+    getResult = () => Promise.resolve({ ...order, currency: "USD" });
+    expect((await read((tx) => full.order(tx, ctx, order.id)))?.payOnline).toBe(false);
+    expect(await read((tx) => full.openPayment(tx, ctx, order.id))).toBe("pay-1");
     getResult = () => Promise.resolve(order);
     expect((await read((tx) => full.order(tx, ctx, order.id)))?.orderRef).toBe("WEB-0001");
     getResult = () => Promise.reject(new DomainError("NOT_FOUND", "no such order"));

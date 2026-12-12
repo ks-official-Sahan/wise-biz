@@ -62,6 +62,8 @@ export const emptyPorts: StorefrontPorts = {
   shopperCustomer: () => Promise.reject(new Error("no shopper port in this test")),
   placeOrder: () => Promise.reject(new Error("no order port in this test")),
   order: () => Promise.resolve(undefined),
+  openPayment: () => Promise.reject(new Error("no payment port in this test")),
+  paymentRedirect: () => Promise.resolve(undefined),
   sendSignInCode: () => Promise.resolve(),
 };
 

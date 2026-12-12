@@ -1,12 +1,15 @@
+import { withTenantTx } from "@wise-biz/db";
 import { uuidv7 } from "@wise-biz/ids";
 import { simulatorHostedPage } from "@wise-biz/payments-adapters/simulator";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { EXPIRY_SCAN_SQL, runExpiry, runRefunds } from "../src/index.ts";
+import { SYSTEM_ACTOR } from "../src/application/shared.ts";
+import { EXPIRY_SCAN_SQL, createPayments, runExpiry, runRefunds } from "../src/index.ts";
 
-import { appFor, fakeOrders, hook, newSim, post, setup } from "./helpers.ts";
+import { appFor, fakeOrders, hook, ids, newSim, post, setup } from "./helpers.ts";
 
 import type { Fixture } from "./helpers.ts";
+import type { PaymentsDeps } from "../src/index.ts";
 
 let f: Fixture;
 beforeAll(async () => {
@@ -483,5 +486,92 @@ describe("database", () => {
     } finally {
       c.release();
     }
+  });
+});
+
+describe("storefront pay online", () => {
+  const log = { error: () => undefined };
+  const RETURN = "http://demo.shop.localhost:3003/o/x";
+  function shop(deps: Partial<PaymentsDeps> = {}) {
+    const gateway = newSim();
+    const orders = fakeOrders();
+    const T = uuidv7();
+    const sf = createPayments({ gateway, orders, ...deps }).storefront;
+    const t = () => ({
+      tenantId: T,
+      requestId: "req-12345678",
+      now: new Date(),
+      ids,
+      customerId: uuidv7(),
+    });
+    const open = (orderId: string) => withTenantTx(f.pool, t(), (tx) => sf.open(tx, t(), orderId));
+    const start = async (orderId: string) => {
+      const id = await open(orderId);
+      return { id, url: await sf.redirect(f.pool, t(), id, RETURN, log) };
+    };
+    const row = async (id: string) =>
+      (await f.admin.query("select * from payments.intents where id = $1", [id])).rows[0] as Record<
+        string,
+        unknown
+      >;
+    return { gateway, orders, T, sf, open, start, row };
+  }
+
+  it("opens one card intent for the balance as the system, and a second click reuses it", async () => {
+    const s = shop();
+    const order = uuidv7();
+    const a = await s.start(order);
+    expect(a.url).toMatch(/^http:\/\/sim\.test\/pay\/sim_/);
+    const r = await s.row(a.id);
+    expect(r).toMatchObject({ method: "card_online", state: "pending", order_id: order });
+    expect(Number(r.amount_minor)).toBe(5000);
+    expect(r.created_by).toBe(SYSTEM_ACTOR);
+    expect(s.gateway.payment(String(r.provider_ref))?.returnUrl).toBe(RETURN);
+    const audit = await f.admin.query<{ actor_type: string }>(
+      "select actor_type from audit.audit_log where entity_id = $1 and action = 'payments.intent.created'",
+      [a.id],
+    );
+    expect(audit.rows).toEqual([{ actor_type: "system" }]);
+    const b = await s.start(order);
+    expect(b).toEqual(a);
+  });
+
+  it("two concurrent clicks open one intent", async () => {
+    const s = shop();
+    const order = uuidv7();
+    const [x, y] = await Promise.all([s.open(order), s.open(order)]);
+    expect(x).toBe(y);
+  });
+
+  it("opens a fresh intent after a decline, or when the balance changed", async () => {
+    const s = shop();
+    const order = uuidv7();
+    const a = await s.start(order);
+    const app = appFor(f.pool, { gateway: s.gateway, orders: s.orders });
+    await hook(
+      app,
+      "simulator",
+      await s.gateway.complete(String((await s.row(a.id)).provider_ref), "decline"),
+    );
+    const b = await s.start(order);
+    expect(b.id).not.toBe(a.id);
+    s.orders.due = { currency: "USD", dueMinor: 3000, open: true };
+    const c = await s.start(order);
+    expect(c.id).not.toBe(b.id);
+    expect(Number((await s.row(c.id)).amount_minor)).toBe(3000);
+  });
+
+  it("refuses closed or settled orders, unknown orders, and gateways that cannot take the currency", async () => {
+    const s = shop();
+    s.orders.due = { currency: "USD", dueMinor: 0, open: true };
+    await expect(s.open(uuidv7())).rejects.toMatchObject({ code: "CONFLICT" });
+    s.orders.due = { currency: "USD", dueMinor: 100, open: false };
+    await expect(s.open(uuidv7())).rejects.toMatchObject({ code: "CONFLICT" });
+    s.orders.due = null;
+    await expect(s.open(uuidv7())).rejects.toMatchObject({ code: "NOT_FOUND" });
+    const none = shop({ gateway: undefined });
+    await expect(none.open(uuidv7())).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(none.sf.accepts("USD")).toBe(false);
+    expect(s.sf.accepts("USD")).toBe(true);
   });
 });

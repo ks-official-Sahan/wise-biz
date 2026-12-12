@@ -47,8 +47,8 @@ export const checkoutReady = (
 ): boolean => site?.enabled === true && site.pickupBranchId !== null;
 
 /**
- * Shopper sign-in (email one-time code), pickup checkout, and own-order status. No card data: payment is at pickup
- * (hosted payment is P2-08). Every response is `no-store`; nothing here is edge cached.
+ * Shopper sign-in (email one-time code), pickup checkout, own-order status, and pay online (P2-08b). No card data
+ * here: the shopper pays on the gateway's hosted page, or at pickup. Every response is `no-store`; nothing is cached.
  */
 export function mountCheckoutRoutes(
   app: OpenAPIHono<AppEnv>,
@@ -254,4 +254,46 @@ export function mountCheckoutRoutes(
     });
     return order === undefined ? c.json(NOT_FOUND, 404) : c.json(order, 200);
   });
+
+  app.post("/v1/storefront/public/orders/:id/pay", async (c) => {
+    noStore(c);
+    const tenantId = await tenantOf(c);
+    const id = c.req.param("id");
+    const returnUrl = returnUrlFor(c.req.header("x-storefront-host") ?? "", id);
+    if (tenantId === undefined || returnUrl === undefined || !Uuid.test(id))
+      return c.json(NOT_FOUND, 404);
+    const ctx = ctxOf(c, tenantId);
+    const opened = await withTenantTx(deps.pool, ctx, async (tx) => {
+      const customerId = await shopperOf(tx, c, ctx.now);
+      // Ownership check: the only guard against paying (or probing) someone else's order.
+      if ((await ports.order(tx, { ...ctx, customerId }, id)) === undefined) return undefined;
+      return { customerId, paymentId: await ports.openPayment(tx, { ...ctx, customerId }, id) };
+    });
+    if (opened === undefined) return c.json(NOT_FOUND, 404);
+    const redirectUrl = await ports.paymentRedirect(
+      deps.pool,
+      { ...ctx, customerId: opened.customerId },
+      opened.paymentId,
+      returnUrl,
+      c.get("logger"),
+    );
+    if (redirectUrl === undefined)
+      throw new DomainError(
+        "CONFLICT",
+        "Online payment is unavailable right now. Try again, or pay at pickup.",
+      );
+    return c.json({ redirectUrl }, 200);
+  });
+}
+
+/**
+ * The shopper's order page on the store host they used (already resolved to this tenant); server-built, never taken
+ * from the body. Undefined for a host that is not a plain name with an optional port.
+ */
+export function returnUrlFor(rawHost: string, orderId: string): string | undefined {
+  const m = /^([a-z0-9.-]{1,253}?)\.?(:\d{1,5})?$/.exec(rawHost.trim().toLowerCase());
+  if (m === null) return undefined;
+  const name = m[1] ?? "";
+  const local = name === "localhost" || name === "127.0.0.1" || name.endsWith(".localhost");
+  return `${local ? "http" : "https"}://${name}${m[2] ?? ""}/o/${orderId}`;
 }

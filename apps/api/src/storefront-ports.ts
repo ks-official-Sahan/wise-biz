@@ -7,6 +7,7 @@ import type { Mailer } from "@wise-biz/mailer";
 import type { MEDIA_WIDTHS } from "@wise-biz/module-catalog";
 import type { createCustomers } from "@wise-biz/module-customers";
 import type { createOrders, OrderView } from "@wise-biz/module-orders";
+import type { PaymentsStorefront } from "@wise-biz/module-payments";
 import type { SfImage, SfOrder, SfProduct, StorefrontPorts } from "@wise-biz/module-storefront";
 
 type ContentType = Parameters<typeof mediaObjectKey>[2];
@@ -30,11 +31,17 @@ function minor(v: string): number {
 export interface CheckoutDeps {
   customers: Pick<ReturnType<typeof createCustomers>, "findOrCreateByEmail">;
   orders: ReturnType<typeof createOrders>["storefront"];
+  /** Pay online on the gateway's hosted page (P2-08b). */
+  payments: PaymentsStorefront;
   mailer: Mailer;
 }
 
-/** The shopper's view of an order: drops staff, payment and stock fields. */
-const toSfOrder = (o: OrderView, names: ReadonlyMap<string, string>): SfOrder => ({
+/** The shopper's view of an order: drops staff, payment detail and stock fields. */
+const toSfOrder = (
+  o: OrderView,
+  names: ReadonlyMap<string, string>,
+  accepts: (currency: string) => boolean,
+): SfOrder => ({
   id: o.id,
   orderRef: o.orderRef,
   status: o.status,
@@ -42,6 +49,12 @@ const toSfOrder = (o: OrderView, names: ReadonlyMap<string, string>): SfOrder =>
   discountMinor: o.discountMinor,
   taxMinor: o.taxMinor,
   totalMinor: o.totalMinor,
+  paidMinor: o.paidMinor,
+  payOnline:
+    o.status !== "completed" &&
+    o.status !== "cancelled" &&
+    o.totalMinor > o.paidMinor &&
+    accepts(o.currency),
   createdAt: o.createdAt,
   lines: o.lines.map((l) => ({
     variantId: l.variantId,
@@ -278,19 +291,23 @@ export function storefrontPorts(
 
     placeOrder: async (tx, ctx, input) => {
       const o = await checkout.orders.create(tx, ctx, { ...input, lines: [...input.lines] });
-      return toSfOrder(o, await lineNames(tx, ctx.tenantId, o));
+      return toSfOrder(o, await lineNames(tx, ctx.tenantId, o), checkout.payments.accepts);
     },
 
     order: async (tx, ctx, id) => {
       try {
         const o = await checkout.orders.get(tx, ctx, id);
-        return toSfOrder(o, await lineNames(tx, ctx.tenantId, o));
+        return toSfOrder(o, await lineNames(tx, ctx.tenantId, o), checkout.payments.accepts);
       } catch (e) {
         // Someone else's order, or not a storefront order: the port says "not yours" with undefined.
         if (isDomainError(e) && e.code === "NOT_FOUND") return undefined;
         throw e;
       }
     },
+
+    openPayment: (tx, ctx, orderId) => checkout.payments.open(tx, ctx, orderId),
+    paymentRedirect: (pool, ctx, paymentId, returnUrl, log) =>
+      checkout.payments.redirect(pool, ctx, paymentId, returnUrl, log),
 
     sendSignInCode: ({ to, code, storeName }) =>
       checkout.mailer.send({

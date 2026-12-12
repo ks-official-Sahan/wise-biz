@@ -56,6 +56,10 @@ export interface Order {
   readonly discountMinor: number;
   readonly taxMinor: number;
   readonly totalMinor: number;
+  /** Settled so far (online payments); the balance is totalMinor - paidMinor. */
+  readonly paidMinor: number;
+  /** The server's word on whether "Pay online" can open a gateway page now. */
+  readonly payOnline: boolean;
   readonly createdAt: string;
   readonly lines: readonly {
     readonly variantId: string;

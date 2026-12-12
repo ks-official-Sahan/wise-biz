@@ -315,6 +315,11 @@ export function createApp(opts: CreateAppOptions): OpenAPIHono<AppEnv> {
       limited,
     ),
   );
+  // Digest, not the token: bucket keys must not hold a bearer secret.
+  const shopperSession = (c: Context<AppEnv>): string | null => {
+    const token = c.req.header("x-shopper-token");
+    return token === undefined || token === "" ? null : sha256Hex(token);
+  };
   app.use(
     "/v1/storefront/public/orders",
     rateLimit(
@@ -323,12 +328,19 @@ export function createApp(opts: CreateAppOptions): OpenAPIHono<AppEnv> {
         {
           name: "shopper-order:session",
           ...LIMITS.shopperOrderPerSession,
-          // Digest, not the token: bucket keys must not hold a bearer secret.
-          subject: (c) => {
-            const token = c.req.header("x-shopper-token");
-            return token === undefined || token === "" ? null : sha256Hex(token);
-          },
+          subject: shopperSession,
         },
+      ],
+      limited,
+    ),
+  );
+  // Pay online (P2-08b): each click may open a gateway page, so it gets its own per-session bucket.
+  app.use(
+    "/v1/storefront/public/orders/:id/pay",
+    rateLimit(
+      [
+        shopperIp,
+        { name: "shopper-pay:session", ...LIMITS.shopperOrderPerSession, subject: shopperSession },
       ],
       limited,
     ),

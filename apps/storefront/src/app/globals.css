@@ -770,3 +770,8 @@ img {
     animation: none !important;
   }
 }
+.pay-online {
+  display: grid;
+  gap: var(--wb-space-3);
+  justify-items: start;
+}
