@@ -50,6 +50,31 @@ describe("tender arithmetic", () => {
 });
 
 describe("committing a sale", () => {
+  it("carries the gateway intent of a QR tender into the sale command the server accepts", async () => {
+    const { outbox, model, store, deps } = await setup();
+    await model.addVariant(ids.rice, "1");
+    const pricing = model.pricing()!;
+    const intentId = uuidv7();
+    await commitSale(deps, {
+      pricing,
+      cart: linesOf(store),
+      tenders: [
+        {
+          id: uuidv7(),
+          kind: "bank_transfer",
+          amountMinor: pricing.totals.totalMinor,
+          gateway: { intentId },
+        },
+      ],
+      customerId: null,
+      approvals: [],
+    });
+    const completed = (await outbox.allPending()).find((p) => p.command.type === "complete_sale");
+    const parsed = CompleteSaleSchema.safeParse(completed?.command.body);
+    expect(parsed.success, JSON.stringify(parsed.error?.issues)).toBe(true);
+    expect(parsed.data?.tenders[0]).toMatchObject({ kind: "bank_transfer", gateway: { intentId } });
+  });
+
   it("writes the sale, shift, stock decrements and signed commands in one transaction that the server schema accepts", async () => {
     const { db, outbox, model, store, deps } = await setup();
     await model.addVariant(ids.tea, "2");

@@ -1,4 +1,5 @@
 import { takeCardPayment } from "@wise-biz/payments-adapters";
+import { TransportError } from "@wise-biz/sync";
 
 import { cashTender, foreignCash, paid, remaining } from "./tender.ts";
 
@@ -6,7 +7,29 @@ import type { CommittedSale } from "./commit.ts";
 import type { TenderEntry } from "./tender.ts";
 import type { CardOutcome, IntentState, PaymentAdapter } from "@wise-biz/payments-adapters";
 
-export type TenderPhase = "tendering" | "card" | "committing" | "done";
+export type TenderPhase = "tendering" | "card" | "qr" | "committing" | "done";
+
+/** A gateway QR payment intent as the API answers it (`/v1/payments/terminal/intents`). */
+export interface QrIntent {
+  readonly id: string;
+  readonly state: "created" | "pending" | "succeeded" | "failed" | "canceled";
+  readonly amountMinor: number;
+  readonly capturedMinor: number;
+  /** What the customer scans; null when the gateway could not be reached. */
+  readonly qrPayload: string | null;
+  readonly expiresAt: string;
+}
+
+/** Online port to the payments API. Rejects with `TransportError` (status 0: no answer). */
+export interface QrPort {
+  readonly open: (b: { id: string; amountMinor: number; currency: string }) => Promise<QrIntent>;
+  readonly get: (id: string) => Promise<QrIntent>;
+  readonly cancel: (id: string) => Promise<QrIntent>;
+}
+
+const QR_POLL_MS = 2_000;
+const QR_OPEN_TRIES = 3;
+const noAnswer = (e: unknown) => e instanceof TransportError && e.status === 0;
 
 export interface TenderState {
   readonly phase: TenderPhase;
@@ -24,6 +47,10 @@ export interface TenderState {
   readonly needsSave?: boolean;
   /** A card result is unknown: no new card attempt until the cashier confirms the terminal was checked. */
   readonly cardBlocked?: boolean;
+  /** The QR code on screen while a QR payment runs. */
+  readonly qr?: { readonly payload: string; readonly amountMinor: number };
+  /** A QR result is unknown: no new QR attempt until the cashier checks the payment. */
+  readonly qrBlocked?: boolean;
 }
 
 export interface TenderDeps {
@@ -40,6 +67,8 @@ export interface TenderDeps {
   readonly print:
     ((sale: CommittedSale, tenders: readonly TenderEntry[]) => Promise<void>) | undefined;
   readonly onChange: (state: TenderState) => void;
+  /** QR payments through the gateway; undefined hides them. */
+  readonly qr?: QrPort;
   readonly sleep?: (ms: number) => Promise<void>;
   readonly now?: () => number;
 }
@@ -59,6 +88,12 @@ export function createTenderSession(d: TenderDeps) {
   let attempt = 0;
   let cancelRequested = false;
   let cardBlocked = false;
+  let qr: TenderState["qr"];
+  let qrCancel = false;
+  let qrBlocked = false;
+  const qrCancelled = () => qrCancel; // set by cancelQr while takeQr awaits
+  const sleep = d.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const now = d.now ?? Date.now;
 
   const snapshot = (): TenderState => ({
     phase,
@@ -73,10 +108,69 @@ export function createTenderSession(d: TenderDeps) {
       ? { needsSave: true }
       : {}),
     ...(cardBlocked ? { cardBlocked } : {}),
+    ...(qr === undefined ? {} : { qr }),
+    ...(qrBlocked ? { qrBlocked } : {}),
   });
   const emit = () => {
     d.onChange(snapshot());
   };
+
+  /** Ends the QR prompt without a tender. */
+  function qrBack(tone: "danger" | "info", text: string): void {
+    phase = "tendering";
+    qr = undefined;
+    message = { tone, text };
+    emit();
+  }
+
+  /** The gateway has an answer for the intent: add the tender, refuse it, or go back. */
+  async function qrSettle(i: QrIntent, amount: number): Promise<void> {
+    if (i.state === "succeeded" && i.capturedMinor === amount) {
+      qr = undefined;
+      tenders = [
+        ...tenders,
+        { id: d.newId(), kind: "bank_transfer", amountMinor: amount, gateway: { intentId: i.id } },
+      ];
+      if (remaining(d.payableMinor, tenders) === 0) await finish();
+      else {
+        phase = "tendering";
+        emit();
+      }
+    } else if (i.state === "succeeded") {
+      // The server raises an unclaimed capture for the refund; the till never counts money it did not ask for.
+      qrBack(
+        "danger",
+        "The QR payment captured a different amount. Refund it from the payments page.",
+      );
+    } else if (i.state === "failed")
+      qrBack("info", "The QR payment failed. Try again or take another tender.");
+    else qrBack("info", "The QR payment was cancelled.");
+  }
+
+  /** Asks the gateway to cancel; its answer decides. No answer: block, since the customer may have paid. */
+  async function qrCancelNow(
+    port: QrPort,
+    id: string,
+    amount: number,
+    why?: string,
+  ): Promise<void> {
+    let i: QrIntent | undefined;
+    try {
+      i = await port.cancel(id);
+    } catch {
+      i = undefined;
+    }
+    if (i?.state === "succeeded" || i?.state === "failed") return qrSettle(i, amount);
+    if (i?.state === "canceled") {
+      qrBack("info", why ?? "The QR payment was cancelled.");
+      return;
+    }
+    qrBlocked = true;
+    qrBack(
+      "danger",
+      "Could not confirm the QR payment. Check the payments page before trying again.",
+    );
+  }
 
   async function finish(): Promise<void> {
     phase = "committing";
@@ -237,6 +331,77 @@ export function createTenderSession(d: TenderDeps) {
       }
     },
 
+    /** Shows a QR code for what is left (or `amountMinor` when splitting) and waits for the gateway to capture it. */
+    async takeQr(amountMinor?: number): Promise<void> {
+      if (phase !== "tendering" || d.qr === undefined || qrBlocked) return;
+      const left = remaining(d.payableMinor, tenders);
+      const amount = Math.min(Math.trunc(amountMinor ?? left), left);
+      if (amount <= 0) return;
+      if (!d.online()) {
+        message = { tone: "info", text: "QR payments need a connection. Take cash or card." };
+        emit();
+        return;
+      }
+      phase = "qr";
+      message = undefined;
+      qrCancel = false;
+      emit();
+      const id = d.newId();
+      let i: QrIntent | undefined;
+      // Same id on every try: the server replays the intent instead of opening a second one.
+      for (let n = 1; i === undefined; n++) {
+        try {
+          i = await d.qr.open({ id, amountMinor: amount, currency: d.currency });
+        } catch (e) {
+          if (!noAnswer(e) || n >= QR_OPEN_TRIES) {
+            const text = noAnswer(e)
+              ? "No connection to the payments service."
+              : e instanceof Error
+                ? e.message
+                : "QR payment failed.";
+            qrBack("info", text);
+            return;
+          }
+          await sleep(QR_POLL_MS);
+        }
+      }
+      if (i.qrPayload === null)
+        return qrCancelNow(
+          d.qr,
+          id,
+          amount,
+          "QR payments are unavailable right now. Take another tender.",
+        );
+      qr = { payload: i.qrPayload, amountMinor: amount };
+      emit();
+      const expires = Date.parse(i.expiresAt);
+      for (;;) {
+        if (qrCancelled()) return qrCancelNow(d.qr, id, amount);
+        if (now() >= expires)
+          return qrCancelNow(d.qr, id, amount, "The QR code expired. Try again.");
+        await sleep(QR_POLL_MS);
+        try {
+          i = await d.qr.get(id);
+        } catch {
+          continue; // a lost answer is not a failed payment
+        }
+        if (i.state === "succeeded" || i.state === "failed" || i.state === "canceled")
+          return qrSettle(i, amount);
+      }
+    },
+
+    /** The cashier gives up on the QR prompt; the gateway's cancel answer decides what happened. */
+    cancelQr(): void {
+      qrCancel = true;
+    },
+
+    /** The cashier checked the payment: QR payments are allowed again. */
+    clearQrBlock(): void {
+      qrBlocked = false;
+      message = undefined;
+      emit();
+    },
+
     /** The cashier checked the terminal: card payments are allowed again. */
     clearCardBlock(): void {
       cardBlocked = false;
@@ -256,11 +421,11 @@ export function createTenderSession(d: TenderDeps) {
       cancelRequested = true;
     },
 
-    /** Takes a cash tender back (before the sale is saved). Card tenders are approved money and are not removable here. */
+    /** Takes a cash tender back (before the sale is saved). Card and QR tenders are captured money: not removable here. */
     removeTender(id: string): void {
       if (phase !== "tendering") return;
       const t = tenders.find((x) => x.id === id);
-      if (t === undefined || t.kind === "card") return;
+      if (t === undefined || t.kind === "card" || t.gateway !== undefined) return;
       tenders = tenders.filter((x) => x.id !== id);
       emit();
     },

@@ -32,6 +32,7 @@ import {
 import { sessionSlice, uiSlice } from "../state/slices.ts";
 import { applyTenantTheme } from "../ui/theme.ts";
 
+import type { QrIntent, QrPort } from "../features/tender/model/session.ts";
 import type {
   DeviceIdentity,
   DeviceVault,
@@ -241,6 +242,12 @@ export function createController(deps: ControllerDeps) {
     started = false;
   }
 
+  async function qrCall(method: "GET" | "POST", path: string, body?: unknown): Promise<QrIntent> {
+    if (signed === undefined) throw new Error("terminal is not enrolled");
+    const r = await signed<QrIntent>(method, path, body === undefined ? undefined : { body });
+    return r.body;
+  }
+
   return {
     clock,
     /** Reads the vault and decides where the app starts. */
@@ -416,6 +423,13 @@ export function createController(deps: ControllerDeps) {
           ? Promise.reject(new Error("terminal is not ready"))
           : completeOrder({ transaction: client.transaction.bind(client) }, input),
     },
+    /** QR tender: the till's terminal intents on the payments service. Online only; the session retries and polls. */
+    qr: {
+      open: (body: { id: string; amountMinor: number; currency: string }) =>
+        qrCall("POST", "/v1/payments/terminal/intents", body),
+      get: (id: string) => qrCall("GET", `/v1/payments/terminal/intents/${id}`),
+      cancel: (id: string) => qrCall("POST", `/v1/payments/terminal/intents/${id}/cancel`),
+    } satisfies QrPort,
     nudge: (): void => {
       client?.nudge();
     },

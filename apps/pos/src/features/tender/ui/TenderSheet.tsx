@@ -17,6 +17,8 @@ import { PointsPanel } from "../../loyalty/ui/PointsPanel.tsx";
 import { formatMinor } from "../../sell/model/view.ts";
 import { foreignCash, parseMajor, suggestedAmounts } from "../model/tender.ts";
 
+import { QrCode } from "./QrCode.tsx";
+
 import type { LoyaltyView } from "../../loyalty/model/loyalty.ts";
 import type { FxOption } from "../model/fx.ts";
 import type { TenderState } from "../model/session.ts";
@@ -47,6 +49,14 @@ export interface TenderSheetProps {
   readonly onReprint: () => void;
   readonly onRetrySave: () => void;
   readonly onClearCardBlock: () => void;
+  /** Set only when QR payments are possible (gateway configured, till online): shows the QR action. */
+  readonly qr?:
+    | {
+        readonly onPay: () => void;
+        readonly onCancel: () => void;
+        readonly onClearBlock: () => void;
+      }
+    | undefined;
   readonly onClose: () => void;
   readonly onNewSale: () => void;
   /** Set only when a customer is attached and loyalty is enabled: shows the Points action. */
@@ -62,6 +72,7 @@ export interface TenderSheetProps {
 const KIND = {
   cash: "Cash",
   card: "Card",
+  bank_transfer: "QR",
   voucher: "Voucher",
   store_credit: "Store credit",
   loyalty: "Points",
@@ -157,8 +168,9 @@ export function TenderSheet(p: TenderSheetProps) {
   }
 
   const busy = state.phase !== "tendering";
-  // Escape, back and the backdrop must not abandon a card prompt, a save in progress or an approved card payment.
-  const canClose = state.phase === "tendering" && !state.tenders.some((t) => t.kind === "card");
+  // Escape, back and the backdrop must not abandon a card or QR prompt, a save in progress or captured money.
+  const captured = state.tenders.some((t) => t.kind === "card" || t.gateway !== undefined);
+  const canClose = state.phase === "tendering" && !captured;
   const close = canClose ? p.onClose : () => undefined;
   return (
     <Sheet visible={p.visible} title="Payment" onClose={close} testID="tender-sheet">
@@ -187,7 +199,31 @@ export function TenderSheet(p: TenderSheetProps) {
           </View>
         )}
 
-        {state.phase === "card" ? (
+        {state.phase === "qr" ? (
+          <View style={s.done}>
+            {state.qr === undefined ? (
+              <Badge tone="info" label="Getting the QR code" />
+            ) : (
+              <>
+                <QrCode
+                  value={state.qr.payload}
+                  size={240}
+                  label={`QR code to pay ${formatMinor(state.qr.amountMinor, p.currency, p.locale)}`}
+                />
+                <Text variant="title" numeric testID="tender-qr-amount">
+                  {formatMinor(state.qr.amountMinor, p.currency, p.locale)}
+                </Text>
+                <Badge tone="info" label="Waiting for the customer to pay" />
+              </>
+            )}
+            <Button
+              label="Cancel QR"
+              variant="secondary"
+              onPress={p.qr?.onCancel ?? (() => undefined)}
+              testID="tender-cancel-qr"
+            />
+          </View>
+        ) : state.phase === "card" ? (
           <View style={s.done}>
             <Badge
               tone="info"
@@ -325,6 +361,25 @@ export function TenderSheet(p: TenderSheetProps) {
                 testID="tender-clear-block"
               />
             ) : null}
+            {state.qrBlocked === true && p.qr !== undefined ? (
+              <Button
+                label="I checked the QR payment"
+                variant="secondary"
+                onPress={p.qr.onClearBlock}
+                fullWidth
+                testID="tender-clear-qr-block"
+              />
+            ) : null}
+            {p.qr !== undefined && state.qrBlocked !== true ? (
+              <Button
+                label="Pay by QR"
+                variant="secondary"
+                onPress={p.qr.onPay}
+                disabled={busy || state.needsSave === true}
+                fullWidth
+                testID="tender-qr"
+              />
+            ) : null}
             {p.cardAvailable && state.cardBlocked !== true ? (
               <Button
                 label="Pay by card"
@@ -354,7 +409,7 @@ export function TenderSheet(p: TenderSheetProps) {
                       : KIND[t.kind]
                 }
                 trailing={<MoneyText value={money_(t.amountMinor)} locale={p.locale} size="sm" />}
-                {...(t.kind === "card"
+                {...(t.kind === "card" || t.gateway !== undefined
                   ? {}
                   : {
                       onPress: () => {
@@ -372,8 +427,9 @@ export function TenderSheet(p: TenderSheetProps) {
           fullWidth
           disabled={
             state.phase === "card" ||
+            state.phase === "qr" ||
             state.phase === "committing" ||
-            state.tenders.some((t) => t.kind === "card")
+            captured
           }
         />
       </ScrollView>

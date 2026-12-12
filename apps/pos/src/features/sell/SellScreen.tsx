@@ -297,6 +297,7 @@ export function SellScreen({
           adapter: devices.adapter,
           online: browserOnline,
           newId: uuidv7,
+          qr: controller.qr,
           commit: (tenders, id) =>
             commitSale(
               {
@@ -585,6 +586,17 @@ export function SellScreen({
           }}
           onClearCardBlock={() => {
             tender.session.clearCardBlock();
+          }}
+          qr={{
+            onPay: () => {
+              tender.session.takeQr().catch(reportError);
+            },
+            onCancel: () => {
+              tender.session.cancelQr();
+            },
+            onClearBlock: () => {
+              tender.session.clearQrBlock();
+            },
           }}
           onReprint={() => {
             tender.session.reprint().catch(reportError);

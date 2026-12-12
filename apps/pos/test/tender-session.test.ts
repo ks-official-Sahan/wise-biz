@@ -1,10 +1,11 @@
 import { createMockAdapter } from "@wise-biz/payments-adapters";
+import { TransportError } from "@wise-biz/sync";
 import { describe, expect, it } from "vitest";
 
 import { createTenderSession } from "../src/features/tender/model/session.ts";
 
 import type { CommittedSale } from "../src/features/tender/model/commit.ts";
-import type { TenderState } from "../src/features/tender/model/session.ts";
+import type { QrIntent, QrPort, TenderState } from "../src/features/tender/model/session.ts";
 import type { TenderEntry } from "../src/features/tender/model/tender.ts";
 import type { MockScenario } from "@wise-biz/payments-adapters";
 
@@ -18,6 +19,7 @@ function setup(
     commitFails?: boolean;
     printFails?: boolean;
     noPrinter?: boolean;
+    qr?: QrPort;
   } = {},
 ) {
   let t = 1_000;
@@ -54,6 +56,7 @@ function setup(
             return Promise.resolve();
           },
     onChange: (s) => states.push(s),
+    ...(over.qr === undefined ? {} : { qr: over.qr }),
     ...clock,
   });
   return { session, committed, printed, states };
@@ -275,5 +278,186 @@ describe("loyalty", () => {
       { id: "t1", kind: "loyalty", amountMinor: 1000 },
       { id: "t2", kind: "cash", amountMinor: 985, receivedMinor: 985 },
     ]);
+  });
+});
+
+/** A gateway QR intent as the server answers it. The clock starts at 1_000 ms, so it expires 120 s in. */
+const intent = (over: Partial<QrIntent> = {}): QrIntent => ({
+  id: "t1",
+  state: "pending",
+  amountMinor: 1985,
+  capturedMinor: 0,
+  qrPayload: "upi://pay?tr=t1",
+  expiresAt: new Date(121_000).toISOString(),
+  ...over,
+});
+
+const netDown = () => new TransportError("offline", { status: 0 });
+
+/** Answers come from queues; each answer is a value, an error to throw, or a function run at call time. */
+type Answer = QrIntent | Error | (() => QrIntent | Error);
+function fakeQr(a: { open?: Answer[]; get?: Answer[]; cancel?: Answer[] }) {
+  const calls = { open: [] as unknown[], get: [] as string[], cancel: [] as string[] };
+  const next = (q: Answer[] | undefined, fallback: Answer): Promise<QrIntent> => {
+    const raw = (q !== undefined && q.length > 1 ? q.shift() : q?.[0]) ?? fallback;
+    const v = typeof raw === "function" ? raw() : raw;
+    return v instanceof Error ? Promise.reject(v) : Promise.resolve(v);
+  };
+  const port: QrPort = {
+    open: (b) => {
+      calls.open.push(b);
+      return next(a.open, intent());
+    },
+    get: (id) => {
+      calls.get.push(id);
+      return next(a.get, intent());
+    },
+    cancel: (id) => {
+      calls.cancel.push(id);
+      return next(a.cancel, intent({ state: "canceled" }));
+    },
+  };
+  return { port, calls };
+}
+
+describe("qr", () => {
+  it("adds a bank transfer tender tied to the intent once the capture matches, then finishes", async () => {
+    const { port, calls } = fakeQr({
+      get: [intent(), intent({ state: "succeeded", capturedMinor: 1985 })],
+    });
+    const { session, committed, states } = setup(undefined, { qr: port });
+    await session.takeQr();
+    expect(calls.open).toEqual([{ id: "t1", amountMinor: 1985, currency: "USD" }]);
+    expect(states.some((s) => s.phase === "qr" && s.qr?.payload === "upi://pay?tr=t1")).toBe(true);
+    expect(session.state().phase).toBe("done");
+    expect(committed[0]).toEqual([
+      { id: "t2", kind: "bank_transfer", amountMinor: 1985, gateway: { intentId: "t1" } },
+    ]);
+  });
+
+  it("retries opening with the same intent id when the network drops, so the server replays it", async () => {
+    const { port, calls } = fakeQr({
+      open: [netDown(), intent()],
+      get: [intent({ state: "succeeded", capturedMinor: 1985 })],
+    });
+    const { session } = setup(undefined, { qr: port });
+    await session.takeQr();
+    expect(calls.open.map((b) => (b as { id: string }).id)).toEqual(["t1", "t1"]);
+    expect(session.state().phase).toBe("done");
+  });
+
+  it("gives up without a tender when the server refuses the intent", async () => {
+    const { port, calls } = fakeQr({
+      open: [new TransportError("payments are not configured", { status: 409 })],
+    });
+    const { session } = setup(undefined, { qr: port });
+    await session.takeQr();
+    expect(calls.open).toHaveLength(1);
+    expect(session.state()).toMatchObject({ phase: "tendering", tenders: [] });
+    expect(session.state().message?.text).toMatch(/not configured/);
+  });
+
+  it("keeps polling through a failed poll: a lost answer is not a failed payment", async () => {
+    const { port } = fakeQr({
+      get: [netDown(), intent({ state: "succeeded", capturedMinor: 1985 })],
+    });
+    const { session } = setup(undefined, { qr: port });
+    await session.takeQr();
+    expect(session.state().phase).toBe("done");
+  });
+
+  it("goes back to tendering with nothing added when the payment fails", async () => {
+    const { port } = fakeQr({ get: [intent({ state: "failed" })] });
+    const { session, committed } = setup(undefined, { qr: port });
+    await session.takeQr();
+    expect(session.state()).toMatchObject({ phase: "tendering", tenders: [] });
+    expect(session.state().message?.tone).toBe("info");
+    expect(committed).toEqual([]);
+  });
+
+  it("takes the cancel answer as the truth: a capture that won the race is kept", async () => {
+    const holder: { cancel?: () => void } = {};
+    const { port, calls } = fakeQr({
+      get: [
+        () => {
+          holder.cancel?.();
+          return intent();
+        },
+      ],
+      cancel: [intent({ state: "succeeded", capturedMinor: 1985 })],
+    });
+    const { session } = setup(undefined, { qr: port });
+    holder.cancel = () => {
+      session.cancelQr();
+    };
+    await session.takeQr();
+    expect(calls.cancel).toEqual(["t1"]);
+    expect(session.state().phase).toBe("done");
+  });
+
+  it("blocks new QR attempts when the cancel cannot be confirmed, until the cashier checks", async () => {
+    const holder: { cancel?: () => void } = {};
+    const { port, calls } = fakeQr({
+      get: [
+        () => {
+          holder.cancel?.();
+          return intent();
+        },
+      ],
+      cancel: [netDown()],
+    });
+    const { session } = setup(undefined, { qr: port });
+    holder.cancel = () => {
+      session.cancelQr();
+    };
+    await session.takeQr();
+    expect(session.state()).toMatchObject({ phase: "tendering", tenders: [], qrBlocked: true });
+    expect(session.state().message?.tone).toBe("danger");
+    await session.takeQr();
+    expect(calls.open).toHaveLength(1);
+    session.clearQrBlock();
+    expect(session.state().qrBlocked).toBeUndefined();
+  });
+
+  it("refuses a capture that does not match the amount asked", async () => {
+    const { port } = fakeQr({ get: [intent({ state: "succeeded", capturedMinor: 1000 })] });
+    const { session, committed } = setup(undefined, { qr: port });
+    await session.takeQr();
+    expect(session.state()).toMatchObject({ phase: "tendering", tenders: [] });
+    expect(session.state().message?.tone).toBe("danger");
+    expect(committed).toEqual([]);
+  });
+
+  it("cancels the intent when it expires unpaid", async () => {
+    const { port, calls } = fakeQr({});
+    const { session } = setup(undefined, { qr: port });
+    await session.takeQr();
+    expect(calls.cancel).toEqual(["t1"]);
+    expect(session.state()).toMatchObject({ phase: "tendering", tenders: [] });
+    expect(session.state().message?.text).toMatch(/expired/);
+  });
+
+  it("cancels at once when the server has no QR code to show", async () => {
+    const { port, calls } = fakeQr({ open: [intent({ qrPayload: null })] });
+    const { session } = setup(undefined, { qr: port });
+    await session.takeQr();
+    expect(calls.get).toEqual([]);
+    expect(calls.cancel).toEqual(["t1"]);
+    expect(session.state()).toMatchObject({ phase: "tendering", tenders: [] });
+  });
+
+  it("does not let a QR tender be removed, and does nothing offline or without a port", async () => {
+    const { port } = fakeQr({ get: [intent({ state: "succeeded", capturedMinor: 500 })] });
+    const { session } = setup(undefined, { qr: port });
+    await session.takeQr(500);
+    expect(session.state().tenders).toHaveLength(1);
+    session.removeTender("t2");
+    expect(session.state().tenders).toHaveLength(1);
+    const off = setup(undefined, { qr: fakeQr({}).port, online: false });
+    await off.session.takeQr();
+    expect(off.session.state().message?.text).toMatch(/connection/);
+    const none = setup(undefined);
+    await none.session.takeQr();
+    expect(none.session.state().phase).toBe("tendering");
   });
 });

@@ -23,6 +23,7 @@ export interface StoreInfo {
 const LABEL: Record<TenderEntry["kind"], string> = {
   cash: "Cash",
   card: "Card",
+  bank_transfer: "QR",
   voucher: "Voucher",
   store_credit: "Store credit",
   loyalty: "Points",

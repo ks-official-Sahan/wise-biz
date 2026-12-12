@@ -2,7 +2,7 @@
 
 import { convert, money } from "@wise-biz/money";
 
-export type TenderKind = "cash" | "card" | "voucher" | "store_credit" | "loyalty";
+export type TenderKind = "cash" | "card" | "bank_transfer" | "voucher" | "store_credit" | "loyalty";
 
 export interface TenderEntry {
   readonly id: string;
@@ -24,6 +24,8 @@ export interface TenderEntry {
    * it. The tender's own amountMinor + changeMinor is that amount converted.
    */
   readonly foreign?: ForeignCash;
+  /** A QR (bank transfer) payment captured by the gateway: the server claims this intent for the sale. */
+  readonly gateway?: { readonly intentId: string };
 }
 
 export interface ForeignCash {
