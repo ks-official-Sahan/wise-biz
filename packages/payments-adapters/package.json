@@ -7,7 +7,9 @@
     "runtime": "universal"
   },
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./gateway": "./src/gateway.ts",
+    "./simulator": "./src/simulator/index.ts"
   },
   "scripts": {
     "lint": "eslint . --max-warnings 0",

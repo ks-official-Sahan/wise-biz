@@ -3,6 +3,7 @@ import {
   chainerEnv,
   consoleEnv,
   customerEnv,
+  paymentsEnv,
   databaseEnv,
   demoSeedEnv,
   httpEnv,
@@ -45,6 +46,7 @@ export const ALL_ENV_FRAGMENTS = {
   webauthn: webauthnEnv,
   storefront: storefrontEnv,
   shopper: shopperEnv,
+  payments: paymentsEnv,
   demoSeed: demoSeedEnv,
 } as const satisfies Record<string, EnvShape>;
 

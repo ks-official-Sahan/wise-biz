@@ -114,6 +114,13 @@ export function assertProductionEnv(source: EnvSource = process.env): void {
       problems.set(key, "dev database password is not allowed in production");
     }
   }
+  if (env.PAYMENTS_SIMULATOR_SECRET !== undefined) {
+    // ADR 0032: the sandbox gateway approves any payment on request; it must never run against real money.
+    problems.set(
+      "PAYMENTS_SIMULATOR_SECRET",
+      "the payments simulator is not allowed in production",
+    );
+  }
   if (env.DEMO_PASSWORD !== undefined) {
     problems.set("DEMO_PASSWORD", "demo seed password is not allowed in production");
   }

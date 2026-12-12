@@ -156,6 +156,19 @@ export const webauthnEnv = {
     .default("localhost"),
 };
 
+/**
+ * Payments sandbox gateway (ADR 0032): set it to mount the simulator and sign its webhooks. Unset = no gateway.
+ * Refused in production. Never log it.
+ */
+export const paymentsEnv = {
+  PAYMENTS_SIMULATOR_SECRET: z.string().min(32).optional(),
+  /**
+   * Public base URL of the API that hosts the simulator, e.g. http://localhost:3001. The API builds hosted-page links
+   * from it; workers call the simulator through it (its state lives in the API process). Both need it with the secret.
+   */
+  PAYMENTS_SIMULATOR_API_URL: z.url().optional(),
+};
+
 /** Dev seed password (scripts/seed-demo.ts). Refused in production. */
 export const demoSeedEnv = {
   DEMO_PASSWORD: z.string().min(12).optional(),

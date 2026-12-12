@@ -131,6 +131,21 @@ describe("assertProductionEnv", () => {
     }
   });
 
+  it("refuses the payments simulator in production and never echoes its secret", () => {
+    const secret = "sim-secret-for-dev-only-0123456789abcdef";
+    expect(() => {
+      assertProductionEnv({ ...ok, PAYMENTS_SIMULATOR_SECRET: secret });
+    }).toThrow(/PAYMENTS_SIMULATOR_SECRET/);
+    expect(() => {
+      assertProductionEnv(ok);
+    }).not.toThrow();
+    try {
+      assertProductionEnv({ ...ok, PAYMENTS_SIMULATOR_SECRET: secret });
+    } catch (error) {
+      expect(String(error)).not.toContain(secret);
+    }
+  });
+
   it("holds the PIN pepper to the same bar as a secret: not short, not the .env.example placeholder", () => {
     const placeholder = "dev-only-change-me-pin-pepper-0123456789ab";
     expect(() => {
