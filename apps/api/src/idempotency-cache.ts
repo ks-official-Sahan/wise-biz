@@ -67,6 +67,7 @@ export function redisIdempotencyCache(
       ? undefined
       : createHmac("sha256", opts.macKey).update(MAC_LABEL).digest();
   let errors = 0;
+  let forged = 0;
   const fail = (op: string, err: unknown): void => {
     errors += 1;
     try {
@@ -96,10 +97,18 @@ export function redisIdempotencyCache(
         ) {
           return value;
         }
+        forged += 1;
         try {
           opts.onMetric?.("idempotency_cache_forged", 1, {});
         } catch {
           // a metrics sink must never fail a request
+        }
+        // Someone wrote to Redis without the key: a security signal. First, then every 100th (never the key or value).
+        if (forged === 1 || forged % 100 === 0) {
+          logger.warn(
+            { forged },
+            "idempotency cache value failed its signature; treated as a miss",
+          );
         }
         return null;
       } catch (err) {

@@ -242,10 +242,15 @@ describe("redisIdempotencyCache", () => {
         1000,
       );
       forged.length = 0;
+      const warn = vi.fn();
+      const watched = redisIdempotencyCache(kv, { warn } as never, opts);
       for (const k of ["bare", "tampered", "moved", "other"]) {
-        expect(await cache.get(`idem:t:${k}`)).toBeNull();
+        expect(await watched.get(`idem:t:${k}`)).toBeNull();
       }
       expect(forged).toEqual(Array(4).fill("idempotency_cache_forged"));
+      // Logged once, then every 100th: a forged entry is a security signal, but must not flood the log.
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(warn.mock.calls[0])).not.toContain("payload");
       expect(await cache.get("idem:t:a")).toBe("payload-a");
     });
 
