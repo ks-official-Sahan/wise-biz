@@ -699,3 +699,23 @@ export async function currentFxRates(tx: TxHandle, tenantId: string, now: Date) 
   );
   return r.rows.map(toFx);
 }
+
+/**
+ * For each {base, quote, rate} a terminal used offline: was it a recorded rate for that pair, in force at or before
+ * `at`? Equality is numeric ("301.25" = "301.2500000000"). One query over the pair index.
+ */
+export async function knownFxRates(
+  tx: TxHandle,
+  tenantId: string,
+  rates: readonly { base: string; quote: string; rate: string }[],
+  at: Date,
+): Promise<boolean[]> {
+  if (rates.length === 0) return [];
+  const r = await tx.query<{ known: boolean }>(
+    `select exists (select 1 from pricing.fx_rates f where f.tenant_id = $1 and f.base = q.base and f.quote = q.quote
+         and f.valid_from <= $5 and f.rate = q.rate) as known
+     from unnest($2::text[], $3::text[], $4::numeric[]) with ordinality as q(base, quote, rate, n) order by q.n`,
+    [tenantId, rates.map((x) => x.base), rates.map((x) => x.quote), rates.map((x) => x.rate), at],
+  );
+  return r.rows.map((x) => x.known);
+}

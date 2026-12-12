@@ -51,7 +51,12 @@ const TenderSchema = z
     /** Cash handed over and change returned; for the drawer count. */
     receivedMinor: minor.optional(),
     changeMinor: minor.optional(),
-    /** Foreign-currency tender (data-model.md, Multi-currency). */
+    /**
+     * Foreign cash (data-model.md, Multi-currency): `amountMinor` of `currency` handed over, at `fxRate` sale-currency
+     * units per one foreign unit (the pricing.fx_rates row with base = `currency`, quote = the sale currency). Converted
+     * with @wise-biz/money `convert`, it equals `amountMinor + changeMinor` of the tender; change is paid in the sale
+     * currency.
+     */
     foreign: z
       .object({ currency, amountMinor: minor, fxRate: z.string().regex(/^\d{1,10}(\.\d{1,10})?$/) })
       .optional(),
@@ -74,6 +79,10 @@ const TenderSchema = z
   .refine((t) => t.kind !== "card" || t.card !== undefined, {
     path: ["card"],
     message: "required for card",
+  })
+  .refine((t) => t.foreign === undefined || t.kind === "cash", {
+    path: ["foreign"],
+    message: "only on a cash tender",
   })
   .refine(
     (t) =>

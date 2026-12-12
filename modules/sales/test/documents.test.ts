@@ -70,6 +70,7 @@ const ports: SalesPorts = {
         payableMinor: 1000,
         lines: [{ lineDiscounts: [], cartDiscounts: [] }],
       }),
+    knownFxRates: (_tx, _t, rates) => Promise.resolve(rates.map(() => true)),
   },
   tenancy: {
     operators: (_tx, _t, ids) =>
@@ -155,7 +156,14 @@ async function till(openingFloatMinor = 5000): Promise<Till> {
 const VARIANT = uuidv7();
 async function sell(
   k: Till,
-  over: { completedAt?: string; qty?: string; tenderKind?: string; gatewayIntentId?: string } = {},
+  over: {
+    completedAt?: string;
+    qty?: string;
+    tenderKind?: string;
+    gatewayIntentId?: string;
+    /** Foreign cash for the whole total at 1.1 sale units per foreign unit (change in the sale currency). */
+    eur?: boolean;
+  } = {},
   salePorts: SalesPorts = ports,
 ) {
   const qty = over.qty ?? "2";
@@ -192,6 +200,12 @@ async function sell(
         kind: over.tenderKind ?? "cash",
         amountMinor: total,
         ...(over.tenderKind === "card" ? { card: { provider: "acme", last4: "4242" } } : {}),
+        ...(over.eur === true
+          ? {
+              changeMinor: total / 10,
+              foreign: { currency: "EUR", amountMinor: total, fxRate: "1.1" },
+            }
+          : {}),
         ...(over.gatewayIntentId === undefined
           ? {}
           : { gateway: { intentId: over.gatewayIntentId } }),
@@ -651,6 +665,7 @@ describe("CloseShift", () => {
         returns: { totalMinor: number };
         tenders: unknown[];
         cash: Record<string, number>;
+        foreignCash: unknown[];
       };
     }>(
       `select expected_cash_minor::text as expected, counted_cash_minor::text as counted,
@@ -671,7 +686,41 @@ describe("CloseShift", () => {
       { kind: "card", salesMinor: 1000, refundsMinor: 0 },
       { kind: "cash", salesMinor: 3000, refundsMinor: 1500 },
     ]);
+    expect(z?.foreignCash).toEqual([]);
     expect((await tx((x) => closeShift(x, ports, k.t, close))).replayed).toBe(true);
+  });
+
+  it("counts foreign cash apart: the base drawer only pays its change, and a void takes that back", async () => {
+    const k = await till(5000);
+    await sell(k); // base cash 1000
+    await sell(k, { eur: true }); // EUR 1000 in, USD 100 change out
+    const gone = await sell(k, { eur: true });
+    await tx((x) => voidSale(x, ports, k.t, voidCmd(k, gone.id))); // EUR 1000 back, USD 100 back in
+    const close = CloseShiftSchema.parse({
+      id: k.shiftId,
+      operatorId: CASHIER,
+      closedAt: iso(),
+      countedCashMinor: 5900,
+      meta: meta(k.t),
+    });
+    await tx((x) => closeShift(x, ports, k.t, close));
+    const row = await admin.query<{
+      expected: string;
+      z: { cash: Record<string, number>; foreignCash: unknown[] };
+    }>(
+      "select expected_cash_minor::text as expected, z_report as z from sales.shifts where id = $1",
+      [k.shiftId],
+    );
+    // 5000 + 1000 - 100 - 100 + 100
+    expect(row.rows[0]?.expected).toBe("5900");
+    expect(row.rows[0]?.z.cash).toMatchObject({
+      salesMinor: 800,
+      voidedMinor: -100,
+      overShortMinor: 0,
+    });
+    expect(row.rows[0]?.z.foreignCash).toEqual([
+      { currency: "EUR", salesMinor: 2000, voidedMinor: 1000 },
+    ]);
   });
 
   it("no document joins a closed shift, and a sale racing the close is either in the report or refused", async () => {

@@ -160,6 +160,10 @@ export const ZReport = z.object({
     countedMinor: int,
     overShortMinor: int,
   }),
+  /** Foreign cash counted apart, in its own minor units (P2-08c). Absent on reports frozen before it. */
+  foreignCash: z
+    .array(z.object({ currency: z.string(), salesMinor: int, voidedMinor: int }))
+    .default([]),
   drawerOpens: int,
 });
 export type ZReport = z.output<typeof ZReport>;

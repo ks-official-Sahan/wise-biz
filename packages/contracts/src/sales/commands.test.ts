@@ -124,6 +124,22 @@ describe("gateway (QR) tender", () => {
   });
 });
 
+describe("foreign cash tender", () => {
+  const eur = { id: id(7), kind: "cash", amountMinor: 1000, changeMinor: 100 };
+  const foreign = { currency: "EUR", amountMinor: 1000, fxRate: "1.1" };
+  it("accepts foreign cash with a decimal rate", () => {
+    expect(
+      CompleteSaleSchema.parse({ ...sale, tenders: [{ ...eur, foreign }] }).tenders[0]?.foreign,
+    ).toEqual(foreign);
+  });
+  it.each([
+    ["on a card tender", { ...eur, kind: "card", card: { provider: "acme" }, foreign }],
+    ["with a float rate", { ...eur, foreign: { ...foreign, fxRate: "1e3" } }],
+  ])("rejects foreign currency %s", (_name, t) => {
+    expect(CompleteSaleSchema.safeParse({ ...sale, tenders: [t] }).success).toBe(false);
+  });
+});
+
 describe("CompleteReturn", () => {
   const ret = {
     id: id(10),

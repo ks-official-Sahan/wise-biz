@@ -1,5 +1,5 @@
 import { batchSalePrices, recordMovements, selectBatchesFefo } from "@wise-biz/module-inventory";
-import { quote } from "@wise-biz/module-pricing";
+import { knownFxRates, quote } from "@wise-biz/module-pricing";
 
 import type { OperatorFacts, SalesPorts } from "@wise-biz/module-sales";
 
@@ -25,6 +25,7 @@ export const salesPorts: SalesPorts = {
         at,
         batchSalePrices,
       ),
+    knownFxRates,
   },
   tenancy: {
     // One indexed query for all operators: membership status plus unconditional grants (a conditional grant, e.g. a

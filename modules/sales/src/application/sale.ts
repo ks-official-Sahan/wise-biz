@@ -1,4 +1,5 @@
 import { DomainError } from "@wise-biz/errors";
+import { convert, money } from "@wise-biz/money";
 
 import { SaleCompletedV1 } from "../events.ts";
 import { DEFAULT_OPTIONS } from "../ports.ts";
@@ -67,6 +68,38 @@ async function alreadyRecorded(tx: TxHandle, tenantId: string, saleId: string): 
  * sale is rejected. Any other difference (an older snapshot, a promotion that ended since, a cart the server can no
  * longer price) is accepted and flagged `stale_price`: the customer already paid what the device showed.
  */
+/**
+ * Foreign cash converts to what it settled (applied + change) and uses a rate the tenant recorded. A terminal works
+ * offline with the rates it synced, so a miss is flagged for review, never refused: the shopper has left.
+ */
+async function fxCheck(tx: TxHandle, ports: SalesPorts, t: TerminalContext, cmd: CompleteSale) {
+  const foreign = cmd.tenders.flatMap((x) =>
+    x.foreign === undefined ? [] : [{ ...x, foreign: x.foreign }],
+  );
+  if (foreign.length === 0) return [];
+  const flags: string[] = [];
+  const known = await ports.pricing.knownFxRates(
+    tx,
+    t.tenantId,
+    foreign.map((x) => ({ base: x.foreign.currency, quote: cmd.currency, rate: x.foreign.fxRate })),
+    new Date(cmd.completedAt),
+  );
+  if (known.includes(false)) flags.push("fx_rate_unknown");
+  const settles = (x: (typeof foreign)[number]) => {
+    try {
+      const m = money(x.foreign.amountMinor, x.foreign.currency);
+      return (
+        convert(m, cmd.currency, x.foreign.fxRate).minor === x.amountMinor + (x.changeMinor ?? 0)
+      );
+    } catch {
+      return false; // a currency code the money package does not know
+    }
+  };
+  if (foreign.some((x) => x.foreign.currency === cmd.currency || !settles(x)))
+    flags.push("fx_tender_mismatch");
+  return flags;
+}
+
 async function priceCheck(
   tx: TxHandle,
   ports: SalesPorts,
@@ -269,6 +302,7 @@ export async function completeSale(
       }));
     if (!claimed) flags.add("gateway_tender_unverified");
   }
+  for (const f of await fxCheck(tx, ports, t, cmd)) flags.add(f);
   const flagList = [...flags].sort();
 
   return pgErrors(async () => {

@@ -6934,6 +6934,25 @@
               "drawerOpens": {
                 "type": "integer"
               },
+              "foreignCash": {
+                "default": [],
+                "items": {
+                  "properties": {
+                    "currency": {
+                      "type": "string"
+                    },
+                    "salesMinor": {
+                      "type": "integer"
+                    },
+                    "voidedMinor": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": ["currency", "salesMinor", "voidedMinor"],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "returns": {
                 "properties": {
                   "count": {
@@ -19419,6 +19438,25 @@
                     },
                     "drawerOpens": {
                       "type": "integer"
+                    },
+                    "foreignCash": {
+                      "default": [],
+                      "items": {
+                        "properties": {
+                          "currency": {
+                            "type": "string"
+                          },
+                          "salesMinor": {
+                            "type": "integer"
+                          },
+                          "voidedMinor": {
+                            "type": "integer"
+                          }
+                        },
+                        "required": ["currency", "salesMinor", "voidedMinor"],
+                        "type": "object"
+                      },
+                      "type": "array"
                     },
                     "returns": {
                       "properties": {

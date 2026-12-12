@@ -10,7 +10,7 @@ import { createCatalog, matrixFromRows } from "@wise-biz/policy";
 import { testDatabase } from "@wise-biz/testing/containers";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { createPricingFactsConsumer, createPricingModule } from "../src/index.ts";
+import { createPricingFactsConsumer, createPricingModule, knownFxRates } from "../src/index.ts";
 
 import type { Quote } from "../src/index.ts";
 import type { AppEnv } from "@wise-biz/module-kit";
@@ -459,6 +459,26 @@ describe("fees and fx", () => {
       422,
     );
     expect((await outbox("pricing.fx_rate.recorded"))[0]).toMatchObject({ rate: "300.5" });
+  });
+
+  it("knows a rate a terminal used: same pair, numerically equal, in force by then", async () => {
+    const at = new Date("2026-10-15T00:00:00Z");
+    const known = await withTenantTx(pool, { tenantId, requestId: "fx" }, (tx) =>
+      knownFxRates(
+        tx,
+        tenantId,
+        [
+          { base: "USD", quote: "LKR", rate: "300.50" },
+          { base: "USD", quote: "LKR", rate: "301.25" },
+          { base: "USD", quote: "LKR", rate: "999" },
+          { base: "LKR", quote: "USD", rate: "300.5" },
+          { base: "USD", quote: "LKR", rate: "300.4" },
+        ],
+        at,
+      ),
+    );
+    // 301.25 took effect on 29 Oct (after `at`), 999 is future-dated, and the reverse pair is another rate.
+    expect(known).toEqual([true, false, false, false, false]);
   });
 });
 

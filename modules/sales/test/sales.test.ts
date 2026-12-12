@@ -52,7 +52,14 @@ const quoteOf = (payableMinor: number, opts: { version?: number; promos?: string
 });
 const ports: SalesPorts = {
   inventory: { recordMovements, batches: batchSalePrices, selectBatchesFefo },
-  pricing: { quote: (_tx, _tenant, input) => Promise.resolve(serverQuote(input)) },
+  pricing: {
+    quote: (_tx, _tenant, input) => Promise.resolve(serverQuote(input)),
+    // The one recorded rate: 1 EUR = 1.1 USD.
+    knownFxRates: (_tx, _tenant, rates) =>
+      Promise.resolve(
+        rates.map((r) => r.base === "EUR" && r.quote === "USD" && Number(r.rate) === 1.1),
+      ),
+  },
   tenancy: {
     operators: (_tx, _tenant, ids) =>
       Promise.resolve(
@@ -381,6 +388,44 @@ describe("CompleteSale", () => {
       await tx((x) => completeSale(x, ports, t, { ...base, lines: [line] }));
       expect(seen?.lines[0]).toMatchObject({ priceOverrideMinor: 500, qty: "2" });
     });
+  });
+
+  it("checks foreign cash against a recorded rate and its own arithmetic, and flags, never refuses", async () => {
+    const t = terminal();
+    const shiftId = await open(t);
+    // EUR 10.00 at 1.1 is USD 11.00: 10.00 applied, 1.00 change in USD.
+    const eur = (
+      foreign: { currency: string; amountMinor: number; fxRate: string },
+      changeMinor = 100,
+    ) =>
+      sale(t, shiftId, {
+        tenders: [{ id: uuidv7(), kind: "cash", amountMinor: 1000, changeMinor, foreign }],
+      });
+    const ok = eur({ currency: "EUR", amountMinor: 1000, fxRate: "1.10" });
+    expect((await tx((x) => completeSale(x, ports, t, ok))).body.flags).toEqual([]);
+    const row = await admin.query(
+      "select foreign_currency, foreign_amount_minor::text, fx_rate::text from sales.sale_tenders where sale_id = $1",
+      [ok.id],
+    );
+    expect(row.rows[0]).toEqual({
+      foreign_currency: "EUR",
+      foreign_amount_minor: "1000",
+      fx_rate: "1.1000000000",
+    });
+    for (const [cmd, flags] of [
+      [eur({ currency: "EUR", amountMinor: 1000, fxRate: "1.1" }, 150), ["fx_tender_mismatch"]],
+      [eur({ currency: "EUR", amountMinor: 1000, fxRate: "1.2" }, 200), ["fx_rate_unknown"]],
+      [
+        eur({ currency: "USD", amountMinor: 1100, fxRate: "1" }),
+        ["fx_rate_unknown", "fx_tender_mismatch"],
+      ],
+      [
+        eur({ currency: "XYZ", amountMinor: 1000, fxRate: "1.1" }),
+        ["fx_rate_unknown", "fx_tender_mismatch"],
+      ],
+    ] as const) {
+      expect((await tx((x) => completeSale(x, ports, t, cmd))).body.flags).toEqual(flags);
+    }
   });
 
   it("flags an inactive or unauthorized operator and a stale policy, never refuses", async () => {

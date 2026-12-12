@@ -38,8 +38,14 @@ interface Totals {
 }
 
 /**
- * Every figure of a shift, all index-backed by the shift id. Cash sales count the amount applied to the sale
- * (change is already out). A void in this shift hands the cash back from this drawer, even when the sale was rung in
+ * What a cash tender does to the base-currency drawer. Base cash: the amount applied (change is already out). Foreign
+ * cash goes to its own count, so the base drawer only pays its change out.
+ */
+const BASE_CASH =
+  "case when t.foreign_currency is null then t.amount_minor else -coalesce(t.change_minor, 0) end";
+
+/**
+ * Every figure of a shift, all index-backed by the shift id. Cash sales count the base drawer's take (BASE_CASH). A void in this shift hands the cash back from this drawer, even when the sale was rung in
  * an earlier shift.
  */
 async function shiftTotals(tx: TxHandle, tenantId: string, shiftId: string) {
@@ -54,10 +60,10 @@ async function shiftTotals(tx: TxHandle, tenantId: string, shiftId: string) {
           on s.tenant_id = v.tenant_id and s.id = v.sale_id where v.tenant_id = $1 and v.shift_id = $2) as voids_payable,
        (select count(*) from sales.returns where tenant_id = $1 and shift_id = $2) as returns_count,
        (select coalesce(sum(total_minor), 0) from sales.returns where tenant_id = $1 and shift_id = $2) as returns_total,
-       (select coalesce(sum(t.amount_minor), 0) from sales.sale_tenders t join sales.sales s
+       (select coalesce(sum(${BASE_CASH}), 0) from sales.sale_tenders t join sales.sales s
           on s.tenant_id = t.tenant_id and s.id = t.sale_id
           where t.tenant_id = $1 and s.shift_id = $2 and t.kind = 'cash') as cash_sales,
-       (select coalesce(sum(t.amount_minor), 0) from sales.voids v join sales.sale_tenders t
+       (select coalesce(sum(${BASE_CASH}), 0) from sales.voids v join sales.sale_tenders t
           on t.tenant_id = v.tenant_id and t.sale_id = v.sale_id
           where v.tenant_id = $1 and v.shift_id = $2 and t.kind = 'cash') as cash_voided,
        (select coalesce(sum(t.amount_minor), 0) from sales.return_tenders t join sales.returns r
@@ -88,7 +94,19 @@ async function shiftTotals(tx: TxHandle, tenantId: string, shiftId: string) {
      ) x group by kind order by kind`,
     [tenantId, shiftId],
   );
-  return { totals: one(r.rows), tenders: tenders.rows };
+  const foreign = await tx.query<{ currency: string; sales_minor: string; voided_minor: string }>(
+    `select currency, sum(sales_minor) as sales_minor, sum(voided_minor) as voided_minor from (
+       select t.foreign_currency as currency, t.foreign_amount_minor as sales_minor, 0 as voided_minor
+         from sales.sale_tenders t join sales.sales s on s.tenant_id = t.tenant_id and s.id = t.sale_id
+         where t.tenant_id = $1 and s.shift_id = $2 and t.kind = 'cash' and t.foreign_currency is not null
+       union all
+       select t.foreign_currency, 0, t.foreign_amount_minor from sales.voids v join sales.sale_tenders t
+         on t.tenant_id = v.tenant_id and t.sale_id = v.sale_id
+         where v.tenant_id = $1 and v.shift_id = $2 and t.kind = 'cash' and t.foreign_currency is not null
+     ) x group by currency order by currency`,
+    [tenantId, shiftId],
+  );
+  return { totals: one(r.rows), tenders: tenders.rows, foreign: foreign.rows };
 }
 
 /**
@@ -115,7 +133,7 @@ export async function closeShift(
   }
   const shift = await lockOpenShift(tx, t, cmd.id, "update");
   const flags = (await operatorFlags(tx, ports.tenancy, t, cmd.operatorId, "sales:shift")).sort();
-  const { totals: x, tenders } = await shiftTotals(tx, t.tenantId, cmd.id);
+  const { totals: x, tenders, foreign } = await shiftTotals(tx, t.tenantId, cmd.id);
   const n = Number;
   const opening = n(shift.opening_float_minor);
   const expected =
@@ -155,6 +173,11 @@ export async function closeShift(
       countedMinor: cmd.countedCashMinor,
       overShortMinor: overShort,
     },
+    foreignCash: foreign.map((r) => ({
+      currency: r.currency,
+      salesMinor: n(r.sales_minor),
+      voidedMinor: n(r.voided_minor),
+    })),
     drawerOpens: n(x.drawer_opens),
   };
   const closedAt = new Date(cmd.closedAt);

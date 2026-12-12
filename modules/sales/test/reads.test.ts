@@ -60,6 +60,7 @@ const ports: SalesPorts = {
         payableMinor: 1000,
         lines: [{ lineDiscounts: [], cartDiscounts: [] }],
       }),
+    knownFxRates: (_tx, _t, rates) => Promise.resolve(rates.map(() => true)),
   },
   tenancy: {
     operators: (_tx, _t, ids) =>

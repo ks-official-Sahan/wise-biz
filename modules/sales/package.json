@@ -21,6 +21,7 @@
     "@wise-biz/errors": "workspace:*",
     "@wise-biz/ids": "workspace:*",
     "@wise-biz/module-kit": "workspace:*",
+    "@wise-biz/money": "workspace:*",
     "@wise-biz/policy": "workspace:*",
     "hono": "4.13.13",
     "pg": "8.23.1",

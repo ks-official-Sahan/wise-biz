@@ -90,6 +90,13 @@ export interface QuoteResult {
 export interface PricingPort {
   /** Throws DomainError VALIDATION_FAILED (before any failing SQL) when the cart cannot be priced now. */
   quote(tx: TxHandle, tenantId: string, input: QuoteInput, at: Date): Promise<QuoteResult>;
+  /** Per rate, in order: was it recorded for that pair (base = foreign, quote = sale currency) and in force by `at`? */
+  knownFxRates(
+    tx: TxHandle,
+    tenantId: string,
+    rates: readonly { base: string; quote: string; rate: string }[],
+    at: Date,
+  ): Promise<boolean[]>;
 }
 
 export interface OperatorFacts {

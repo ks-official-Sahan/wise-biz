@@ -21,6 +21,7 @@ export {
 export { createPricingFactsConsumer, PRICING_FACTS_CONSUMER } from "./projection.ts";
 export type { PricingFactsConsumer } from "./projection.ts";
 export { quote } from "./application/quote.ts";
+export { knownFxRates } from "./application/setup.ts";
 export type { BatchPrices, Quote } from "./application/quote.ts";
 
 /** Price lists, tax regions, fees, promotions, coupons, FX rates and the server-side quote (same engine as devices). */
