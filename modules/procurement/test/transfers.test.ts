@@ -716,12 +716,19 @@ describe("receive at the till through sync", () => {
     expect(r.body.status).toBe("received");
     expect(await onHand(v, DST)).toBe(4);
 
-    const a = await admin.query<{ actor_type: string; actor_id: string; device_id: string }>(
-      `select actor_type, actor_id, device_id from audit.audit_log
+    const a = await admin.query<{
+      actor_type: string;
+      actor_id: string;
+      device_id: string;
+      operator: string;
+    }>(
+      `select actor_type, actor_id, device_id, after->>'operatorId' as operator from audit.audit_log
         where tenant_id = $1 and entity_id = $2 and action = 'procurement.transfer.received'`,
       [T1, id],
     );
-    expect(a.rows).toEqual([{ actor_type: "device", actor_id: TERMINAL, device_id: TERMINAL }]);
+    expect(a.rows).toEqual([
+      { actor_type: "device", actor_id: TERMINAL, device_id: TERMINAL, operator: CLERK },
+    ]);
     const o = await admin.query<{ actor: unknown }>(
       `select payload->'actor' as actor from infra.outbox
         where tenant_id = $1 and payload->>'subject' = $2 and type = 'procurement.transfer.received'`,
@@ -731,6 +738,23 @@ describe("receive at the till through sync", () => {
 
     expect(await status(apply(cmd))).toBe(409);
     expect(await onHand(v, DST)).toBe(4);
+  });
+
+  it("accepts a receive built from the dispatched event the till synced", async () => {
+    const { v, id } = await dispatched("3");
+    const o = await admin.query<{
+      data: { version: number; lines: { line: number; dispatchedQty: string }[] };
+    }>(
+      `select payload->'data' as data from infra.outbox
+        where tenant_id = $1 and payload->>'subject' = $2 and type = 'procurement.transfer.dispatched'`,
+      [T1, `transfer/${id}`],
+    );
+    const data = o.rows[0]?.data;
+    if (data === undefined) throw new Error("no dispatched event");
+    // The till fills every line as sent, exactly as ReceiveSheet's "Fill as sent" does.
+    const lines = data.lines.map((l) => ({ line: l.line, receivedQty: l.dispatchedQty }));
+    await apply({ transferId: id, operatorId: CLERK, version: data.version, lines, meta });
+    expect(await onHand(v, DST)).toBe(3);
   });
 
   it("answers 404 for an operator without receive, another branch's terminal, or an unknown transfer", async () => {

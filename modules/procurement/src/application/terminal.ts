@@ -65,6 +65,8 @@ export async function receiveTransferFromTerminal(
     tx,
     r.audit.map((a) => ({
       ...a,
+      // The device is the actor; the person who counted the goods in is kept with the change.
+      after: { ...(a.after as object | undefined), operatorId: cmd.operatorId },
       actorType: "device",
       actorId: t.terminalId,
       deviceId: t.terminalId,
