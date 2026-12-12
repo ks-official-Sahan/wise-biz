@@ -225,7 +225,7 @@ Started 2026-11-08 at the owner's instruction, before the P1-16 gate passed (the
 - [ ] (P1-06) Datasets without producers yet: customers_recent, policy_snapshot, entitlements, theme, receipt_template — owner: P1-09..P1-12
 - [x] (P1-06) Owner alert on `devices.device.quarantined`: `device_quarantined` notification to `devices:manage` holders of the branch, linking to Terminals (16624af) — owner: P1-12
 - [ ] (P1-06) Terminal-side `@wise-biz/sync` must use `commandHash` from `@wise-biz/module-sync` rules (type + seq + body) — owner: P1-08
-- [ ] (P1-05) Re-price compares `payableMinor` only; extend `QuoteResult` and compare subtotal, discount, fee, tax and rounding — owner: P1-08
+- [x] (P1-05) Re-price compares `payableMinor` only; extend `QuoteResult` and compare subtotal, discount, fee, tax and rounding — owner: P1-08 — done 2026-12-13 (d048527): all seven totals compared with the same tolerance; details list the parts that differ.
 - [ ] (P1-05) `businessDate` is not checked against the shift's business date; expired-batch flag uses the device date — owner: P1-08
 - [ ] (P1-05) `payment_intents` and the payments module with the gateway adapters — owner: P1-10
 - [x] (P1-05) Coupon use counter on sale completion (pricing contract) — owner: P1-08 — done 2026-12-13 (7db354a): event consumer `pricing.coupon-uses` on `sales.sale.completed` instead of a sync contract, so the offline sale never waits; past the cap the sale stands and a warning is logged. Voids and returns do not give uses back.
