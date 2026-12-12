@@ -6,6 +6,10 @@ const HOST = "127.0.0.1";
 const PORT = "4174";
 const packageDir = fileURLToPath(new URL(".", import.meta.url));
 
+// Playwright's own Chromium needs macOS 14+; on older hosts point this at an installed Chrome.
+// Expo types process.env values as any.
+const chromePath = process.env.PLAYWRIGHT_CHROMIUM_PATH as string | undefined;
+
 export default defineConfig({
   testDir: "./e2e",
   testMatch: /.*\.spec\.ts/,
@@ -25,6 +29,7 @@ export default defineConfig({
   retries: process.env.CI !== undefined ? 1 : 0,
   reporter: process.env.CI !== undefined ? [["list"], ["html", { open: "never" }]] : "list",
   use: {
+    ...(chromePath === undefined ? {} : { launchOptions: { executablePath: chromePath } }),
     baseURL: `http://${HOST}:${PORT}`,
     trace: "retain-on-failure",
   },
