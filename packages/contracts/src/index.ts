@@ -5,5 +5,6 @@ export { registerRoute } from "./http/route.ts";
 export * from "./customers/commands.ts";
 export * from "./inventory/commands.ts";
 export * from "./orders/commands.ts";
+export * from "./procurement/commands.ts";
 export * from "./sales/commands.ts";
 export type { HttpMethod, RouteContract } from "./http/route.ts";

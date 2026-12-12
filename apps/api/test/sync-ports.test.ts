@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { salesPorts } from "../src/sales-ports.ts";
-import { countPorts, createSyncPorts } from "../src/sync-ports.ts";
+import { countPorts, createSyncPorts, receivePorts } from "../src/sync-ports.ts";
 
 import type { ObjectStore } from "@wise-biz/storage";
 
@@ -21,6 +21,13 @@ const inventory = vi.hoisted(() => ({ scanCountFromTerminal: vi.fn(() => "scanCo
 vi.mock("@wise-biz/module-inventory", async (orig) => ({
   ...(await orig<object>()),
   ...inventory,
+}));
+const procurement = vi.hoisted(() => ({
+  receiveTransferFromTerminal: vi.fn(() => "receiveTransfer"),
+}));
+vi.mock("@wise-biz/module-procurement", async (orig) => ({
+  ...(await orig<object>()),
+  ...procurement,
 }));
 
 const store = {} as ObjectStore;
@@ -97,6 +104,30 @@ describe("createSyncPorts", () => {
     ) => unknown;
     expect(handler(tx, "terminal", cmd)).toBe("scanCount");
     expect(inventory.scanCountFromTerminal).toHaveBeenCalledWith(tx, countPorts, "terminal", cmd);
+  });
+
+  it("hands receive_transfer to procurement with the count checks and procurement's stock port", () => {
+    const ports = createSyncPorts(store, customers, orders);
+    const tx = {} as never;
+    const cmd = {} as never;
+    const handler = ports.handlers.receive_transfer as unknown as (
+      a: unknown,
+      b: string,
+      c: unknown,
+    ) => unknown;
+    expect(handler(tx, "terminal", cmd)).toBe("receiveTransfer");
+    expect(procurement.receiveTransferFromTerminal).toHaveBeenCalledWith(
+      tx,
+      receivePorts,
+      "terminal",
+      cmd,
+    );
+    // Same operator check and location lookup as count scans; only the stock and refs ports are added.
+    expect(receivePorts).toStrictEqual({
+      ...countPorts,
+      stock: receivePorts.stock,
+      refs: receivePorts.refs,
+    });
   });
 
   it("looks up a location's branch with one tenant-scoped primary-key query", async () => {

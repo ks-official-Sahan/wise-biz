@@ -19,9 +19,10 @@ import { testDatabase } from "@wise-biz/testing/containers";
 import fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { createProcurementModule } from "../src/index.ts";
+import { createProcurementModule, receiveTransferFromTerminal } from "../src/index.ts";
 
-import type { RefsPort } from "../src/index.ts";
+import type { RefsPort, TerminalReceivePorts } from "../src/index.ts";
+import type { ReceiveTransferCommand } from "@wise-biz/contracts";
 import type { AppEnv } from "@wise-biz/module-kit";
 import type { TestDatabase } from "@wise-biz/testing/containers";
 import type pg from "pg";
@@ -643,5 +644,100 @@ describe("indexes", () => {
       return r.rows.map((x) => x["QUERY PLAN"]).join("\n");
     });
     expect(plan).toContain("transfers_status_idx");
+  });
+});
+
+describe("receive at the till through sync", () => {
+  const BRANCH = uuidv7();
+  const TERMINAL = uuidv7();
+  const CLERK = uuidv7();
+  const ports: TerminalReceivePorts = {
+    stock: { recordMovements, lockStock, selectBatchesFefo, openBatches },
+    refs,
+    operators: {
+      can: (_tx, _t, user, perm) =>
+        Promise.resolve(user === CLERK && perm === "procurement:receive"),
+    },
+    locationBranch: (_tx, _t, loc) => Promise.resolve(loc === DST ? BRANCH : null),
+  };
+  const meta = { deviceSeq: 1, prevHash: "AA==", hash: "AA==", signature: "AA==" };
+  const apply = (cmd: ReceiveTransferCommand, branchId = BRANCH) =>
+    withTenantTx(pool, { tenantId: T1, userId: TERMINAL, requestId: "req-till-0001" }, (tx) =>
+      receiveTransferFromTerminal(
+        tx,
+        ports,
+        {
+          tenantId: T1,
+          terminalId: TERMINAL,
+          branchId,
+          requestId: "req-till-0001",
+          now: new Date(),
+          ids: { uuidv7 },
+        },
+        cmd,
+      ),
+    );
+  const status = (p: Promise<unknown>) =>
+    p.then(
+      () => 200,
+      (e: unknown) => (e instanceof DomainError ? toProblem(e, "r").status : 500),
+    );
+
+  async function dispatched(qty: string) {
+    const v = await seedVariant([{ qty: "10", cost: 300, expires: "2030-12-01" }]);
+    const app = manager();
+    const t = await newTransfer(app, v, qty);
+    const d = await call(app, "POST", `/transfers/${t.id}/dispatch`, {
+      version: t.version,
+      lines: [{ line: 1, qty }],
+    });
+    expect(d.status).toBe(200);
+    return { v, id: t.id, version: d.body.version as number };
+  }
+
+  it("receives into the destination with the terminal as audit actor and emits the received event", async () => {
+    const { v, id, version } = await dispatched("4");
+    const cmd = {
+      transferId: id,
+      operatorId: CLERK,
+      version,
+      lines: [{ line: 1, receivedQty: "4" }],
+      meta,
+    };
+    const r = (await apply(cmd)) as { body: { status: string }; replayed: boolean };
+    expect(r.replayed).toBe(false);
+    expect(r.body.status).toBe("received");
+    expect(await onHand(v, DST)).toBe(4);
+
+    const a = await admin.query<{ actor_type: string; actor_id: string; device_id: string }>(
+      `select actor_type, actor_id, device_id from audit.audit_log
+        where tenant_id = $1 and entity_id = $2 and action = 'procurement.transfer.received'`,
+      [T1, id],
+    );
+    expect(a.rows).toEqual([{ actor_type: "device", actor_id: TERMINAL, device_id: TERMINAL }]);
+    const o = await admin.query<{ actor: unknown }>(
+      `select payload->'actor' as actor from infra.outbox
+        where tenant_id = $1 and payload->>'subject' = $2 and type = 'procurement.transfer.received'`,
+      [T1, `transfer/${id}`],
+    );
+    expect(o.rows).toEqual([{ actor: { type: "device", id: TERMINAL } }]);
+
+    expect(await status(apply(cmd))).toBe(409);
+    expect(await onHand(v, DST)).toBe(4);
+  });
+
+  it("answers 404 for an operator without receive, another branch's terminal, or an unknown transfer", async () => {
+    const { v, id, version } = await dispatched("2");
+    const lines = [{ line: 1, receivedQty: "2" }];
+    expect(
+      await status(apply({ transferId: id, operatorId: uuidv7(), version, lines, meta })),
+    ).toBe(404);
+    expect(
+      await status(apply({ transferId: id, operatorId: CLERK, version, lines, meta }, uuidv7())),
+    ).toBe(404);
+    expect(
+      await status(apply({ transferId: uuidv7(), operatorId: CLERK, version, lines, meta })),
+    ).toBe(404);
+    expect(await onHand(v, DST)).toBe(0);
   });
 });

@@ -10,6 +10,7 @@ import {
   OpenDrawerSchema,
   OpenShiftSchema,
   RecordOverrideSchema,
+  ReceiveTransferCommandSchema,
   RedeemQuoteCommandSchema,
   VoidSaleSchema,
 } from "@wise-biz/contracts";
@@ -32,6 +33,7 @@ export const COMMAND_SCHEMAS = {
   complete_order: CompleteOrderCommandSchema,
   redeem_quote: RedeemQuoteCommandSchema,
   count_scans: CountScansCommandSchema,
+  receive_transfer: ReceiveTransferCommandSchema,
 } as const;
 export type CommandType = keyof typeof COMMAND_SCHEMAS;
 

@@ -1,5 +1,6 @@
 import { devicePublicKey, quarantineDevice } from "@wise-biz/module-devices";
 import { scanCountFromTerminal } from "@wise-biz/module-inventory";
+import { receiveTransferFromTerminal } from "@wise-biz/module-procurement";
 import {
   cashMovement,
   closeShift,
@@ -12,11 +13,13 @@ import {
 } from "@wise-biz/module-sales";
 
 import { ordersPorts } from "./orders-ports.ts";
+import { procurementRefs, procurementStock } from "./procurement-ports.ts";
 import { salesPorts } from "./sales-ports.ts";
 
 import type { createCustomers } from "@wise-biz/module-customers";
 import type { TerminalCountPorts } from "@wise-biz/module-inventory";
 import type { createOrders } from "@wise-biz/module-orders";
+import type { TerminalReceivePorts } from "@wise-biz/module-procurement";
 import type { GatewayTenderPort } from "@wise-biz/module-sales";
 import type { OnSyncMetric, SyncPorts } from "@wise-biz/module-sync";
 import type { ObjectStore } from "@wise-biz/storage";
@@ -36,6 +39,13 @@ export const countPorts: TerminalCountPorts = {
     );
     return r.rows[0]?.branch_id ?? null;
   },
+};
+
+/** Till transfer receipts: the count ports' checks plus procurement's own stock and refs ports. */
+export const receivePorts: TerminalReceivePorts = {
+  ...countPorts,
+  stock: procurementStock,
+  refs: procurementRefs,
 };
 
 /**
@@ -67,6 +77,7 @@ export const createSyncPorts = (
       complete_order: (tx, t, cmd) => orders.complete(tx, t, cmd),
       redeem_quote: (tx, t, cmd) => orders.redeemQuote(tx, t, cmd),
       count_scans: (tx, t, cmd) => scanCountFromTerminal(tx, countPorts, t, cmd),
+      receive_transfer: (tx, t, cmd) => receiveTransferFromTerminal(tx, receivePorts, t, cmd),
     },
     deviceKey: devicePublicKey,
     quarantine: quarantineDevice,

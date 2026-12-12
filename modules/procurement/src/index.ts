@@ -19,6 +19,8 @@ export {
   TransferDispatchedV1,
   TransferReceivedV1,
 } from "./events.ts";
+export { receiveTransferFromTerminal } from "./application/terminal.ts";
+export type { TerminalReceiveContext, TerminalReceivePorts } from "./application/terminal.ts";
 export type {
   ProcurementDeps,
   RefsPort,
