@@ -1,4 +1,5 @@
 import { devicePublicKey, quarantineDevice } from "@wise-biz/module-devices";
+import { scanCountFromTerminal } from "@wise-biz/module-inventory";
 import {
   cashMovement,
   closeShift,
@@ -10,9 +11,11 @@ import {
   voidSale,
 } from "@wise-biz/module-sales";
 
+import { ordersPorts } from "./orders-ports.ts";
 import { salesPorts } from "./sales-ports.ts";
 
 import type { createCustomers } from "@wise-biz/module-customers";
+import type { TerminalCountPorts } from "@wise-biz/module-inventory";
 import type { createOrders } from "@wise-biz/module-orders";
 import type { GatewayTenderPort } from "@wise-biz/module-sales";
 import type { OnSyncMetric, SyncPorts } from "@wise-biz/module-sync";
@@ -22,6 +25,18 @@ import type { ObjectStore } from "@wise-biz/storage";
 export type CustomersTerminal = Pick<ReturnType<typeof createCustomers>, "createFromTerminal">;
 /** The orders module's terminal entry points (advance, complete, redeem quote). */
 export type OrdersTerminal = ReturnType<typeof createOrders>["terminal"];
+
+/** Till count scans: the same operator check as orders; a location's branch is one primary-key lookup in tenancy. */
+export const countPorts: TerminalCountPorts = {
+  operators: ordersPorts.operators,
+  locationBranch: async (tx, tenantId, locationId) => {
+    const r = await tx.query<{ branch_id: string | null }>(
+      "select branch_id from tenancy.locations where tenant_id = $1 and id = $2",
+      [tenantId, locationId],
+    );
+    return r.rows[0]?.branch_id ?? null;
+  },
+};
 
 /**
  * Sync verifies a terminal's signed commands and hands each to the module that owns it. Wired here so sync never
@@ -51,6 +66,7 @@ export const createSyncPorts = (
       advance_order: (tx, t, cmd) => orders.advance(tx, t, cmd),
       complete_order: (tx, t, cmd) => orders.complete(tx, t, cmd),
       redeem_quote: (tx, t, cmd) => orders.redeemQuote(tx, t, cmd),
+      count_scans: (tx, t, cmd) => scanCountFromTerminal(tx, countPorts, t, cmd),
     },
     deviceKey: devicePublicKey,
     quarantine: quarantineDevice,

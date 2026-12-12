@@ -5,6 +5,7 @@ import {
   CompleteOrderCommandSchema,
   CompleteReturnSchema,
   CompleteSaleSchema,
+  CountScansCommandSchema,
   CreateCustomerCommandSchema,
   OpenDrawerSchema,
   OpenShiftSchema,
@@ -30,6 +31,7 @@ export const COMMAND_SCHEMAS = {
   advance_order: AdvanceOrderCommandSchema,
   complete_order: CompleteOrderCommandSchema,
   redeem_quote: RedeemQuoteCommandSchema,
+  count_scans: CountScansCommandSchema,
 } as const;
 export type CommandType = keyof typeof COMMAND_SCHEMAS;
 

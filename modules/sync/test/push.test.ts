@@ -58,6 +58,7 @@ const ports: PushPorts = {
     advance_order: handle("advance_order"),
     complete_order: handle("complete_order"),
     redeem_quote: handle("redeem_quote"),
+    count_scans: handle("count_scans"),
   },
   deviceKey: devicePublicKey,
   quarantine: quarantineDevice,

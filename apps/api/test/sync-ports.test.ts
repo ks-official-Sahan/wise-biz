@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { salesPorts } from "../src/sales-ports.ts";
-import { createSyncPorts } from "../src/sync-ports.ts";
+import { countPorts, createSyncPorts } from "../src/sync-ports.ts";
 
 import type { ObjectStore } from "@wise-biz/storage";
 
@@ -17,6 +17,11 @@ const sales = vi.hoisted(() => ({
   voidSale: vi.fn(() => "voidSale"),
 }));
 vi.mock("@wise-biz/module-sales", () => sales);
+const inventory = vi.hoisted(() => ({ scanCountFromTerminal: vi.fn(() => "scanCount") }));
+vi.mock("@wise-biz/module-inventory", async (orig) => ({
+  ...(await orig<object>()),
+  ...inventory,
+}));
 
 const store = {} as ObjectStore;
 const customers = { createFromTerminal: vi.fn(() => "createCustomer") } as never;
@@ -79,6 +84,30 @@ describe("createSyncPorts", () => {
       ) => unknown;
       expect(handler(tx, "tenant", cmd)).toBe(fn);
     }
+  });
+
+  it("hands count_scans to inventory with the count ports", () => {
+    const ports = createSyncPorts(store, customers, orders);
+    const tx = {} as never;
+    const cmd = {} as never;
+    const handler = ports.handlers.count_scans as unknown as (
+      a: unknown,
+      b: string,
+      c: unknown,
+    ) => unknown;
+    expect(handler(tx, "terminal", cmd)).toBe("scanCount");
+    expect(inventory.scanCountFromTerminal).toHaveBeenCalledWith(tx, countPorts, "terminal", cmd);
+  });
+
+  it("looks up a location's branch with one tenant-scoped primary-key query", async () => {
+    const query = vi.fn(() => Promise.resolve({ rows: [{ branch_id: "b1" }] }));
+    expect(await countPorts.locationBranch({ query } as never, "tenant", "loc")).toBe("b1");
+    expect(query).toHaveBeenCalledWith(
+      expect.stringMatching(/from tenancy\.locations where tenant_id = \$1 and id = \$2/),
+      ["tenant", "loc"],
+    );
+    const empty = vi.fn(() => Promise.resolve({ rows: [] }));
+    expect(await countPorts.locationBranch({ query: empty } as never, "tenant", "loc")).toBeNull();
   });
 
   it("passes the store and the metric hook through, and omits an absent hook", () => {

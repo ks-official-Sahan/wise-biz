@@ -32,6 +32,8 @@ export {
 export { createInventoryFactsConsumer, INVENTORY_FACTS_CONSUMER } from "./projection.ts";
 export type { InventoryFactsConsumer } from "./projection.ts";
 export { batchSalePrices, openBatches } from "./application/stock.ts";
+export { scanCountFromTerminal } from "./application/terminal.ts";
+export type { TerminalCountContext, TerminalCountPorts } from "./application/terminal.ts";
 export type { BatchLine } from "./application/stock.ts";
 export type { LocationExists } from "./application/stock.ts";
 /** InventoryPort: in-process contract for sales and orders (same DB transaction while the monolith lasts). */

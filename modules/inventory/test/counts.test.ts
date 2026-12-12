@@ -10,9 +10,10 @@ import { testDatabase } from "@wise-biz/testing/containers";
 import fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { createInventoryModule, recordMovements } from "../src/index.ts";
+import { createInventoryModule, recordMovements, scanCountFromTerminal } from "../src/index.ts";
 
-import type { MovementInput } from "../src/index.ts";
+import type { MovementInput, TerminalCountPorts } from "../src/index.ts";
+import type { CountScansCommand } from "@wise-biz/contracts";
 import type { AppEnv, CommandContext } from "@wise-biz/module-kit";
 import type pg from "pg";
 
@@ -1087,5 +1088,90 @@ describe("scan ids are unique across counts", () => {
       200,
     );
     expect(stored).toEqual({ accepted: 1, duplicates: 0 });
+  });
+});
+
+describe("till scans through sync", () => {
+  const BRANCH = uuidv7();
+  const TERMINAL = uuidv7();
+  const CLERK = uuidv7();
+  const branchOf = new Map<string, string>();
+  const ports: TerminalCountPorts = {
+    operators: {
+      can: (_tx, _t, user, perm) => Promise.resolve(user === CLERK && perm === "counts:write"),
+    },
+    locationBranch: (_tx, _t, loc) => Promise.resolve(branchOf.get(loc) ?? null),
+  };
+  const meta = { deviceSeq: 1, prevHash: "AA==", hash: "AA==", signature: "AA==" };
+  const terminal = (branchId = BRANCH) => ({
+    tenantId: T,
+    terminalId: TERMINAL,
+    branchId,
+    requestId: "req-till-0001",
+    now: new Date(),
+    ids: { uuidv7 },
+  });
+  const apply = (cmd: CountScansCommand, branchId = BRANCH) =>
+    withTenantTx(pool, { tenantId: T, userId: TERMINAL, requestId: "req-till-0001" }, (tx) =>
+      scanCountFromTerminal(tx, ports, terminal(branchId), cmd),
+    );
+
+  async function openCount(): Promise<{ countId: string; variantId: string }> {
+    const loc = newLocation();
+    branchOf.set(loc, BRANCH);
+    const variantId = await untrackedWithStock(loc, "5");
+    const created = await json<Header>(
+      await call("counter", "POST", "/counts", {
+        locationId: loc,
+        kind: "full",
+        blind: true,
+        mode: "live",
+        currency: "USD",
+      }),
+      201,
+    );
+    await json<Header>(
+      await call("counter", "POST", `/counts/${created.id}/open`, { version: 1 }),
+      200,
+    );
+    return { countId: created.id, variantId };
+  }
+
+  it("records the scans with the terminal as device and actor; a re-sent scan writes nothing", async () => {
+    const { countId, variantId } = await openCount();
+    const s = { ...scan(variantId, "3"), batchId: null };
+    const cmd = { countId, operatorId: CLERK, scans: [s], meta };
+    expect(await apply(cmd)).toEqual({ body: { accepted: 1, duplicates: 0 }, replayed: false });
+    expect(await apply(cmd)).toEqual({ body: { accepted: 0, duplicates: 1 }, replayed: true });
+
+    const row = await admin.query<{ device_id: string }>(
+      "select device_id from inventory.count_scans where tenant_id = $1 and id = $2",
+      [T, s.id],
+    );
+    expect(row.rows).toEqual([{ device_id: TERMINAL }]);
+    const a = await admin.query<{ actor_type: string; actor_id: string; device_id: string }>(
+      `select actor_type, actor_id, device_id from audit.audit_log
+        where tenant_id = $1 and entity_id = $2 and action = 'inventory.count.scanned'`,
+      [T, countId],
+    );
+    expect(a.rows).toEqual([{ actor_type: "device", actor_id: TERMINAL, device_id: TERMINAL }]);
+  });
+
+  it("answers 404 for an operator without counts:write, another branch's count, or an unknown count", async () => {
+    const { countId, variantId } = await openCount();
+    const scans = [{ ...scan(variantId, "1"), batchId: null }];
+    const status = (p: Promise<unknown>) =>
+      p.then(
+        () => 200,
+        (e: unknown) => (e instanceof DomainError ? toProblem(e, "r").status : 500),
+      );
+    expect(await status(apply({ countId, operatorId: uuidv7(), scans, meta }))).toBe(404);
+    expect(await status(apply({ countId, operatorId: CLERK, scans, meta }, uuidv7()))).toBe(404);
+    expect(await status(apply({ countId: uuidv7(), operatorId: CLERK, scans, meta }))).toBe(404);
+    const none = await admin.query(
+      "select 1 from inventory.count_scans where tenant_id = $1 and id = $2",
+      [T, scans[0]?.id],
+    );
+    expect(none.rows).toHaveLength(0);
   });
 });
