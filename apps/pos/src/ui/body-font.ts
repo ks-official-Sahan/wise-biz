@@ -58,23 +58,40 @@ export function sniffFont(bytes: Uint8Array): FontFormat | undefined {
 /** The file arrived but this till can never use it: retrying the same version would only download it again. */
 class FontRefused extends Error {}
 
-async function load(ref: FontRef, deps: BodyFontDeps, family: string): Promise<void> {
+/** Thrown when a newer font row took over mid-load: the result is dropped, and nothing is reported. */
+class FontSuperseded extends Error {}
+
+async function load(
+  ref: FontRef,
+  deps: BodyFontDeps,
+  family: string,
+  isWanted: () => boolean,
+): Promise<void> {
   const { port } = deps;
   const base = `${ref.fontId}-${String(ref.version)}`;
-  let source: string | Uint8Array | undefined;
+  const current = () => {
+    if (!isWanted()) throw new FontSuperseded();
+  };
   for (const format of port.formats) {
-    source = await port.cached(`${base}.${format}`);
-    if (source !== undefined) break;
+    const cached = await port.cached(`${base}.${format}`);
+    if (cached === undefined) continue;
+    current();
+    try {
+      await port.register(family, cached);
+      return;
+    } catch {
+      break; // A damaged cache file: download it again below, which overwrites it.
+    }
   }
-  if (source === undefined) {
-    const bytes = await deps.download();
-    if (bytes.byteLength > MAX_FONT_BYTES)
-      throw new FontRefused("font file is over the size limit");
-    const format = sniffFont(bytes);
-    if (format === undefined || !port.formats.includes(format))
-      throw new FontRefused(`this till cannot render a ${format ?? "unknown"} font`);
-    source = await port.store(`${base}.${format}`, format, bytes);
-  }
+  const bytes = await deps.download();
+  if (bytes.byteLength > MAX_FONT_BYTES) throw new FontRefused("font file is over the size limit");
+  const format = sniffFont(bytes);
+  if (format === undefined || !port.formats.includes(format))
+    throw new FontRefused(`this till cannot render a ${format ?? "unknown"} font`);
+  // Checked before store, because the native store deletes every other cached file, the newer one included.
+  current();
+  const source = await port.store(`${base}.${format}`, format, bytes);
+  current();
   await port.register(family, source);
 }
 
@@ -93,15 +110,16 @@ export function bodyFontLoader(deps: BodyFontDeps): (payload: string | undefined
       deps.onChange(undefined);
       return;
     }
-    load(ref, deps, family).then(
-      () => {
+    load(ref, deps, family, () => wanted === family)
+      .then(() => {
         if (wanted === family) deps.onChange(family);
-      },
-      (error: unknown) => {
+      })
+      .catch((error: unknown) => {
+        if (error instanceof FontSuperseded) return;
         // A failed download is forgotten so the next theme pull retries it; a refused file waits for a new version.
         if (wanted === family && !(error instanceof FontRefused)) wanted = undefined;
         deps.onError(error);
-      },
-    );
+      })
+      .catch(() => undefined); // onError is the last reporter: a throw there has nowhere left to go.
   };
 }

@@ -132,4 +132,66 @@ describe("bodyFontLoader", () => {
     await settle();
     expect(onChange.mock.calls).toEqual([[`wb-${FONT_ID}-2`]]);
   });
+
+  it("lets a slower, older download store nothing once a newer version took over", async () => {
+    const { port, files, registered } = memoryPort();
+    let finishOld: (bytes: Uint8Array) => void = () => undefined;
+    const download = vi
+      .fn<() => Promise<Uint8Array>>()
+      .mockImplementationOnce(() => new Promise((resolve) => (finishOld = resolve)))
+      .mockImplementationOnce(() => Promise.resolve(TTF));
+    const apply = bodyFontLoader({ port, download, onChange: vi.fn(), onError: vi.fn() });
+    apply(row(1));
+    apply(row(2));
+    await settle();
+    finishOld(TTF);
+    await settle();
+    expect([...files.keys()]).toEqual([`${FONT_ID}-2.ttf`]);
+    expect(registered.map((r) => r.family)).toEqual([`wb-${FONT_ID}-2`]);
+  });
+
+  it("downloads again when the cached file will not load", async () => {
+    const { port, files, registered } = memoryPort();
+    files.set(`${FONT_ID}-1.ttf`, new Uint8Array([0]));
+    const register = port.register.bind(port);
+    let first = true;
+    port.register = (family, source) => {
+      if (first) {
+        first = false;
+        return Promise.reject(new Error("corrupt"));
+      }
+      return register(family, source);
+    };
+    const download = vi.fn(() => Promise.resolve(TTF));
+    const onChange = vi.fn();
+    bodyFontLoader({ port, download, onChange, onError: vi.fn() })(row(1));
+    await settle();
+    expect(download).toHaveBeenCalledTimes(1);
+    expect(files.get(`${FONT_ID}-1.ttf`)).toBe(TTF);
+    expect(registered).toHaveLength(1);
+    expect(onChange).toHaveBeenCalledWith(`wb-${FONT_ID}-1`);
+  });
+
+  it("never leaves an unhandled rejection when the callbacks throw", async () => {
+    const { port } = memoryPort();
+    const unhandled = vi.fn();
+    process.on("unhandledRejection", unhandled);
+    try {
+      bodyFontLoader({
+        port,
+        download: () => Promise.resolve(TTF),
+        onChange: () => {
+          throw new Error("render failed");
+        },
+        onError: () => {
+          throw new Error("logger failed");
+        },
+      })(row(1));
+      await settle();
+      await settle();
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      process.off("unhandledRejection", unhandled);
+    }
+  });
 });
