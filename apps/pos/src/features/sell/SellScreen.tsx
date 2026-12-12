@@ -11,6 +11,8 @@ import { reportError } from "../../runtime/report.ts";
 import { SyncChip } from "../../ui/chrome.tsx";
 import { useController } from "../../ui/context.tsx";
 import { useAppSelector } from "../../ui/hooks.ts";
+import { COUNT_PERMISSION } from "../counts/model/counts.ts";
+import { CountSheet } from "../counts/ui/CountSheet.tsx";
 import { customerLabel } from "../customers/model/attach.ts";
 import { CustomerSheet } from "../customers/ui/CustomerSheet.tsx";
 import { DevicesSheet } from "../devices/DevicesSheet.tsx";
@@ -117,6 +119,10 @@ export function SellScreen({
   const [customerOpen, setCustomerOpen] = useState(false);
   const [ordersOpen, setOrdersOpen] = useState(false);
   const [quoteOpen, setQuoteOpen] = useState(false);
+  const [countOpen, setCountOpen] = useState(false);
+  const canCount = useAppSelector((st) =>
+    permissionsOf(st.session.operator?.permissions).has(COUNT_PERMISSION),
+  );
   const canFulfil = useAppSelector((st) =>
     permissionsOf(st.session.operator?.permissions).has("orders:fulfil"),
   );
@@ -243,6 +249,7 @@ export function SellScreen({
       !customerOpen &&
       !ordersOpen &&
       !quoteOpen &&
+      !countOpen &&
       tender === undefined,
   );
 
@@ -458,6 +465,16 @@ export function SellScreen({
             }}
             testID="quote"
           />
+          {canCount ? (
+            <Button
+              label="Count"
+              variant="ghost"
+              onPress={() => {
+                setCountOpen(true);
+              }}
+              testID="count"
+            />
+          ) : null}
           <Button
             label="Till"
             variant="ghost"
@@ -626,6 +643,13 @@ export function SellScreen({
         }}
       />
 
+      <CountSheet
+        visible={countOpen}
+        operatorId={operatorId}
+        onClose={() => {
+          setCountOpen(false);
+        }}
+      />
       <QuoteSheet
         visible={quoteOpen}
         orders={controller.orders}

@@ -56,6 +56,7 @@ export const DATASETS: readonly Dataset[] = [
   "loyalty",
   "theme",
   "receipt_template",
+  "counts",
 ];
 const HEARTBEAT_MS = 60_000;
 const POLL_MS = 45_000;

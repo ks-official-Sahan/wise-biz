@@ -122,6 +122,21 @@ export const MIGRATIONS: readonly { readonly version: number; readonly sql: read
         `CREATE INDEX local_cash_movements_shift_idx ON local_cash_movements (shift_id)`,
       ],
     },
+    {
+      // Stock-count scans taken on this till; `seq` joins the outbox row so the screen shows sent, waiting or refused.
+      version: 3,
+      sql: [
+        `CREATE TABLE local_count_scans (
+         id text PRIMARY KEY,
+         count_id text NOT NULL,
+         variant_id text NOT NULL,
+         qty text NOT NULL,
+         seq integer NOT NULL,
+         created_at integer NOT NULL
+       ) WITHOUT ROWID`,
+        `CREATE INDEX local_count_scans_count_idx ON local_count_scans (count_id, created_at)`,
+      ],
+    },
   ];
 
 export const LATEST_VERSION = MIGRATIONS.at(-1)?.version ?? 0;
