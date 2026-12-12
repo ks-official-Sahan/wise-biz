@@ -33,6 +33,8 @@ import { sessionSlice, uiSlice } from "../state/slices.ts";
 import { bodyFontLoader } from "../ui/body-font.ts";
 import { applyTenantTheme, setBodyFont } from "../ui/theme.ts";
 
+import { HOUSEKEEP_MS, housekeep } from "./housekeeping.ts";
+
 import type { QrIntent, QrPort } from "../features/tender/model/session.ts";
 import type {
   DeviceIdentity,
@@ -123,6 +125,7 @@ export function createController(deps: ControllerDeps) {
   let signed: SignedFetch | undefined;
   let client: SyncClient | undefined;
   let heartbeatTimer: ReturnType<typeof setInterval> | undefined;
+  let housekeepTimer: ReturnType<typeof setInterval> | undefined;
   let started = false;
   let themeKey = "platform";
   let bodyFamily: string | undefined;
@@ -218,6 +221,11 @@ export function createController(deps: ControllerDeps) {
       beat().catch(report);
     }, HEARTBEAT_MS);
     beat().catch(report);
+    const tidy = () => {
+      if (client !== undefined) housekeep(client, clock.now()).catch(report);
+    };
+    housekeepTimer = setInterval(tidy, HOUSEKEEP_MS);
+    tidy();
     watchFirstSync().catch(report);
   }
 
@@ -274,6 +282,8 @@ export function createController(deps: ControllerDeps) {
   async function stop(): Promise<void> {
     if (heartbeatTimer !== undefined) clearInterval(heartbeatTimer);
     heartbeatTimer = undefined;
+    if (housekeepTimer !== undefined) clearInterval(housekeepTimer);
+    housekeepTimer = undefined;
     await client?.stop();
     client = undefined;
     started = false;
