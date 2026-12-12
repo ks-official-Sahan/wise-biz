@@ -138,6 +138,7 @@ export const DEFAULT_ROLE_GRANTS: Readonly<Record<SystemRole, readonly Permissio
     "inventory:receive",
     "inventory:adjust",
     "inventory:write",
+    "procurement:receive",
     "counts:read",
     "counts:write",
     "gaps:read",

@@ -54,6 +54,12 @@ describe("newBusiness (pure)", () => {
     expect(DEFAULT_ROLE_GRANTS.accountant).toContain("counts:read");
   });
 
+  it("receiving: clerks receive goods (transfers at the till) without reading or writing purchasing", () => {
+    expect(DEFAULT_ROLE_GRANTS.inventory_clerk).toContain("procurement:receive");
+    expect(DEFAULT_ROLE_GRANTS.inventory_clerk).not.toContain("procurement:write");
+    expect(DEFAULT_ROLE_GRANTS.cashier).not.toContain("procurement:receive");
+  });
+
   it("stock gaps: managers work and resolve, clerks read and work, accountants read; nobody else", () => {
     expect(DEFAULT_ROLE_GRANTS.manager).toEqual(
       expect.arrayContaining(["gaps:read", "gaps:write", "gaps:resolve"]),
