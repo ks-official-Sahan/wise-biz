@@ -2,7 +2,7 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 
 import { Alert, Button, Dialog, Row, SelectField, TextField } from "@/components/ui.tsx";
 import { VariantPicker } from "@/components/variant-picker.tsx";
@@ -66,6 +66,8 @@ export function PoDialog({
   const [error, setError] = useState<string | null>(null);
   // Costs filled from the supplier's price list and not typed over since, by line key: a new supplier replaces them.
   const [prefilled, setPrefilled] = useState<ReadonlyMap<string, string>>(new Map());
+  // A price lookup that lands after a supplier switch must write neither the cost nor its marker.
+  const supplierRef = useRef(form.supplierId);
 
   const activeSuppliers = useMemo(
     () =>
@@ -103,7 +105,8 @@ export function PoDialog({
     const sup = suppliers.get(supplierId);
     if (sup === undefined) return;
     const today = localToday();
-    // shortcut: one request per line, fine for a hand-built order; batch by variant ids if lines get bulk-added.
+    // shortcut: one request per line, reading only the first page of a variant's prices; fine for a hand-built
+    // order with short price histories. Batch by variant ids if lines get bulk-added.
     for (const l of lines)
       void qc
         .query({
@@ -115,16 +118,14 @@ export function PoDialog({
           staleTime: 60_000,
         })
         .then((res) => {
+          if (supplierRef.current !== supplierId) return;
           const p = currentPrice(res.items, today);
           if (p?.currency !== sup.currency) return;
           const cost = priceText(p.unitCostMinor, p.currency);
-          setForm((f) => {
-            if (f.supplierId !== supplierId) return f;
-            return {
-              ...f,
-              lines: f.lines.map((x) => (x.key === l.key && x.cost === "" ? { ...x, cost } : x)),
-            };
-          });
+          setForm((f) => ({
+            ...f,
+            lines: f.lines.map((x) => (x.key === l.key && x.cost === "" ? { ...x, cost } : x)),
+          }));
           setPrefilled((cur) => new Map(cur).set(l.key, cost));
         })
         .catch(() => undefined);
@@ -138,6 +139,7 @@ export function PoDialog({
   const pickSupplier = (supplierId: string) => {
     // Costs typed by hand stay; costs taken from the old supplier's list are refilled from the new one's.
     const lines = form.lines.map((l) => (prefilled.get(l.key) === l.cost ? { ...l, cost: "" } : l));
+    supplierRef.current = supplierId;
     setPrefilled(new Map());
     setForm((f) => ({ ...f, supplierId, lines }));
     prefill(
