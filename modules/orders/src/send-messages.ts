@@ -5,7 +5,7 @@ import { SYSTEM_ACTOR } from "./jobs.ts";
 import type pg from "pg";
 
 export interface MessagesDeps {
-  /** wb_worker pool: scans across tenants, writes inside tenant-scoped transactions (column grants in 0002). */
+  /** wb_worker pool: finds tenants via orders.tenants_with_open_messages (0005), writes in tenant-scoped transactions. */
   readonly pool: pg.Pool;
   /** The customer's current email, or null when they have none, were erased or merged away. */
   readonly contacts: { email(tenantId: string, customerId: string): Promise<string | null> };
@@ -44,9 +44,9 @@ export async function runCustomerMessages(deps: MessagesDeps): Promise<number> {
   const log = deps.logger ?? defaultLogger;
   const batch = deps.batch ?? 100;
   const now = deps.now();
-  // Index: customer_messages_open_idx (partial on pending/sending).
+  // Tenant ids only, through a SECURITY DEFINER function (0005): wb_worker has no cross-tenant row read.
   const tenants = await deps.pool.query<{ tenant_id: string }>(
-    `select distinct tenant_id from orders.customer_messages where status in ('pending', 'sending')`,
+    "select t as tenant_id from orders.tenants_with_open_messages() t",
   );
   let sent = 0;
   for (const { tenant_id: tenantId } of tenants.rows) {

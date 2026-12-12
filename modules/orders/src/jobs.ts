@@ -11,7 +11,7 @@ import type pg from "pg";
 export const SYSTEM_ACTOR = "00000000-0000-7000-8000-000000000001";
 
 export interface ExpireDeps {
-  /** wb_worker pool: scans across tenants and runs the tenant-scoped writes (column grants in the migrations). */
+  /** wb_worker pool: finds work through the ids-only discovery functions (0005), writes in tenant-scoped transactions. */
   readonly pool: pg.Pool;
   readonly ids: { uuidv7(): string };
   readonly now: () => Date;
@@ -82,12 +82,9 @@ export async function runOrderExpirySweep(deps: ExpireDeps): Promise<number> {
 
   let orders = 0;
   for (;;) {
-    // Index: orders_hold_idx (partial, by deadline).
+    // Ids only, through a SECURITY DEFINER function (0005): wb_worker has no cross-tenant row read.
     const due = await scan.query<{ tenant_id: string; id: string }>(
-      `select tenant_id, id from orders.orders
-        where status = 'confirmed' and hold_expires_at is not null and hold_expires_at < $1
-          and not (id = any($3::uuid[]))
-        order by hold_expires_at limit $2`,
+      "select tenant_id, id from orders.due_holds($1, $2, $3::uuid[])",
       [now, BATCH, failedOrders],
     );
     // One transaction per order: locks stay short (order row, then its balances) and a failure rolls back one order only.
@@ -125,11 +122,9 @@ export async function runOrderExpirySweep(deps: ExpireDeps): Promise<number> {
 
   let quotes = 0;
   for (;;) {
-    // Index: quotes_expiry_idx (partial, by valid_until); the scan stops at BATCH rows, grouped by tenant here.
+    // One row per expired quote (0005, tenant ids only); the scan stops at BATCH rows, grouped by tenant here.
     const due = await scan.query<{ tenant_id: string }>(
-      `select tenant_id from orders.quotes
-        where status in ${OPEN_QUOTE} and valid_until < $1::date and not (tenant_id = any($3::uuid[]))
-        order by valid_until limit $2`,
+      "select t as tenant_id from orders.expired_quote_tenants($1::date, $2, $3::uuid[]) t",
       [today(now), BATCH, failedTenants],
     );
     for (const tenantId of group(due.rows).keys()) {

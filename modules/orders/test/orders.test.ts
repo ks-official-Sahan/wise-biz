@@ -570,6 +570,28 @@ describe("expiry sweep", () => {
   });
 });
 
+describe("worker discovery", () => {
+  it("gives a bare wb_worker query no cross-tenant rows; the discovery functions return ids only", async () => {
+    await seedStock(h, T1, VARIANT_A, "10");
+    const app = owner();
+    const o = await call(app, "POST", "/orders", orderBody({ customerId: CUSTOMER }));
+    await call(app, "POST", `/orders/${o.body.id}/confirm`, none);
+    await call(app, "POST", "/quotes", quoteBody());
+    for (const table of ["orders.orders", "orders.quotes", "orders.customer_messages"]) {
+      const all = await h.admin.query<{ n: number }>(`select count(*)::int as n from ${table}`);
+      expect(all.rows[0]?.n).toBeGreaterThan(0);
+      const bare = await h.worker.query<{ n: number }>(`select count(*)::int as n from ${table}`);
+      expect(bare.rows[0]?.n, table).toBe(0);
+    }
+    const open = await h.worker.query<{ t: string }>(
+      "select t from orders.tenants_with_open_messages() t",
+    );
+    expect(open.rows.map((r) => r.t)).toContain(T1);
+    const capped = await h.worker.query("select * from orders.due_holds(now(), 5000, '{}')");
+    expect(capped.rows).toHaveLength(0);
+  });
+});
+
 describe("customer messages", () => {
   const msgs = (orderId: string) =>
     h.admin.query<{

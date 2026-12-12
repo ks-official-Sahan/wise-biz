@@ -1,6 +1,6 @@
 # ADR 0013: Scheduled module jobs find work across tenants through narrow wb_worker read policies
 
-Status: accepted · 2026-10-29
+Status: accepted · 2026-10-29 · narrowed by ADR 0033 (ids-only discovery functions for tables with PII)
 
 ## Context
 P1-04 adds scheduled inventory jobs: batches entering an expiry horizon, a nightly drift check (re-derive balances from the ledger), and monthly partition upkeep. Event-driven work (projections, low-stock on `inventory.movement.recorded`) already runs per tenant inside the consumer transaction. A scheduled job has no event and so no tenant: it must first find which tenants have work. With FORCE RLS and an empty `app.tenant_id`, `wb_worker` sees no rows at all, and the table owner is subject to FORCE RLS too, so a SECURITY DEFINER function does not help.
