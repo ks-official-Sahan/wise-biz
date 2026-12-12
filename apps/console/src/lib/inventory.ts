@@ -54,6 +54,7 @@ export const stockKeys = {
   balances: (t: string, loc: string, mode: string) => [t, "stock", "balances", loc, mode] as const,
   thresholds: (t: string, loc: string) => [t, "stock", "thresholds", loc] as const,
   valuation: (t: string, loc: string) => [t, "stock", "valuation", loc] as const,
+  low: (t: string) => [t, "stock", "low"] as const,
 };
 
 /** Balances of one location, a page of 100 at a time (a location can hold 100k variants). */
@@ -89,6 +90,18 @@ export const useThresholds = (t: string, locationId: string) =>
     enabled: locationId !== "",
     staleTime: STALE.list,
     select: (d) => d.thresholds,
+  });
+
+/** Items below their minimum across every location (home tile); under stockKeys.all so receive/adjust refresh it. */
+export const useLowStockCount = (t: string) =>
+  useQuery({
+    queryKey: stockKeys.low(t),
+    queryFn: ({ signal }) =>
+      api<{ items: { locationId: string; low: number }[] }>("GET", "/v1/inventory/low-stock", {
+        signal,
+      }),
+    staleTime: STALE.list,
+    select: (d) => d.items.reduce((n, x) => n + x.low, 0),
   });
 
 /** Stock value at one location; under stockKeys.all so receive/adjust refresh it. */

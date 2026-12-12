@@ -14,6 +14,7 @@ import {
   useNow,
 } from "@/lib/dashboard.ts";
 import { useDevices } from "@/lib/devices.ts";
+import { useLowStockCount } from "@/lib/inventory.ts";
 import { formatPrice } from "@/lib/pricing.ts";
 import { useBranches, useInvites, useMembers, useProfile } from "@/lib/queries.ts";
 import { delta, describeDelta, isoDay, shiftDays, totals } from "@/lib/reports.ts";
@@ -39,6 +40,7 @@ export default function HomePage() {
   const invites = useInvites(t);
   const approvals = useApprovals(t);
   const devices = useDevices(t);
+  const lowStock = useLowStockCount(t);
   const now = useNow();
   const currency = profile.data?.currency ?? "";
   // Today against the same weekday last week: one request over the rollups, never the raw sales.
@@ -95,6 +97,13 @@ export default function HomePage() {
       pending: devices.isPending,
       failed: devices.isError,
       value: String(onlineTerminals(devices.data ?? [], now)),
+    },
+    {
+      label: "Low stock items",
+      href: "/stock",
+      pending: lowStock.isPending,
+      failed: lowStock.isError,
+      value: String(lowStock.data ?? 0),
     },
   ];
 
