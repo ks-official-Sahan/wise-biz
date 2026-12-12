@@ -180,7 +180,7 @@ Started 2026-11-08 at the owner's instruction, before the P1-16 gate passed (the
 - [ ] (P0-08b) Passkey add/delete relies on Better Auth `freshAge` (1 day); consider password re-auth for factor changes — owner: P1-15
 - [ ] (P0-08b) Passkey sign-in skips the email OTP by design (UV-verified passkey = MFA); revisit if a tenant policy demands OTP on every sign-in — owner: P2 policies
 - [ ] (P0-08b) twoFactor plugin always mounts TOTP/backup-code endpoints; hide unused ones — owner: P1-15
-- [ ] (P0-08b) Identity mail failures are logged via console.error (no PII), not the pino logger; inject a logger — owner: P0-12 gate
+- [x] (P0-08b) Identity mail failures are logged via console.error: `createIdentity` now takes a `logger` and the API passes its pino logger (kind + error class only) (cdf7fd2) — owner: P0-12 gate
 - [ ] (P0-08b) Console must strip the invite token from the URL (`history.replaceState`) and send `Referrer-Policy: no-referrer` — owner: P0-10 console
 - [ ] (P0-08b) `listMembers` aggregates roles before LIMIT; page memberships in a CTE first, then join roles (EXPLAIN) — owner: P0-12 gate
 - [ ] (P0-08b) Last-owner rule is enforced only under the advisory lock; any future suspend/remove path must take it (or add a constraint trigger) — owner: P1 member lifecycle
