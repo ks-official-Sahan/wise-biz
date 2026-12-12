@@ -135,3 +135,53 @@
   list-style: none;
   margin-left: -1.25rem;
 }
+.switchRow {
+  display: flex;
+  align-items: center;
+  gap: var(--wb-space-3);
+  min-height: 48px;
+  cursor: pointer;
+}
+.switch {
+  width: 24px;
+  height: 24px;
+  margin: 0;
+  accent-color: var(--wb-color-accent);
+  cursor: inherit;
+}
+.switch:focus-visible {
+  outline: 2px solid var(--wb-color-focus-ring);
+  outline-offset: 2px;
+}
+/* Logo stages: fixed paper colours, so the owner sees each logo on the background it is for. */
+.logoLight,
+.logoDark {
+  display: grid;
+  place-items: center;
+  min-height: 8rem;
+  padding: var(--wb-space-4);
+  border: 1px solid var(--wb-color-border);
+  border-radius: var(--wb-radius-control);
+}
+.logoLight {
+  background: #fff;
+  color: #3d3d3d;
+}
+.logoDark {
+  background: #121212;
+  color: rgb(255 255 255 / 0.87);
+}
+/* The width and height attributes are placeholders; the picture keeps its own size. */
+.logoImg {
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 10rem;
+  object-fit: contain;
+}
+/* Receipt dots stay crisp when the preview scales. */
+.dots {
+  max-width: 100%;
+  height: auto;
+  image-rendering: pixelated;
+}

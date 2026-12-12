@@ -6,11 +6,13 @@ import { Row, Stack } from "@/components/ui.tsx";
 
 import s from "./branding.module.css";
 import { CardEditor } from "./card-editor.tsx";
+import { LogoEditor } from "./logo-editor.tsx";
 import { ReceiptEditor } from "./receipt-editor.tsx";
 import { ThemeEditor } from "./theme-editor.tsx";
 
 const TABS = [
   { id: "theme", label: "Theme" },
+  { id: "logo", label: "Logo" },
   { id: "receipt", label: "Receipt" },
   { id: "card", label: "Loyalty card" },
 ] as const;
@@ -51,7 +53,15 @@ export default function BrandingPage() {
         ))}
       </div>
       <div id="brand-panel" role="tabpanel" aria-labelledby={`brand-tab-${tab}`}>
-        {tab === "theme" ? <ThemeEditor /> : tab === "receipt" ? <ReceiptEditor /> : <CardEditor />}
+        {tab === "theme" ? (
+          <ThemeEditor />
+        ) : tab === "logo" ? (
+          <LogoEditor />
+        ) : tab === "receipt" ? (
+          <ReceiptEditor />
+        ) : (
+          <CardEditor />
+        )}
       </div>
     </Stack>
   );

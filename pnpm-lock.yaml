@@ -399,6 +399,9 @@ importers:
       '@wise-biz/observability':
         specifier: workspace:*
         version: link:../../packages/observability
+      '@wise-biz/receipt':
+        specifier: workspace:*
+        version: link:../../packages/receipt
       '@wise-biz/theme':
         specifier: workspace:*
         version: link:../../packages/theme
