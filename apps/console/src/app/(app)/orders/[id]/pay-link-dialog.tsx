@@ -73,6 +73,8 @@ export function PayLinkDialog({
           <TextField
             label="Link"
             readOnly
+            // The view swap unmounts the focused submit button; land on the link so it is selected for copying.
+            autoFocus
             value={link.url}
             help={`${formatPrice(link.amountMinor ?? owed, link.currency)}. Works until ${new Date(link.expiresAt).toLocaleString()}.`}
             onFocus={(e) => {
