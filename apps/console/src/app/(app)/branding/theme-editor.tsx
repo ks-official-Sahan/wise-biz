@@ -3,6 +3,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
+import { CardFace } from "@/components/card-face.tsx";
 import {
   Alert,
   Badge,
@@ -31,6 +32,7 @@ import {
   useThemeState,
   useThemeVersions,
 } from "@/lib/branding.ts";
+import { DEFAULT_CARD } from "@/lib/cards.ts";
 import { useAttemptKey } from "@/lib/procurement.ts";
 import { useTenant } from "@/lib/tenant.tsx";
 
@@ -446,6 +448,20 @@ function Editor({
               <span className={s.pvMuted}>Fresh every morning</span>
               <span className={s.pvDanger}>Only 2 left</span>
             </div>
+            {/* Cards print on white stock, so they always show the light colours. */}
+            <CardFace
+              side="front"
+              blocks={DEFAULT_CARD.front}
+              kind={DEFAULT_CARD.code}
+              data={{
+                business: tenant.name,
+                name: "Amaya Perera",
+                number: "7000 8000 0001",
+                tier: "Gold",
+                code: "WBC1:0190a8f0-0000-7000-8000-000000000001",
+              }}
+              vars={previewVars(preview.resolved, "light")}
+            />
           </div>
         )}
       </Stack>

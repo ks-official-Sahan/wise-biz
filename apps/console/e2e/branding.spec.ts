@@ -144,6 +144,7 @@ test("changes the brand colour, sees it in the preview, saves a draft and publis
   await expect(page.getByRole("heading", { name: "Branding", level: 1 })).toBeVisible();
   await expect(page.getByText("Live: version 1.")).toBeVisible();
   await expect(page.getByLabel("Theme preview")).toBeVisible();
+  await expect(page.getByLabel("Theme preview").getByLabel("Card front")).toBeVisible();
   await a11y(page);
 
   const accentBefore = await page
