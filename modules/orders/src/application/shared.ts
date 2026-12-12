@@ -32,21 +32,6 @@ export const today = (now: Date): string => now.toISOString().slice(0, 10);
 export const quoteRef = (no: number): string => `Q-${String(no).padStart(6, "0")}`;
 export const orderRef = (no: number): string => `O-${String(no).padStart(6, "0")}`;
 
-/** If-Match carries the row version (an ETag may quote it or mark it weak). Missing or malformed is a 422. */
-export function parseIfMatch(header: string | undefined): number {
-  const m = /^(?:W\/)?"?(\d{1,9})"?$/.exec(header?.trim() ?? "");
-  if (m?.[1] === undefined) {
-    throw new DomainError(
-      "VALIDATION_FAILED",
-      "If-Match header with the current version is required",
-    );
-  }
-  return Number(m[1]);
-}
-
-export const stale = (): DomainError =>
-  new DomainError("PRECONDITION_FAILED", "Version is out of date; reload and retry");
-
 /** Next gapless number for a tenant and kind: one UPDATE ... RETURNING under the row lock, rolled back with the tx. */
 export async function nextNo(
   tx: TxHandle,

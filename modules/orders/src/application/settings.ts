@@ -1,4 +1,4 @@
-import { stale } from "./shared.ts";
+import { stale } from "@wise-biz/module-kit";
 
 import type { SettingsInputSchema, SettingsSchema } from "../schemas.ts";
 import type { TxHandle } from "@wise-biz/db";

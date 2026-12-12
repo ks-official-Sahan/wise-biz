@@ -10,6 +10,7 @@ export {
 } from "./authz.ts";
 export type { AuthorizeResource } from "./authz.ts";
 export { defineModule } from "./define-module.ts";
+export { parseIfMatch, stale } from "./if-match.ts";
 export { DEFAULT_IDEMPOTENCY_TTL_MS } from "./types.ts";
 export type {
   AppEnv,

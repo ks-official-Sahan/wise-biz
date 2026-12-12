@@ -1,5 +1,6 @@
 import { PointsAdjustedV1, PointsExpiredV1, SettingsUpdatedV1 } from "@wise-biz/contracts";
 import { DomainError } from "@wise-biz/errors";
+import { parseIfMatch, stale } from "@wise-biz/module-kit";
 
 import {
   expiryFor,
@@ -24,20 +25,6 @@ import type { z } from "zod";
 const conflict = (message: string) => new DomainError("CONFLICT", message);
 const notFound = () => new DomainError("NOT_FOUND", "Not found");
 const isUnique = (e: unknown) => (e as { code?: string } | null)?.code === "23505";
-
-/** If-Match carries the row version (an ETag may quote it or mark it weak). Missing or malformed is a 422. */
-export function parseIfMatch(header: string | undefined): number {
-  const m = /^(?:W\/)?"?(\d{1,9})"?$/.exec(header?.trim() ?? "");
-  if (m?.[1] === undefined) {
-    throw new DomainError(
-      "VALIDATION_FAILED",
-      "If-Match header with the current version is required",
-    );
-  }
-  return Number(m[1]);
-}
-const stale = () =>
-  new DomainError("PRECONDITION_FAILED", "Version is out of date; reload and retry");
 
 /**
  * Manual correction: a signed ledger row (source adjustment, id) under the customer lock. The id is the idempotency

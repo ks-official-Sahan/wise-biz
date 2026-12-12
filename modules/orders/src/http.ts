@@ -7,6 +7,7 @@ import {
   requireTenant,
   requireTerminal,
   runCommand,
+  parseIfMatch,
 } from "@wise-biz/module-kit";
 
 import { listMessages } from "./application/messages.ts";
@@ -29,7 +30,6 @@ import {
   patchQuoteCommand,
 } from "./application/quotes.ts";
 import { getSettings, putSettingsCommand } from "./application/settings.ts";
-import { parseIfMatch } from "./application/shared.ts";
 import { terminalQueue, terminalQuoteByNo } from "./application/terminal.ts";
 import { renderQuotePdf } from "./pdf.ts";
 import {

@@ -1,3 +1,5 @@
+import { stale } from "@wise-biz/module-kit";
+
 import { addDays } from "../domain/order.ts";
 import { QuoteConvertedV1, QuoteCreatedV1 } from "../events.ts";
 
@@ -15,7 +17,6 @@ import {
   ordersEvent,
   page,
   quoteRef,
-  stale,
   today,
 } from "./shared.ts";
 
