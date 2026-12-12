@@ -299,6 +299,27 @@ describe("HTML receipt", () => {
     expect(renderHtml({ ...doc, qrUrl: "nonsense" })).not.toContain("<a ");
     expect(escapeHtml("a'b")).toBe("a&#39;b");
   });
+
+  it("shows the logo only when a logo URL is given: at the top, or where the template puts it", () => {
+    const plain = renderHtml(doc, { timeZone: "UTC" });
+    expect(plain).not.toContain("<img");
+    const html = renderHtml(doc, { timeZone: "UTC", logoUrl: '/r/ABC/logo?v=2&x="' });
+    expect(html).toContain('<img src="/r/ABC/logo?v=2&amp;x=&quot;" alt="Café Wise &amp; Sons"');
+    expect(html.indexOf("<img")).toBeLessThan(html.indexOf("<h1>"));
+    // The rest of the page is unchanged.
+    expect(html.replace(/<p><img[^>]*><\/p>\n/, "")).toBe(plain);
+
+    const placed = renderHtml(
+      { ...doc, blocks: [{ type: "business" }, { type: "logo" }, { type: "lines" }] },
+      { logoUrl: "/r/ABC/logo?v=2" },
+    );
+    expect(placed.indexOf("<h1>")).toBeLessThan(placed.indexOf("<img"));
+    expect(placed.indexOf("<img")).toBeLessThan(placed.indexOf("Green Tea"));
+    // A template without a logo block prints no logo, here as on paper.
+    expect(
+      renderHtml({ ...doc, blocks: [{ type: "lines" }] }, { logoUrl: "/r/ABC/logo?v=2" }),
+    ).not.toContain("<img");
+  });
 });
 
 describe("code page 858", () => {

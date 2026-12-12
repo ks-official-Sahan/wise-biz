@@ -24,10 +24,13 @@ function safeUrl(url: string): string | undefined {
 }
 
 /**
- * The digital receipt: a small self-contained HTML document (inline CSS, no scripts, no remote assets), safe to email,
- * show behind a shortlink or print from a browser.
+ * The digital receipt: a small self-contained HTML document (inline CSS, no scripts), safe to email, show behind a
+ * shortlink or print from a browser. Its only outside asset is the logo, and only when the caller passes `logoUrl`.
  */
-export function renderHtml(doc: ReceiptDoc, options: { timeZone?: string } = {}): string {
+export function renderHtml(
+  doc: ReceiptDoc,
+  options: { timeZone?: string; logoUrl?: string } = {},
+): string {
   const m = (v: number) => escapeHtml(formatMinor(v, doc.currency, doc.locale));
   const rows = (items: readonly { label: string; value: string; strong?: boolean }[]) =>
     items
@@ -70,6 +73,10 @@ export function renderHtml(doc: ReceiptDoc, options: { timeZone?: string } = {})
     (items ?? []).map((t) => `<p>${escapeHtml(t)}</p>`).join("");
   const qr =
     link === undefined ? "" : `<p><a href="${escapeHtml(link)}">${escapeHtml(link)}</a></p>`;
+  const logo =
+    options.logoUrl === undefined
+      ? ""
+      : `<p><img src="${escapeHtml(options.logoUrl)}" alt="${escapeHtml(doc.store.name)}" style="max-width:100%;max-height:96px"></p>`;
   const block: Record<ReceiptBlock["type"], (b: ReceiptBlock) => string> = {
     business: () =>
       `<h1>${escapeHtml(doc.store.name)}</h1>${para(doc.store.address)}${para(doc.store.taxIds)}${para(doc.header)}`,
@@ -84,15 +91,17 @@ export function renderHtml(doc: ReceiptDoc, options: { timeZone?: string } = {})
         ? ""
         : `<p style="text-align:${b.align ?? "left"}">${escapeHtml(b.text)}</p>`,
     qr: () => qr,
-    // shortcut: the page has no logo bytes and a screen needs no barcode; add when logo upload lands.
-    logo: () => "",
+    logo: () => logo,
+    // A screen needs no barcode: the page itself is the proof of purchase.
     barcode: () => "",
   };
   const body =
     doc.blocks === undefined
-      ? (["business", "sale-info", "lines", "totals", "payments"] as const)
+      ? (logo === "" ? "" : `${logo}\n`) +
+        (["business", "sale-info", "lines", "totals", "payments"] as const)
           .map((type) => block[type]({ type }))
-          .join("\n") + `${para(doc.footer)}${qr}`
+          .join("\n") +
+        `${para(doc.footer)}${qr}`
       : doc.blocks
           .map((b) => block[b.type](b))
           .filter((h) => h !== "")
