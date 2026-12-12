@@ -68,8 +68,16 @@ const deps = (): ModuleDeps => ({
   idempotencyCache,
 });
 
-/** A signed till of `tenantId` instead of a user, when `device` is given. */
-function appFor(tenantId: string, role: string, device?: "active" | "suspended") {
+/**
+ * A signed till of `tenantId` instead of a user, when `device` is given; `sessionTenant` also sends a user session of
+ * that business alongside the signature.
+ */
+function appFor(
+  tenantId: string,
+  role: string,
+  device?: "active" | "suspended",
+  sessionTenant?: string,
+) {
   const app = new OpenAPIHono<AppEnv>({
     defaultHook: (r) => {
       if (!r.success) throw new DomainError("VALIDATION_FAILED", "invalid request");
@@ -79,12 +87,12 @@ function appFor(tenantId: string, role: string, device?: "active" | "suspended")
     c.set("requestId", "req-12345678");
     c.set(
       "auth",
-      device === undefined
+      device === undefined || sessionTenant !== undefined
         ? {
             kind: "user",
             userId: ACTOR,
             sessionId: "01900000-0000-7000-8000-0000000000aa",
-            tenantId,
+            tenantId: sessionTenant ?? tenantId,
             roles: [role],
             branchScope: "all",
             permissionsVersion: 1,
@@ -660,6 +668,9 @@ describe("fonts", () => {
       401,
     );
     expect((await appFor(T2, "none", "active").request("/v1/theming/font/file")).status).toBe(404);
+    // With a signature, the till's business decides the scope: an owner session of another business does not widen it.
+    const mixed = appFor(T2, "owner", "active", T1);
+    expect((await mixed.request("/v1/theming/font/file")).status).toBe(404);
     // The signature must match the key: WOFF2 bytes under an .otf key, or a renamed image, never save.
     const otf = await upload(app, WOFF2, "otf");
     const { version } = await body<Font>(saved);
