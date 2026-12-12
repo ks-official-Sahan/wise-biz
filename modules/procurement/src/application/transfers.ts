@@ -429,6 +429,7 @@ export async function dispatchTransferCommand(
       procurementEvent(TransferDispatchedV1, ctx, `transfer/${id}`, {
         transferId: id,
         transferNo: after.transferNo,
+        version: after.version,
         fromLocationId: row.from_location_id,
         toLocationId: row.to_location_id,
         currency,

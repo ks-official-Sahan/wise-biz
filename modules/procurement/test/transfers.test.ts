@@ -242,6 +242,13 @@ describe("dispatch and receive move stock through the in-transit location", () =
     ]);
     expect(await onHand(v, SRC)).toBe(6);
     expect(await onHand(v, await transitLocation(t.id))).toBe(4);
+    // The event carries the version a till receives against (sync "transfers" dataset).
+    const e = await admin.query<{ version: number }>(
+      `select (payload->'data'->>'version')::int as version from infra.outbox
+        where tenant_id = $1 and type = 'procurement.transfer.dispatched' and payload->'data'->>'transferId' = $2`,
+      [T1, t.id],
+    );
+    expect(e.rows).toEqual([{ version: d.body.version }]);
   });
 
   it("receive with a shortage writes the write-off at transit and leaves the holding location empty", async () => {

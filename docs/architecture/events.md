@@ -97,4 +97,4 @@ Keyed by `tenantId` so a quote's events and the order it became stay in order. I
 
 ## Realtime fan-out
 
-Consumers publish compact notices to Redis pub/sub `rt:{tenantId}:{channel}` (sync: `all:{dataset}`, `l:{locationId}:stock_branch`, `l:{locationId}:counts`); `apps/realtime` forwards to subscribed WS/SSE clients after checking the subscriber's permissions. Dashboards receive increments, not full reloads. Throttle per connection (max 4 msgs/s, coalesce).
+Consumers publish compact notices to Redis pub/sub `rt:{tenantId}:{channel}` (sync: `all:{dataset}`, `l:{locationId}:stock_branch`, `l:{locationId}:counts`, `l:{locationId}:transfers`); `apps/realtime` forwards to subscribed WS/SSE clients after checking the subscriber's permissions. Dashboards receive increments, not full reloads. Throttle per connection (max 4 msgs/s, coalesce).

@@ -19,7 +19,8 @@ export type Dataset =
   | "entitlements"
   | "theme"
   | "receipt_template"
-  | "counts";
+  | "counts"
+  | "transfers";
 
 export interface PullChange {
   readonly entity: string;

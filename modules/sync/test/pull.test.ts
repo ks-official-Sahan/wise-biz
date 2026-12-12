@@ -117,7 +117,15 @@ async function settled(tenantId: string): Promise<void> {
 const read = <R>(fn: Parameters<typeof withTenantTx<R>>[2], tenantId = T) =>
   withTenantTx(pool, { tenantId, requestId: "req-12345678" }, fn);
 const pull = (
-  dataset: "catalog" | "prices" | "tax" | "promotions" | "stock_branch" | "loyalty" | "counts",
+  dataset:
+    | "catalog"
+    | "prices"
+    | "tax"
+    | "promotions"
+    | "stock_branch"
+    | "loyalty"
+    | "counts"
+    | "transfers",
   cursor?: string,
   limit = 500,
   branch = BRANCH,
@@ -285,6 +293,55 @@ describe("changesOf", () => {
       ).toMatchObject([
         { dataset: "counts", scopeKey: LOC, entityId: count, op: "delete", payload: null },
       ]);
+    // Dispatched transfers: scoped to the destination, allowlisted (no cost or value), dropped on receive.
+    const tr = uuidv7();
+    const dispatchedData = {
+      transferId: tr,
+      transferNo: 7,
+      version: 2,
+      fromLocationId: OTHER_LOC,
+      toLocationId: LOC,
+      currency: "USD",
+      valueMinor: 1200,
+      lines: [{ line: 1, variantId: v, dispatchedQty: "4", valueMinor: 1200 }],
+    };
+    expect(changesOf(event("procurement.transfer.dispatched", dispatchedData)).rows).toEqual([
+      {
+        dataset: "transfers",
+        scopeKey: LOC,
+        entity: "transfer",
+        entityId: tr,
+        op: "upsert",
+        version: 0,
+        payload: {
+          transferId: tr,
+          transferNo: 7,
+          version: 2,
+          fromLocationId: OTHER_LOC,
+          toLocationId: LOC,
+          lines: [{ line: 1, variantId: v, dispatchedQty: "4" }],
+        },
+      },
+    ]);
+    // From before the version rode along: the till could not receive it.
+    expect(
+      changesOf(event("procurement.transfer.dispatched", { ...dispatchedData, version: undefined }))
+        .rows,
+    ).toEqual([]);
+    expect(
+      changesOf(
+        event("procurement.transfer.received", {
+          transferId: tr,
+          transferNo: 7,
+          fromLocationId: OTHER_LOC,
+          toLocationId: LOC,
+          currency: "USD",
+          lines: [],
+        }),
+      ).rows,
+    ).toMatchObject([
+      { dataset: "transfers", scopeKey: LOC, entityId: tr, op: "delete", payload: null },
+    ]);
     // One published theme per tenant: the device keeps the newest under a fixed id.
     const input = { brand: "#0f766e" };
     expect(
@@ -529,6 +586,30 @@ describe("pull", () => {
       counts = await pull("counts");
     }
     expect(counts.changes.map((c) => c.entityId)).toEqual([mineCount]);
+    // Transfers follow the destination's location scope.
+    const mineTransfer = uuidv7();
+    for (const [transferId, toLocationId] of [
+      [mineTransfer, LOC],
+      [uuidv7(), OTHER_LOC],
+    ] as const)
+      await consume(
+        event("procurement.transfer.dispatched", {
+          transferId,
+          transferNo: 1,
+          version: 2,
+          fromLocationId: OTHER_LOC,
+          toLocationId,
+          currency: "USD",
+          valueMinor: 0,
+          lines: [],
+        }),
+      );
+    let transfers = await pull("transfers");
+    for (let i = 0; i < 50 && transfers.changes.length === 0; i++) {
+      await new Promise((r) => setTimeout(r, 100));
+      transfers = await pull("transfers");
+    }
+    expect(transfers.changes.map((c) => c.entityId)).toEqual([mineTransfer]);
     expect((await pull("catalog", undefined, 500, BRANCH, OTHER)).changes).toEqual([]);
   });
 
@@ -750,6 +831,7 @@ describe("realtime hints", () => {
       "all:theme",
       "all:receipt_template",
       `l:${LOC}:counts`,
+      `l:${LOC}:transfers`,
     ]);
     expect(verifyTicket(SECRET, body.token, 1_000_000)).toMatchObject({
       tid: T,

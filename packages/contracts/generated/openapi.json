@@ -7794,7 +7794,8 @@
               "loyalty",
               "theme",
               "receipt_template",
-              "counts"
+              "counts",
+              "transfers"
             ],
             "type": "string"
           },
@@ -7857,7 +7858,8 @@
               "loyalty",
               "theme",
               "receipt_template",
-              "counts"
+              "counts",
+              "transfers"
             ],
             "type": "string"
           },
@@ -20368,7 +20370,8 @@
                 "loyalty",
                 "theme",
                 "receipt_template",
-                "counts"
+                "counts",
+                "transfers"
               ],
               "type": "string"
             }
@@ -20407,7 +20410,8 @@
                 "loyalty",
                 "theme",
                 "receipt_template",
-                "counts"
+                "counts",
+                "transfers"
               ],
               "type": "string"
             }

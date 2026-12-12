@@ -102,13 +102,18 @@ export const PurchaseOrderClosedV1 = defineEvent(
   }),
 );
 
-/** Dispatched: stock left the source into the transfer's holding location. `valueMinor` is what is now in transit. */
+/**
+ * Dispatched: stock left the source into the transfer's holding location. `valueMinor` is what is now in transit.
+ * `version` is the transfer's version after dispatch, so a till can receive it (sync "transfers" dataset); optional
+ * because events written before it existed lack it.
+ */
 export const TransferDispatchedV1 = defineEvent(
   "procurement.transfer.dispatched",
   1,
   z.object({
     transferId: z.string(),
     transferNo: z.number().int(),
+    version: z.number().int().optional(),
     fromLocationId: z.string(),
     toLocationId: z.string(),
     currency: z.string(),

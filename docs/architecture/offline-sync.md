@@ -20,6 +20,7 @@ One writer per DB: all writes go through `@wise-biz/sync`'s serialized write que
 | Prices, tax rules, promotions, FX snapshot | down | delta; versioned with validity |
 | Stock balances for this branch | down | delta, informational only |
 | Open stock counts at this branch's locations (kind, blind, cycle scope) | down | delta; removed on close or cancel |
+| Transfers dispatched to this branch's locations (lines, dispatched qty, version; no cost) | down | delta; removed on receive |
 | Customers (recent + branch-relevant) + loyalty balances | down | delta; on-demand lookup when online |
 | Permissions snapshot + operator PIN hashes | down | signed by server, expires (default 72 h) |
 | Entitlements token | down | signed, offline grace 7 days |

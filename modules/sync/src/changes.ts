@@ -180,6 +180,47 @@ export function changesOf(payload: unknown): { tenantId: string; rows: ChangeRow
       case "inventory.count.cancelled":
         // Counting is over: the till drops the count (a recount reopens it with a new upsert).
         return [remove("counts", "count", need(d, "countId"), 0, need(d, "locationId"))];
+      case "procurement.transfer.dispatched": {
+        // A transfer on its way to a location of this branch, for the till to receive. Allowlist: never cost or value.
+        // Events from before the version rode along are skipped (the till could not send a receive without it).
+        const x = z
+          .object({
+            transferId: str,
+            transferNo: z.number().int(),
+            version: z.number().int().optional(),
+            fromLocationId: str,
+            toLocationId: str,
+            lines: z.array(
+              z.object({ line: z.number().int(), variantId: str, dispatchedQty: str }),
+            ),
+          })
+          .parse(d);
+        if (x.version === undefined) return [];
+        return [
+          upsert(
+            "transfers",
+            "transfer",
+            x.transferId,
+            {
+              transferId: x.transferId,
+              transferNo: x.transferNo,
+              version: x.version,
+              fromLocationId: x.fromLocationId,
+              toLocationId: x.toLocationId,
+              lines: x.lines.map((l) => ({
+                line: l.line,
+                variantId: l.variantId,
+                dispatchedQty: l.dispatchedQty,
+              })),
+            },
+            0,
+            x.toLocationId,
+          ),
+        ];
+      }
+      case "procurement.transfer.received":
+        // A dispatched transfer can only be received (never cancelled), so this is its one way off the till.
+        return [remove("transfers", "transfer", need(d, "transferId"), 0, need(d, "toLocationId"))];
       case "loyalty.settings.updated": {
         const x = Settings.parse(d);
         return [upsert("loyalty", "settings", "settings", x, x.version)];
@@ -365,6 +406,8 @@ const EVENTS = [
   "inventory.count.recount_requested@v1",
   "inventory.count.closed@v1",
   "inventory.count.cancelled@v1",
+  "procurement.transfer.dispatched@v1",
+  "procurement.transfer.received@v1",
   "loyalty.settings.updated@v1",
   "loyalty.points.earned@v1",
   "loyalty.points.redeemed@v1",
