@@ -29,7 +29,7 @@ import {
 import { useProfile } from "@/lib/queries.ts";
 import { useTenant } from "@/lib/tenant.tsx";
 
-import { NewPoDialog } from "./po-dialog.tsx";
+import { PoDialog } from "./po-dialog.tsx";
 import s from "./procurement.module.css";
 import { SupplierDialog } from "./supplier-dialog.tsx";
 
@@ -200,7 +200,7 @@ function OrdersPanel() {
       ) : null}
 
       {creating ? (
-        <NewPoDialog
+        <PoDialog
           onClose={() => {
             setCreating(false);
             focus.restore();

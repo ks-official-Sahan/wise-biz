@@ -5,7 +5,7 @@ import { isCurrency, money, multiply } from "@wise-biz/money";
 import { useEffect, useMemo, useRef } from "react";
 
 import { ApiError, api } from "./api.ts";
-import { formatPrice, newId, parsePrice } from "./pricing.ts";
+import { formatPrice, newId, parsePrice, priceText } from "./pricing.ts";
 import { STALE, keys } from "./queries.ts";
 
 import type { Location } from "./types.ts";
@@ -470,6 +470,28 @@ function checkUniqueVariants(lines: readonly DraftLine[], errors: Map<string, st
       errors.set(`${l.key}.variantId`, "This product is already on a line.");
     seen.add(l.variantId);
   }
+}
+
+/** A draft PO as an editable form: costs back to plain text in the order's currency. */
+export function poForm(
+  po: Pick<
+    PurchaseOrder,
+    "supplierId" | "branchId" | "locationId" | "currency" | "expectedOn" | "notes" | "lines"
+  >,
+): PoForm {
+  return {
+    supplierId: po.supplierId,
+    branchId: po.branchId,
+    locationId: po.locationId,
+    expectedOn: po.expectedOn ?? "",
+    notes: po.notes,
+    lines: po.lines.map((l) => ({
+      key: newId(),
+      variantId: l.variantId,
+      qty: l.orderedQty,
+      cost: priceText(l.unitCostMinor, po.currency),
+    })),
+  };
 }
 
 export function buildPo(f: PoForm, currency: string): Built<PoBody> {

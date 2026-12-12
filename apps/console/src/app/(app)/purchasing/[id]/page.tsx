@@ -30,13 +30,14 @@ import {
 import { useLocations } from "@/lib/queries.ts";
 import { useTenant } from "@/lib/tenant.tsx";
 
+import { PoDialog } from "../po-dialog.tsx";
 import s from "../procurement.module.css";
 
 import { ReceivePoDialog } from "./receive-dialog.tsx";
 
 import type { MouseEvent } from "react";
 
-type ActionKind = "receive" | "send" | "close" | "cancel";
+type ActionKind = "edit" | "receive" | "send" | "close" | "cancel";
 
 export default function PurchaseOrderPage() {
   const { id } = useParams<{ id: string }>();
@@ -123,6 +124,16 @@ export default function PurchaseOrderPage() {
               Close order
             </Button>
           ) : null}
+          {x.status === "draft" ? (
+            <Button
+              variant="secondary"
+              onClick={(e) => {
+                open("edit", e);
+              }}
+            >
+              Edit draft
+            </Button>
+          ) : null}
           {actions.send ? (
             <Button
               onClick={(e) => {
@@ -200,6 +211,7 @@ export default function PurchaseOrderPage() {
         </table>
       </div>
 
+      {dialog === "edit" ? <PoDialog po={x} titles={titles} onClose={close} /> : null}
       {dialog === "receive" ? <ReceivePoDialog po={x} titles={titles} onClose={close} /> : null}
       {dialog === "send" ? (
         <ConfirmAction

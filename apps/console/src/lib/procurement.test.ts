@@ -13,6 +13,7 @@ import {
   openQty,
   overReceiptHint,
   poActions,
+  poForm,
   poQuery,
   qtyUnits,
   receiveHint,
@@ -224,6 +225,24 @@ describe("forms", () => {
         lines: [{ variantId: ID, orderedQty: "12", unitCostMinor: 250 }],
       },
     });
+  });
+
+  it("prefills an edit form from a draft that rebuilds to the same lines", () => {
+    const form = poForm({
+      supplierId: ID,
+      branchId: ID,
+      locationId: ID,
+      currency: "LKR",
+      expectedOn: null,
+      notes: "rush",
+      lines: [{ line: 1, variantId: ID, orderedQty: "12.5", unitCostMinor: 1205 }],
+    } as never);
+    expect(form.lines.map((l) => [l.variantId, l.qty, l.cost])).toEqual([[ID, "12.5", "12.05"]]);
+    expect(form).toMatchObject({ expectedOn: "", notes: "rush" });
+    const r = buildPo(form, "LKR");
+    expect(r.ok && r.body.lines).toEqual([
+      { variantId: ID, orderedQty: "12.5", unitCostMinor: 1205 },
+    ]);
   });
 
   it("refuses an empty PO, a duplicate variant and a zero quantity", () => {

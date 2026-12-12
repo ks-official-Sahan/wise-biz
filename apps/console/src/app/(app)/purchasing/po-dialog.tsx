@@ -11,6 +11,7 @@ import { newId } from "@/lib/pricing.ts";
 import {
   actionErrorText,
   buildPo,
+  poForm,
   procurementKeys,
   useAttemptKey,
   useSupplierNames,
@@ -33,8 +34,19 @@ const EMPTY: PoForm = {
   lines: [],
 };
 
-/** New draft purchase order. Unit costs are in the supplier's currency. Creating it opens the draft. */
-export function NewPoDialog({ onClose }: { readonly onClose: () => void }) {
+/**
+ * New draft purchase order, or an edit of a draft when `po` is given. Unit costs are in the supplier's currency.
+ * Creating opens the draft. An edit replaces the lines, expected date and notes; supplier and location stay.
+ */
+export function PoDialog({
+  po,
+  titles: knownTitles,
+  onClose,
+}: {
+  readonly po?: PurchaseOrder;
+  readonly titles?: ReadonlyMap<string, string>;
+  readonly onClose: () => void;
+}) {
   const { tenant } = useTenant();
   const t = tenant.tenantId;
   const qc = useQueryClient();
@@ -42,28 +54,38 @@ export function NewPoDialog({ onClose }: { readonly onClose: () => void }) {
   const keyFor = useAttemptKey();
   const suppliers = useSupplierNames(t);
   const branches = useBranches(t);
-  const [form, setForm] = useState<PoForm>(EMPTY);
-  const [titles, setTitles] = useState<ReadonlyMap<string, string>>(new Map());
+  const [form, setForm] = useState<PoForm>(() => (po === undefined ? EMPTY : poForm(po)));
+  const [titles, setTitles] = useState<ReadonlyMap<string, string>>(knownTitles ?? new Map());
   const [errors, setErrors] = useState<ReadonlyMap<string, string>>(new Map());
+  // Pinned: after a clash the PO reloads behind the dialog, and a retry must not overwrite edits it never showed.
+  const [baseVersion] = useState(po?.version);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const activeSuppliers = useMemo(
     () =>
       [...suppliers.values()]
-        .filter((x) => x.archivedAt === null)
+        .filter((x) => x.archivedAt === null || x.id === po?.supplierId)
         .sort((a, b) => a.name.localeCompare(b.name)),
-    [suppliers],
+    [suppliers, po?.supplierId],
   );
   const supplier = suppliers.get(form.supplierId);
-  const currency = supplier?.currency ?? "";
-  const activeBranches = (branches.data ?? []).filter((b) => !b.archived);
+  const currency = po?.currency ?? supplier?.currency ?? "";
+  const activeBranches = (branches.data ?? []).filter(
+    (b) => !b.archived || b.branchId === po?.branchId,
+  );
   const branchId = form.branchId !== "" ? form.branchId : (activeBranches[0]?.branchId ?? "");
   const locations = useLocations(t, branchId === "" ? null : branchId);
-  const activeLocations = (locations.data ?? []).filter((l) => !l.archived);
-  const locationId = activeLocations.some((l) => l.locationId === form.locationId)
-    ? form.locationId
-    : (activeLocations[0]?.locationId ?? "");
+  const activeLocations = (locations.data ?? []).filter(
+    (l) => !l.archived || l.locationId === po?.locationId,
+  );
+  // An edit keeps the draft's location even if it was archived since; the PUT does not change it.
+  const locationId =
+    po !== undefined
+      ? po.locationId
+      : activeLocations.some((l) => l.locationId === form.locationId)
+        ? form.locationId
+        : (activeLocations[0]?.locationId ?? "");
 
   const patch = (p: Partial<PoForm>) => {
     setForm((f) => ({ ...f, ...p }));
@@ -91,22 +113,48 @@ export function NewPoDialog({ onClose }: { readonly onClose: () => void }) {
     setBusy(true);
     setError(null);
     try {
-      const created = await api<PurchaseOrder>("POST", "/v1/procurement/purchase-orders", {
-        body: built.body,
-        idempotencyKey: keyFor(JSON.stringify(built.body)),
-      });
+      if (po === undefined) {
+        const created = await api<PurchaseOrder>("POST", "/v1/procurement/purchase-orders", {
+          body: built.body,
+          idempotencyKey: keyFor(JSON.stringify(built.body)),
+        });
+        await qc.invalidateQueries({ queryKey: procurementKeys.all(t) });
+        onClose();
+        router.push(`/purchasing/${created.id}`);
+        return;
+      }
+      const { expectedOn, notes, lines } = built.body;
+      const body = { version: baseVersion ?? po.version, expectedOn, notes, lines };
+      await api<PurchaseOrder>(
+        "PUT",
+        `/v1/procurement/purchase-orders/${encodeURIComponent(po.id)}`,
+        {
+          body,
+          idempotencyKey: keyFor(JSON.stringify(body)),
+        },
+      );
       await qc.invalidateQueries({ queryKey: procurementKeys.all(t) });
       onClose();
-      router.push(`/purchasing/${created.id}`);
     } catch (err) {
-      setError(actionErrorText(err, "Could not create the order. Try again."));
+      // A version clash means someone else changed the draft: reload it behind the dialog.
+      if (po !== undefined) void qc.invalidateQueries({ queryKey: procurementKeys.all(t) });
+      setError(
+        actionErrorText(
+          err,
+          `Could not ${po === undefined ? "create" : "save"} the order. Try again.`,
+        ),
+      );
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <Dialog open title="New purchase order" onClose={onClose}>
+    <Dialog
+      open
+      title={po === undefined ? "New purchase order" : `Edit PO ${String(po.poNo)}`}
+      onClose={onClose}
+    >
       <form
         className={s.form}
         onSubmit={(e) => {
@@ -116,6 +164,7 @@ export function NewPoDialog({ onClose }: { readonly onClose: () => void }) {
         {error === null ? null : <Alert tone="danger">{error}</Alert>}
         <SelectField
           label="Supplier"
+          disabled={po !== undefined}
           value={form.supplierId}
           error={errors.get("supplierId")}
           options={[
@@ -132,6 +181,7 @@ export function NewPoDialog({ onClose }: { readonly onClose: () => void }) {
         <div className={s.grid}>
           <SelectField
             label="Branch"
+            disabled={po !== undefined}
             value={branchId}
             options={activeBranches.map((b) => ({ value: b.branchId, label: b.name }))}
             onChange={(e) => {
@@ -140,6 +190,7 @@ export function NewPoDialog({ onClose }: { readonly onClose: () => void }) {
           />
           <SelectField
             label="Receive into"
+            disabled={po !== undefined}
             value={locationId}
             error={errors.get("locationId")}
             options={activeLocations.map((l) => ({ value: l.locationId, label: l.name }))}
@@ -167,7 +218,7 @@ export function NewPoDialog({ onClose }: { readonly onClose: () => void }) {
         <VariantPicker label="Add a product" onPick={addLine} />
         {errors.get("lines") === undefined ? null : <p role="alert">{errors.get("lines")}</p>}
         {form.lines.map((l) => {
-          const title = titles.get(l.variantId) ?? "Product";
+          const title = titles.get(l.variantId) ?? knownTitles?.get(l.variantId) ?? "Product";
           return (
             <fieldset key={l.key} className={s.line}>
               <legend>{title}</legend>
@@ -207,7 +258,7 @@ export function NewPoDialog({ onClose }: { readonly onClose: () => void }) {
             Cancel
           </Button>
           <Button type="submit" busy={busy} disabled={form.lines.length === 0}>
-            Create draft order
+            {po === undefined ? "Create draft order" : "Save changes"}
           </Button>
         </Row>
       </form>
