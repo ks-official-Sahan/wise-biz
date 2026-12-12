@@ -49,6 +49,16 @@ export interface Fee {
   readonly active: boolean;
   readonly version: number;
 }
+/** 1 base = rate quote (decimal string, never a float). source: manual | provider. */
+export interface FxRate {
+  readonly id: string;
+  readonly base: string;
+  readonly quote: string;
+  readonly rate: string;
+  readonly validFrom: string;
+  readonly source: string;
+}
+
 export type Target =
   | { readonly kind: "cart" }
   | {
@@ -105,6 +115,7 @@ export const pricingKeys = {
   prices: (t: string, id: string) => [t, "pricing", "prices", id] as const,
   regions: (t: string) => [t, "pricing", "regions"] as const,
   fees: (t: string) => [t, "pricing", "fees"] as const,
+  fx: (t: string) => [t, "pricing", "fx-rates"] as const,
   promotions: (t: string, status: string) => [t, "pricing", "promotions", status] as const,
   promotion: (t: string, id: string) => [t, "pricing", "promotion", id] as const,
   coupons: (t: string, id: string) => [t, "pricing", "coupons", id] as const,
@@ -142,6 +153,14 @@ export const useFees = (t: string) =>
     queryFn: ({ signal }) => api<{ fees: Fee[] }>("GET", "/v1/pricing/fees", { signal }),
     staleTime: STALE.list,
     select: (d) => d.fees,
+  });
+
+export const useFxRates = (t: string) =>
+  useQuery({
+    queryKey: pricingKeys.fx(t),
+    queryFn: ({ signal }) => api<{ fxRates: FxRate[] }>("GET", "/v1/pricing/fx-rates", { signal }),
+    staleTime: STALE.list,
+    select: (d) => d.fxRates,
   });
 
 export const usePromotion = (t: string, id: string) =>
@@ -245,6 +264,14 @@ export function parsePercent(input: string): number | string {
   if (!/^\d{1,3}(\.\d{1,2})?$/.test(text)) return "Enter a percentage like 10 or 12.5.";
   const bps = Math.round(Number(text) * 100);
   return bps > 10_000 ? "A percentage cannot be over 100." : bps;
+}
+
+/** An FX rate as typed → the decimal string the API takes (mirrors CreateFxRateSchema), or a message. */
+export function parseFxRate(input: string): { rate: string } | { error: string } {
+  const text = input.trim();
+  return /^(?!0+(\.0+)?$)\d{1,10}(\.\d{1,10})?$/.test(text)
+    ? { rate: text }
+    : { error: "Enter a rate above 0, like 1.1 or 298.45 (up to 10 decimals)." };
 }
 
 // ---- price list editing ----

@@ -5,6 +5,7 @@ import { useState } from "react";
 import { Row, Stack } from "@/components/ui.tsx";
 
 import { FeesTab } from "./fees-tab.tsx";
+import { FxTab } from "./fx-tab.tsx";
 import { PriceListsTab } from "./price-lists-tab.tsx";
 import s from "./pricing.module.css";
 import { PromotionsTab } from "./promotions-tab.tsx";
@@ -15,6 +16,7 @@ const TABS = [
   { id: "promotions", label: "Promotions" },
   { id: "tax", label: "Tax regions" },
   { id: "fees", label: "Fees" },
+  { id: "fx", label: "FX rates" },
 ] as const;
 type TabId = (typeof TABS)[number]["id"];
 
@@ -57,6 +59,7 @@ export default function PricingPage() {
         {tab === "promotions" ? <PromotionsTab /> : null}
         {tab === "tax" ? <TaxTab /> : null}
         {tab === "fees" ? <FeesTab /> : null}
+        {tab === "fx" ? <FxTab /> : null}
       </div>
     </Stack>
   );

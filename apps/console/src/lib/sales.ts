@@ -91,6 +91,8 @@ export interface ZReport {
     countedMinor: number;
     overShortMinor: number;
   };
+  /** Foreign notes taken, in their own minor units; kept out of Expected. Absent before P2-08c. */
+  readonly foreignCash?: readonly { currency: string; salesMinor: number; voidedMinor: number }[];
   readonly drawerOpens: number;
 }
 export interface Shift {

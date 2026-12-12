@@ -143,6 +143,12 @@ export default function ShiftPage() {
             </dd>
             <dt>Over / short</dt>
             <dd>{m(z.cash.overShortMinor)}</dd>
+            {(z.foreignCash ?? []).map((f) => (
+              <div key={f.currency} className={own.dlGroup}>
+                <dt>{`Foreign cash ${f.currency}`}</dt>
+                <dd>{`${formatPrice(f.salesMinor - f.voidedMinor, f.currency)} (counted apart)`}</dd>
+              </div>
+            ))}
             <dt>Drawer opened</dt>
             <dd>{`${String(z.drawerOpens)} times`}</dd>
           </dl>

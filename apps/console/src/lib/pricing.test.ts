@@ -7,6 +7,7 @@ import {
   exampleEffect,
   formFromPromotion,
   formatPrice,
+  parseFxRate,
   parsePercent,
   parsePrice,
   priceChanges,
@@ -234,5 +235,16 @@ describe("promotions", () => {
     );
     expect(built.ok).toBe(false);
     if (!built.ok) expect(built.errors.effectKind).toMatch(/cart promotion/);
+  });
+});
+
+describe("parseFxRate", () => {
+  it("keeps a positive decimal as typed, trimmed", () => {
+    expect(parseFxRate(" 1.1 ")).toEqual({ rate: "1.1" });
+    expect(parseFxRate("298.4567")).toEqual({ rate: "298.4567" });
+  });
+  it("rejects zero, negatives, and junk with a message", () => {
+    for (const bad of ["", "0", "0.000", "-1", "1,5", "abc", "1.12345678901"])
+      expect(parseFxRate(bad)).toEqual({ error: expect.stringMatching(/^Enter/) as string });
   });
 });
