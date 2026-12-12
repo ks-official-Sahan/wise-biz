@@ -51,6 +51,7 @@ export async function startIdentity(): Promise<IdentityHarness> {
     trustedOrigins: [ORIGIN],
     mailer,
     consoleUrl: CONSOLE_URL,
+    logger: { error: () => undefined },
     rpId: RP_ID,
     rpOrigins: [ORIGIN],
   };

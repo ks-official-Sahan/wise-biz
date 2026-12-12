@@ -81,6 +81,7 @@ async function main(): Promise<void> {
       trustedOrigins: [...env.CORS_ORIGINS],
       mailer: createMailer(env),
       consoleUrl: env.CONSOLE_URL,
+      logger: { error: (obj, msg) => console.error(msg, obj) },
       rpId: env.AUTH_RP_ID,
       rpOrigins: env.CORS_ORIGINS.filter((o) => o !== "*"),
     });

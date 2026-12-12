@@ -105,24 +105,21 @@ describe("email verification", () => {
   });
 
   it("keeps sign-up working when the provider fails, and logs only the error class", async () => {
+    const logged: string[] = [];
     const failing = h.build({
       mailer: {
         send: () => Promise.reject(new MailError("smtp_ECONNREFUSED", true)),
       },
+      logger: { error: (obj, msg) => logged.push(`${JSON.stringify(obj)} ${msg}`) },
     });
-    const spy = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    try {
-      const res = await signUp(failing, "failing-mail@example.com");
-      expect(res.status).toBe(200);
-      await vi.waitFor(() => {
-        expect(spy).toHaveBeenCalled();
-      });
-      const logged = spy.mock.calls.map((args) => args.map(String).join(" ")).join("\n");
-      expect(logged).toContain("smtp_ECONNREFUSED");
-      expect(logged).not.toContain("failing-mail@example.com");
-      expect(logged).not.toMatch(/token|verify-email/i);
-    } finally {
-      spy.mockRestore();
-    }
+    const res = await signUp(failing, "failing-mail@example.com");
+    expect(res.status).toBe(200);
+    await vi.waitFor(() => {
+      expect(logged).toHaveLength(1);
+    });
+    expect(logged[0]).toContain("smtp_ECONNREFUSED");
+    expect(logged[0]).toContain("identity mail not delivered");
+    expect(logged[0]).not.toContain("failing-mail@example.com");
+    expect(logged[0]).not.toMatch(/token|verify-email/i);
   });
 });

@@ -190,6 +190,7 @@ export async function startServer(
       trustedOrigins: [...env.CORS_ORIGINS],
       mailer,
       consoleUrl: env.CONSOLE_URL,
+      logger,
       rpId: env.AUTH_RP_ID,
       rpOrigins: origins,
     });

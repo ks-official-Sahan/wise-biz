@@ -47,6 +47,8 @@ export interface CreateIdentityOptions {
   rpId: string;
   /** WebAuthn origins allowed to run ceremonies (exact match, scheme + host + port). */
   rpOrigins: string[];
+  /** Where a failed mail send is logged (the app's pino logger). Gets the mail kind and error class only. */
+  logger: { error(obj: object, msg: string): void };
 }
 
 export const SESSION_COOKIE_NAME = "__Host-wb_session";
@@ -97,6 +99,7 @@ const PASSWORD_FIELD_BY_PATH: Readonly<Record<string, string>> = {
  */
 function sendInBackground(
   mailer: Mailer,
+  logger: CreateIdentityOptions["logger"],
   kind: "verification" | "second-factor",
   msg: MailMessage,
 ): void {
@@ -104,7 +107,7 @@ function sendInBackground(
     .then(() => mailer.send(msg))
     .catch((err: unknown) => {
       const errorClass = err instanceof MailError ? err.errorClass : "unknown";
-      console.error(JSON.stringify({ msg: "identity mail not delivered", kind, errorClass }));
+      logger.error({ kind, errorClass }, "identity mail not delivered");
     });
 }
 
@@ -158,7 +161,7 @@ export function createIdentity(opts: CreateIdentityOptions): IdentityPort {
       expiresIn: VERIFICATION_EXPIRES_IN_SECONDS,
       autoSignInAfterVerification: false,
       sendVerificationEmail: ({ user, url }) => {
-        sendInBackground(opts.mailer, "verification", {
+        sendInBackground(opts.mailer, opts.logger, "verification", {
           to: user.email,
           subject: "Confirm your wise-biz email",
           text: [
@@ -208,7 +211,7 @@ export function createIdentity(opts: CreateIdentityOptions): IdentityPort {
           // Only the hash of the code is stored (verifications.value).
           storeOTP: "hashed",
           sendOTP: ({ user, otp }) => {
-            sendInBackground(opts.mailer, "second-factor", {
+            sendInBackground(opts.mailer, opts.logger, "second-factor", {
               to: user.email,
               subject: "Your wise-biz sign-in code",
               text: [

@@ -169,6 +169,7 @@ describe("review hardening", () => {
       trustedOrigins: [ORIGIN],
       mailer: h.mailer,
       consoleUrl: "http://localhost:3001",
+      logger: { error: () => undefined },
       rpId: "localhost",
       rpOrigins: [ORIGIN],
     });
