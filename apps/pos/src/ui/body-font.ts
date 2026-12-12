@@ -83,6 +83,7 @@ async function load(
       break; // A damaged cache file: download it again below, which overwrites it.
     }
   }
+  current();
   const bytes = await deps.download();
   if (bytes.byteLength > MAX_FONT_BYTES) throw new FontRefused("font file is over the size limit");
   const format = sniffFont(bytes);
@@ -92,7 +93,11 @@ async function load(
   current();
   const source = await port.store(`${base}.${format}`, format, bytes);
   current();
-  await port.register(family, source);
+  try {
+    await port.register(family, source);
+  } catch (error) {
+    throw new FontRefused("this till cannot load the font file", { cause: error });
+  }
 }
 
 /**
@@ -111,13 +116,19 @@ export function bodyFontLoader(deps: BodyFontDeps): (payload: string | undefined
       return;
     }
     load(ref, deps, family, () => wanted === family)
-      .then(() => {
-        if (wanted === family) deps.onChange(family);
-      })
+      .then(
+        () => {
+          // A throw here is the screen's, not the file's: reported below without a retry.
+          if (wanted === family) deps.onChange(family);
+        },
+        (error: unknown) => {
+          if (error instanceof FontSuperseded) return;
+          // A failed download is forgotten so the next theme pull retries it; a refused file waits for a new version.
+          if (wanted === family && !(error instanceof FontRefused)) wanted = undefined;
+          throw error;
+        },
+      )
       .catch((error: unknown) => {
-        if (error instanceof FontSuperseded) return;
-        // A failed download is forgotten so the next theme pull retries it; a refused file waits for a new version.
-        if (wanted === family && !(error instanceof FontRefused)) wanted = undefined;
         deps.onError(error);
       })
       .catch(() => undefined); // onError is the last reporter: a throw there has nowhere left to go.

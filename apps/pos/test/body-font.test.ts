@@ -172,6 +172,41 @@ describe("bodyFontLoader", () => {
     expect(onChange).toHaveBeenCalledWith(`wb-${FONT_ID}-1`);
   });
 
+  it("does not download again for a file that downloads fine but never loads", async () => {
+    const { port } = memoryPort();
+    port.register = () => Promise.reject(new Error("not a usable font"));
+    const download = vi.fn(() => Promise.resolve(TTF));
+    const onError = vi.fn();
+    const apply = bodyFontLoader({ port, download, onChange: vi.fn(), onError });
+    apply(row(1));
+    await settle();
+    apply(row(1));
+    await settle();
+    expect(download).toHaveBeenCalledTimes(1);
+    expect(onError).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports a throwing change callback without downloading again", async () => {
+    const { port } = memoryPort([...(["woff2", "ttf"] as const)]);
+    port.cached = () => Promise.resolve(undefined); // like web: no file cache
+    const download = vi.fn(() => Promise.resolve(TTF));
+    const onError = vi.fn();
+    const apply = bodyFontLoader({
+      port,
+      download,
+      onChange: () => {
+        throw new Error("render failed");
+      },
+      onError,
+    });
+    apply(row(1));
+    await settle();
+    apply(row(1));
+    await settle();
+    expect(download).toHaveBeenCalledTimes(1);
+    expect(onError).toHaveBeenCalledTimes(1);
+  });
+
   it("never leaves an unhandled rejection when the callbacks throw", async () => {
     const { port } = memoryPort();
     const unhandled = vi.fn();
