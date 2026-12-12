@@ -8,9 +8,10 @@ import { VariantUpsertedV1 } from "@wise-biz/module-catalog";
 import { policyMiddleware } from "@wise-biz/module-kit";
 import { createCatalog, matrixFromRows } from "@wise-biz/policy";
 import { testDatabase } from "@wise-biz/testing/containers";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import {
+  createCouponUsesConsumer,
   createPricingFactsConsumer,
   createPricingModule,
   FX_SYSTEM_ACTOR,
@@ -901,5 +902,60 @@ describe("quote", () => {
       [OTHER, tea],
     );
     expect(r.rows[0]?.tax_category).toBe("standard");
+  });
+});
+
+describe("coupon uses (sales.sale.completed consumer)", () => {
+  const uses = async (code: string) =>
+    (
+      await admin.query<{ uses: number }>(
+        "select uses from pricing.coupons where tenant_id = $1 and code = $2",
+        [tenantId, code],
+      )
+    ).rows[0]?.uses;
+  const warn = vi.fn();
+  const completed = (coupons: string[]) =>
+    withTenantTx(worker, { tenantId, requestId: "consumer" }, (client) =>
+      createCouponUsesConsumer().handle(
+        {
+          type: "sales.sale.completed",
+          payload: { tenantId, data: { saleId: uuidv7(), coupons } },
+        },
+        { client: client as never, logger: { warn } },
+      ),
+    );
+
+  beforeAll(async () => {
+    tenantId = uuidv7();
+    const promo = await ok<Promo>(
+      await send("POST", "/promotions", {
+        name: "Coupon 100 off",
+        requiresCoupon: true,
+        target: { kind: "cart" },
+        effect: { kind: "amount", amountMinor: 10_000 },
+      }),
+      201,
+    );
+    await ok(
+      await send("POST", `/promotions/${promo.id}/coupons`, { code: "Once1", maxUses: 1 }),
+      201,
+    );
+    await ok(await send("POST", `/promotions/${promo.id}/coupons`, { code: "FREE1" }), 201);
+    await ok(await send("POST", `/promotions/${promo.id}/publish`, { version: 1 }));
+  });
+
+  it("counts each coupon once per sale, matching codes case-insensitively", async () => {
+    await completed(["once1", "FREE1", "free1", "NOPE1"]);
+    expect(await uses("Once1")).toBe(1);
+    expect(await uses("FREE1")).toBe(1);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("an offline sale past the cap is kept and logged, never retried or rejected", async () => {
+    await completed(["ONCE1", "FREE1"]);
+    expect(await uses("Once1")).toBe(1);
+    expect(await uses("FREE1")).toBe(2);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(warn.mock.calls[0])).not.toContain("ONCE1");
   });
 });

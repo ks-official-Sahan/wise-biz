@@ -18,6 +18,8 @@ export {
   PromotionPublishedV1,
   TaxRegionUpsertedV1,
 } from "./events.ts";
+export { COUPON_USES_CONSUMER, createCouponUsesConsumer } from "./coupon-uses.ts";
+export type { CouponUsesConsumer } from "./coupon-uses.ts";
 export { createPricingFactsConsumer, PRICING_FACTS_CONSUMER } from "./projection.ts";
 export type { PricingFactsConsumer } from "./projection.ts";
 export { quote } from "./application/quote.ts";

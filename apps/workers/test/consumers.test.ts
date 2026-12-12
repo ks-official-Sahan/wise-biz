@@ -30,6 +30,7 @@ describe("consumer set", () => {
       ["tenancy.invite-email", ["tenancy.member.invited@v1"]],
       ["search.catalog-projection", ["catalog.variant.upserted@v1"]],
       ["pricing.variant-facts", ["catalog.variant.upserted@v1"]],
+      ["pricing.coupon-uses", ["sales.sale.completed@v1"]],
       ["inventory.variant-facts", ["catalog.variant.upserted@v1"]],
       [
         "sync.changes",
@@ -70,6 +71,7 @@ describe("consumer set", () => {
           "inventory.balance.low@v1",
           "inventory.batch.expiring@v1",
           "devices.heartbeat.missed@v1",
+          "devices.device.quarantined@v1",
           "reporting.export.ready@v1",
           "reporting.digest.ready@v1",
         ],

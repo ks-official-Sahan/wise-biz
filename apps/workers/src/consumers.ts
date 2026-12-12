@@ -4,7 +4,7 @@ import { createCustomerStatsConsumer } from "@wise-biz/module-customers";
 import { createInventoryFactsConsumer, createLowStockConsumer } from "@wise-biz/module-inventory";
 import { createLoyaltyConsumer } from "@wise-biz/module-loyalty";
 import { createNotificationsConsumer } from "@wise-biz/module-notifications";
-import { createPricingFactsConsumer } from "@wise-biz/module-pricing";
+import { createCouponUsesConsumer, createPricingFactsConsumer } from "@wise-biz/module-pricing";
 import { createReportingConsumer } from "@wise-biz/module-reporting";
 import { createSearchProjectionConsumer } from "@wise-biz/module-search";
 import { createReceiptLinkConsumer } from "@wise-biz/module-shortlinks";
@@ -45,6 +45,7 @@ export function createConsumers(deps: ConsumerDeps): readonly ConsumerDefinition
     createInviteEmailConsumer(deps),
     createSearchProjectionConsumer(),
     createPricingFactsConsumer(),
+    createCouponUsesConsumer(),
     createInventoryFactsConsumer(),
     createSyncChangesConsumer(deps.notify),
     createReceiptLinkConsumer(),
