@@ -11,6 +11,7 @@ import {
   desktopPrinterConfigured,
   openDesktopSqlite,
 } from "../src/runtime/desktop.ts";
+import { setReportSink } from "../src/runtime/report.ts";
 
 import type { DesktopBridge } from "../src/runtime/desktop.ts";
 import type { Row } from "@wise-biz/sync";
@@ -142,10 +143,16 @@ describe("desktop storage adapter", () => {
     const identity = { deviceId: "d", tenantId: "t", branchId: "b", secretKey: "k" };
     await vault.save(identity);
     expect(await vault.load()).toEqual(identity);
+    const reported: string[] = [];
+    setReportSink((line) => reported.push(line));
     await bridge.vault.save("not json");
     expect(await vault.load()).toBeUndefined();
     await bridge.vault.save('{"deviceId":1}');
     expect(await vault.load()).toBeUndefined();
+    setReportSink(() => undefined);
+    // A corrupt identity sends the till back to enrolment; it is reported, never dropped silently.
+    expect(reported).toHaveLength(2);
+    expect(reported[0]).toContain("saved terminal identity is unreadable");
     await vault.clear();
     expect(await vault.load()).toBeUndefined();
   });

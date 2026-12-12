@@ -1,26 +1,12 @@
 import * as SecureStore from "expo-secure-store";
 import { Platform } from "react-native";
 
-import type {
-  DeviceIdentity,
-  DeviceKeyring,
-  DeviceSigner,
-  DeviceVault,
-} from "../platform/index.ts";
+import { parseIdentity } from "./identity.ts";
+
+import type { DeviceKeyring, DeviceSigner, DeviceVault } from "../platform/index.ts";
 import type { KeyValue } from "../state/store.ts";
 
 const IDENTITY_KEY = "wb.pos.identity.v1";
-
-const isIdentity = (v: unknown): v is DeviceIdentity => {
-  if (typeof v !== "object" || v === null) return false;
-  const o = v as Record<string, unknown>;
-  return (
-    typeof o.deviceId === "string" &&
-    typeof o.tenantId === "string" &&
-    typeof o.branchId === "string" &&
-    (typeof o.secretKey === "string" || typeof o.keyId === "string")
-  );
-};
 
 const KEY_DB = "wb-device-keys";
 const KEY_STORE = "keys";
@@ -120,36 +106,26 @@ export function createVault(): DeviceVault {
     const keyring = hasWebKeys() ? createWebKeyring() : undefined;
     return {
       ...(keyring === undefined ? {} : { keyring }),
-      load: () => Promise.resolve(parse(globalThis.localStorage.getItem(IDENTITY_KEY))),
+      load: () => Promise.resolve(parseIdentity(globalThis.localStorage.getItem(IDENTITY_KEY))),
       save: (i) => {
         globalThis.localStorage.setItem(IDENTITY_KEY, JSON.stringify(i));
         return Promise.resolve();
       },
       clear: async () => {
-        const id = parse(globalThis.localStorage.getItem(IDENTITY_KEY));
+        const id = parseIdentity(globalThis.localStorage.getItem(IDENTITY_KEY));
         globalThis.localStorage.removeItem(IDENTITY_KEY);
         if (id?.keyId !== undefined) await keyring?.remove(id.keyId).catch(() => undefined);
       },
     };
   }
   return {
-    load: async () => parse(await SecureStore.getItemAsync(IDENTITY_KEY)),
+    load: async () => parseIdentity(await SecureStore.getItemAsync(IDENTITY_KEY)),
     save: (i) =>
       SecureStore.setItemAsync(IDENTITY_KEY, JSON.stringify(i), {
         keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
       }),
     clear: () => SecureStore.deleteItemAsync(IDENTITY_KEY),
   };
-}
-
-function parse(raw: string | null): DeviceIdentity | undefined {
-  if (raw === null) return undefined;
-  try {
-    const v: unknown = JSON.parse(raw);
-    return isIdentity(v) ? v : undefined;
-  } catch {
-    return undefined;
-  }
 }
 
 /** UI preferences and the device summary: localStorage on web, the app's SQLite key-value store on native. */

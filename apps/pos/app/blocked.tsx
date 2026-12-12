@@ -11,6 +11,8 @@ const COPY = {
   suspended: "This terminal is paused. Ask the owner to resume it.",
   quarantined: "This terminal needs the owner to review it before it can sync again.",
   diverged: "This terminal's history no longer matches the server. Ask the owner to review it.",
+  storage:
+    "This terminal could not open its saved data. Restart it. If this keeps happening, ask the owner to check the device.",
 } as const;
 
 export default function Blocked() {

@@ -168,10 +168,11 @@ export function createController(deps: ControllerDeps) {
     try {
       await begin(id);
     } catch (e) {
-      // A terminal that cannot open its database must say so, not sit on "getting ready" for ever.
+      // A terminal that cannot open its database must say so, not sit on "getting ready" for ever. Its own reason:
+      // nothing is wrong with the terminal's standing, so the copy must not send the owner to review it.
       started = false;
       report(e);
-      dispatch(sessionSlice.actions.blocked("quarantined"));
+      dispatch(sessionSlice.actions.blocked("storage"));
       throw e;
     }
   }

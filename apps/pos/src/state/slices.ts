@@ -7,7 +7,7 @@ import type { PayloadAction } from "@reduxjs/toolkit";
 // --- session -------------------------------------------------------------------------------------------------------
 
 export type Phase = "booting" | "unenrolled" | "enrolled" | "locked" | "unlocked" | "blocked";
-export type BlockedReason = "revoked" | "suspended" | "quarantined" | "diverged";
+export type BlockedReason = "revoked" | "suspended" | "quarantined" | "diverged" | "storage";
 
 export interface DeviceSummary {
   readonly deviceId: string;

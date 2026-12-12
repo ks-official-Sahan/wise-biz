@@ -1,12 +1,8 @@
 import { HardwareError } from "@wise-biz/hardware";
 
-import type {
-  DeviceIdentity,
-  DeviceKeyring,
-  DeviceSigner,
-  DeviceVault,
-  Platform,
-} from "../platform/index.ts";
+import { parseIdentity } from "./identity.ts";
+
+import type { DeviceKeyring, DeviceSigner, DeviceVault, Platform } from "../platform/index.ts";
 import type { Printer } from "@wise-biz/hardware";
 import type { Prepared, Row, SqlParams, StorageAdapter } from "@wise-biz/sync";
 
@@ -122,17 +118,6 @@ export async function openDesktopSqlite(
   };
 }
 
-const isIdentity = (v: unknown): v is DeviceIdentity => {
-  if (typeof v !== "object" || v === null) return false;
-  const o = v as Record<string, unknown>;
-  return (
-    typeof o.deviceId === "string" &&
-    typeof o.tenantId === "string" &&
-    typeof o.branchId === "string" &&
-    (typeof o.secretKey === "string" || typeof o.keyId === "string")
-  );
-};
-
 /** The keyring over the bridge: the secret stays in the main process and the page asks it to sign (ADR 0019). */
 export function createDesktopKeyring(bridge: DesktopBridge): DeviceKeyring {
   const signer = (keyId: string, publicKey: Uint8Array): DeviceSigner => ({
@@ -153,16 +138,7 @@ export function createDesktopKeyring(bridge: DesktopBridge): DeviceKeyring {
 export function createDesktopVault(bridge: DesktopBridge): DeviceVault {
   return {
     keyring: createDesktopKeyring(bridge),
-    load: async () => {
-      const raw = await bridge.vault.load();
-      if (raw === undefined) return undefined;
-      try {
-        const v: unknown = JSON.parse(raw);
-        return isIdentity(v) ? v : undefined;
-      } catch {
-        return undefined;
-      }
-    },
+    load: async () => parseIdentity(await bridge.vault.load()),
     save: (i) => bridge.vault.save(JSON.stringify(i)),
     clear: () => bridge.vault.clear(),
   };
