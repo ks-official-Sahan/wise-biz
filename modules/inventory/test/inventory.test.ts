@@ -868,6 +868,33 @@ describe("queries and thresholds", () => {
     role = "owner";
   });
 
+  it("counts low items per location for the home tile", async () => {
+    const LOC4 = uuidv7();
+    locations.add(LOC4);
+    const [a, b, c] = [await variant(false), await variant(false), await variant(false)];
+    await ok(
+      await send("PUT", "/thresholds", {
+        locationId: LOC4,
+        items: [a, b, c].map((variantId) => ({ variantId, minQty: "2" })),
+      }),
+    );
+    // The low-stock evaluator (worker) owns low_since; mark two as low the way it does.
+    await admin.query(
+      "update inventory.stock_thresholds set low_since = now() where tenant_id = $1 and location_id = $2 and variant_id = any($3::uuid[])",
+      [tenantId, LOC4, [a, b]],
+    );
+    const low = await ok<{ items: { locationId: string; low: number }[] }>(
+      await send("GET", "/low-stock"),
+    );
+    expect(low.items.find((x) => x.locationId === LOC4)).toEqual({ locationId: LOC4, low: 2 });
+    tenantId = OTHER;
+    expect((await ok<{ items: unknown[] }>(await send("GET", "/low-stock"))).items).toEqual([]);
+    tenantId = T;
+    role = "nobody";
+    expect((await send("GET", "/low-stock")).status).toBe(404);
+    role = "owner";
+  });
+
   it("the projection ignores an older event", async () => {
     const v = await variant(true, "2026-10-29T10:00:00.000Z");
     await deliver(v, false, "2000-01-01T00:00:00.000Z");

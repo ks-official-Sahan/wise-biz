@@ -13680,6 +13680,42 @@
         "tags": ["inventory"]
       }
     },
+    "/v1/inventory/low-stock": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "items": {
+                      "items": {
+                        "properties": {
+                          "locationId": {
+                            "type": "string"
+                          },
+                          "low": {
+                            "type": "integer"
+                          }
+                        },
+                        "required": ["locationId", "low"],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": ["items"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "How many items are below their minimum, per location",
+        "tags": ["inventory"]
+      }
+    },
     "/v1/inventory/movements": {
       "get": {
         "parameters": [

@@ -175,6 +175,16 @@ export async function listThresholds(tx: TxHandle, tenantId: string, locationId:
   }));
 }
 
+/** Items below their minimum per location (flagged by the low-stock evaluator); partial index stock_thresholds_low_idx. */
+export async function lowStockCounts(tx: TxHandle, tenantId: string) {
+  const r = await tx.query<{ location_id: string; low: number }>(
+    `select location_id, count(*)::int as low from inventory.stock_thresholds
+     where tenant_id = $1 and low_since is not null group by location_id order by location_id`,
+    [tenantId],
+  );
+  return r.rows.map((x) => ({ locationId: x.location_id, low: x.low }));
+}
+
 /** Upserts (or removes, minQty null) up to 1000 thresholds of one location in two statements. */
 export async function setThresholdsCommand(
   tx: TxHandle,

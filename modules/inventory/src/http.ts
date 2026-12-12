@@ -34,6 +34,7 @@ import {
   stockValuation,
   listMovements,
   listThresholds,
+  lowStockCounts,
   setThresholdsCommand,
 } from "./application/queries.ts";
 import { pgErrors } from "./application/shared.ts";
@@ -208,6 +209,18 @@ const routes = {
     middleware: read,
     request: { query: z.object({ locationId: uuid7 }) },
     responses: ok(z.object({ thresholds: z.array(ThresholdSchema) })),
+  }),
+  lowStock: createRoute({
+    method: "get",
+    path: "/v1/inventory/low-stock",
+    tags,
+    summary: "How many items are below their minimum, per location",
+    middleware: read,
+    responses: ok(
+      z.object({
+        items: z.array(z.object({ locationId: z.string(), low: z.number().int() })),
+      }),
+    ),
   }),
   setThresholds: createRoute({
     method: "put",
@@ -496,6 +509,9 @@ export function mountRoutes(
       200,
     );
   });
+  app.openapi(routes.lowStock, async (c) =>
+    c.json({ items: await reading(c, (tx, t) => lowStockCounts(tx, t)) }, 200),
+  );
   app.openapi(routes.setThresholds, (c) =>
     command(c, "inventory:write", SetThresholdsSchema, (tx, b, ctx) =>
       setThresholdsCommand(tx, ctx, b),
