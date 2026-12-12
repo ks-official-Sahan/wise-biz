@@ -16,6 +16,9 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run --coverage"
   },
+  "dependencies": {
+    "@wise-biz/money": "workspace:*"
+  },
   "devDependencies": {
     "@edge-runtime/vm": "5.0.0",
     "@wise-biz/config": "workspace:*",

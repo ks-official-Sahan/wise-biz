@@ -176,6 +176,19 @@ export function mountPaymentsRoutes(
 
   // Dev only: apps/api passes `sandbox` only when PAYMENTS_SIMULATOR_SECRET is set (ADR 0032). No session, no tenant.
   const sandbox = pay.sandbox;
+  const hostedPage = pay.hostedPage;
+  // Before the sandbox catch-all: the shopper's browser has no HMAC. The webhook goes through the real route in-process.
+  if (hostedPage !== undefined)
+    app.on(["GET", "POST"], "/v1/payments/sim/pay/:ref", (c) =>
+      hostedPage(c.req.raw, async (w) => {
+        const res = await app.request(`/v1/payments/webhooks/${pay.gateway?.provider ?? ""}`, {
+          method: "POST",
+          headers: w.headers,
+          body: w.body,
+        });
+        return res.ok;
+      }),
+    );
   if (sandbox !== undefined) app.all("/v1/payments/sim/*", (c) => sandbox(c.req.raw));
 
   /** After a command committed: attach at the gateway and answer with the fresh view (also on an idempotent replay). */

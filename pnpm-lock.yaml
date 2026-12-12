@@ -2779,6 +2779,10 @@ importers:
         version: 5.0.5(@edge-runtime/vm@5.0.0)(@opentelemetry/api@1.9.1)(@types/node@24.19.2)(@vitest/coverage-v8@5.0.5)(jsdom@30.1.3(@noble/hashes@2.4.0))(vite@8.3.4(@types/node@24.19.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.1))
 
   packages/payments-adapters:
+    dependencies:
+      '@wise-biz/money':
+        specifier: workspace:*
+        version: link:../money
     devDependencies:
       '@edge-runtime/vm':
         specifier: 5.0.0

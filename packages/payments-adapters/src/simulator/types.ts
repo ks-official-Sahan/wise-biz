@@ -18,6 +18,8 @@ export interface SimPayment {
   readonly currency: string;
   readonly method: "card_online" | "qr";
   readonly state: SimPaymentState;
+  /** Where the hosted page sends the shopper after paying; set by the server at create time. */
+  readonly returnUrl?: string | undefined;
 }
 
 export interface SimLedgerEntry {

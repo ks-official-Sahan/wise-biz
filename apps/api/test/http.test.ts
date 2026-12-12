@@ -1,4 +1,7 @@
+import { Hono } from "hono";
 import { describe, expect, it } from "vitest";
+
+import { securityHeaders } from "../src/middleware/security.ts";
 
 import { baseEnv, build, devHeaders, probeModule, TENANT, USER } from "./helpers.ts";
 
@@ -188,6 +191,20 @@ describe("secure headers", () => {
   it("also applies to problem responses", async () => {
     const res = await build().app.request("/nope");
     expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+  });
+
+  it("leaves the simulator page's own CSP alone but keeps HSTS and nosniff", async () => {
+    const own = "default-src 'none'; form-action 'self' https://shop.test";
+    const app = new Hono()
+      .use("*", securityHeaders())
+      .get("*", (c) => c.html("<p>pay</p>", 200, { "content-security-policy": own }));
+    const page = await app.request("/v1/payments/sim/pay/sim_x");
+    expect(page.headers.get("content-security-policy")).toBe(own);
+    expect(page.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(page.headers.get("strict-transport-security")).toContain("max-age=");
+    const api = await app.request("/v1/payments/sim/api/intents");
+    expect(api.headers.get("content-security-policy")).toContain("default-src 'none'");
+    expect(api.headers.get("content-security-policy")).not.toContain("shop.test");
   });
 });
 

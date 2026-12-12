@@ -21,6 +21,7 @@ import type {
 } from "./types.ts";
 
 export * from "./http.ts";
+export * from "./hosted.ts";
 export type * from "./types.ts";
 
 interface Rec {
@@ -52,6 +53,19 @@ function assertMoney(amountMinor: number, currency: string): void {
   if (!Number.isSafeInteger(amountMinor) || amountMinor <= 0)
     throw new RangeError("amountMinor must be a positive safe integer");
   if (!/^[A-Z]{3}$/.test(currency)) throw new RangeError("currency must be 3 uppercase letters");
+}
+
+/** The hosted page redirects here and puts the origin in its CSP: only plain http(s) URLs. */
+function assertReturnUrl(u: string | undefined): void {
+  if (u === undefined) return;
+  let p: URL;
+  try {
+    p = new URL(u);
+  } catch {
+    throw new RangeError("returnUrl must be an absolute http(s) URL");
+  }
+  if (p.protocol !== "https:" && p.protocol !== "http:")
+    throw new RangeError("returnUrl must be an absolute http(s) URL");
 }
 
 export function createSimulator(opts: SimulatorOptions): Simulator {
@@ -134,6 +148,7 @@ export function createSimulator(opts: SimulatorOptions): Simulator {
         const prior = byKey.get(input.idempotencyKey);
         if (prior) return prior;
         assertMoney(input.amountMinor, input.currency);
+        assertReturnUrl(input.returnUrl);
         const providerRef = `sim_${randomB64url(24)}`;
         byRef.set(providerRef, {
           payment: {
@@ -143,6 +158,7 @@ export function createSimulator(opts: SimulatorOptions): Simulator {
             currency: input.currency,
             method: input.method,
             state: "pending",
+            returnUrl: input.returnUrl,
           },
           captured: 0,
           refunded: 0,

@@ -1,4 +1,5 @@
 import { uuidv7 } from "@wise-biz/ids";
+import { simulatorHostedPage } from "@wise-biz/payments-adapters/simulator";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { EXPIRY_SCAN_SQL, runExpiry, runRefunds } from "../src/index.ts";
@@ -380,6 +381,71 @@ describe("refunds, cancel, list", () => {
       sandbox: () => Promise.resolve(new Response("sim", { status: 202 })),
     });
     expect((await post(app, "/v1/payments/sim/api/intents", {})).status).toBe(202);
+  });
+});
+
+describe("simulator hosted page", () => {
+  // newSim() uses base http://sim.test; the API mounts the page under /v1/payments/sim.
+  const pagePath = (redirectUrl: string | null) =>
+    `/v1/payments/sim${new URL(redirectUrl ?? "").pathname}`;
+  const hosted = () => {
+    const w = world();
+    const app = appFor(
+      f.pool,
+      { gateway: w.gateway, orders: w.orders, hostedPage: simulatorHostedPage(w.gateway) },
+      { tenantId: w.T },
+    );
+    const pay = async (outcome?: string) => {
+      const r = await post(app, "/v1/payments/intents", {
+        amountMinor: 2500,
+        currency: "USD",
+        method: "card_online",
+      });
+      const v = (await r.json()) as Created;
+      const path = pagePath(v.redirectUrl);
+      const res =
+        outcome === undefined
+          ? await app.request(path)
+          : await app.request(path, {
+              method: "POST",
+              headers: { "content-type": "application/x-www-form-urlencoded" },
+              body: `outcome=${outcome}`,
+            });
+      return { v, res };
+    };
+    return { ...w, app, pay };
+  };
+
+  it("unset: the page path is 404", async () => {
+    const w = world();
+    const { v } = await w.create();
+    expect((await w.app.request(pagePath(v.redirectUrl))).status).toBe(404);
+  });
+
+  it("GET shows the amount; approve settles the intent through the real webhook route", async () => {
+    const h = hosted();
+    const { res } = await h.pay();
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain("$25.00");
+    const { v, res: done } = await h.pay("approve");
+    expect(done.status).toBe(200);
+    expect(await done.text()).toContain("Payment approved");
+    expect((await h.intent(v.id)).state).toBe("succeeded");
+    expect(await h.events(v.id, "succeeded")).toHaveLength(1);
+  });
+
+  it("decline fails the intent; a second submit is refused", async () => {
+    const h = hosted();
+    const { v, res } = await h.pay("decline");
+    expect(res.status).toBe(200);
+    expect((await h.intent(v.id)).state).toBe("failed");
+    const again = await h.app.request(pagePath(v.redirectUrl), {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: "outcome=approve",
+    });
+    expect(again.status).toBe(409);
+    expect((await h.intent(v.id)).state).toBe("failed");
   });
 });
 

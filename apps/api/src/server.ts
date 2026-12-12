@@ -25,7 +25,11 @@ import { createMailer, mailerLogHooks } from "@wise-biz/mailer";
 import { SESSION_COOKIE_NAME, createIdentity } from "@wise-biz/module-identity";
 import { createTenancyPorts } from "@wise-biz/module-tenancy";
 import { captureQuotaBlocked } from "@wise-biz/observability";
-import { createSimulator, simulatorHandler } from "@wise-biz/payments-adapters/simulator";
+import {
+  createSimulator,
+  simulatorHandler,
+  simulatorHostedPage,
+} from "@wise-biz/payments-adapters/simulator";
 import { guardFromEnv, storeFromEnv } from "@wise-biz/storage";
 import { createClient } from "redis";
 
@@ -279,5 +283,9 @@ export async function startServer(
 function simulatorPayments(secret: string | undefined, apiUrl: string | undefined) {
   if (secret === undefined || apiUrl === undefined) return { gateway: undefined };
   const sim = createSimulator({ secret, baseUrl: `${apiUrl.replace(/\/+$/, "")}/v1/payments/sim` });
-  return { gateway: sim, sandbox: simulatorHandler(sim, secret) };
+  return {
+    gateway: sim,
+    sandbox: simulatorHandler(sim, secret),
+    hostedPage: simulatorHostedPage(sim),
+  };
 }

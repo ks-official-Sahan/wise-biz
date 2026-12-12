@@ -34,6 +34,14 @@ export interface PaymentsDeps {
   intentTtlMs?: number;
   /** Dev-only simulator HTTP surface (ADR 0032); verifies its own HMAC. Absent: the path is 404. */
   sandbox?: (req: Request) => Promise<Response>;
+  /**
+   * Dev-only simulator hosted checkout page (ADR 0032). `deliver` posts the signed webhook to this module's own webhook
+   * route and says whether it was accepted. Absent: the path is 404.
+   */
+  hostedPage?: (
+    req: Request,
+    deliver: (w: { body: Uint8Array; headers: Record<string, string> }) => Promise<boolean>,
+  ) => Promise<Response>;
 }
 
 export const DEFAULT_INTENT_TTL_MS = 15 * 60 * 1000;

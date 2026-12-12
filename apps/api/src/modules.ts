@@ -67,7 +67,7 @@ export function createModules(
     analytics?: (tenantId: string) => AnalyticsStore;
   },
   /** Online payment gateway (dev: the simulator and its sandbox routes); no gateway means intents are refused. */
-  payments: Pick<PaymentsDeps, "gateway" | "sandbox"> = { gateway: undefined },
+  payments: Pick<PaymentsDeps, "gateway" | "sandbox" | "hostedPage"> = { gateway: undefined },
 ): readonly WbModule[] {
   // Customers is built first: its terminal quick-create (a sync command) shares the module's key cache.
   // Orders is built before sync: its terminal commands (advance, complete, redeem) go through sync push.
