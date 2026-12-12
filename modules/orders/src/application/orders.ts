@@ -641,13 +641,15 @@ export async function cancelLocked(
   opts: { reason: "manual" | "hold_expired"; canRefund: boolean },
 ): Promise<{ events: OutboxEvent[]; refunded: number; retained: number }> {
   const tenantId = ctx.tenant.tenantId;
-  const settings = await getSettings(tx, tenantId);
   const paid = Number(o.paid_minor);
+  // Settings only when a paid layaway needs its fee: the expiry sweep (unpaid holds) never reads them.
+  const feeBps =
+    o.kind === "layaway" && paid > 0 ? (await getSettings(tx, tenantId)).layawayCancelFeeBps : 0;
   const refund = refundOnCancel({
     kind: o.kind,
     totalMinor: Number(o.total_minor),
     paidMinor: paid,
-    feeBps: settings.layawayCancelFeeBps,
+    feeBps,
   });
   if (refund > 0 && !opts.canRefund) notFound(); // refunding money needs orders:refund; unauthorized is 404
   await deps.inventory.releaseReservations(tx, ctx, { type: "order", id: o.id });
