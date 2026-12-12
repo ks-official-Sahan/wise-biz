@@ -212,7 +212,7 @@ Started 2026-11-08 at the owner's instruction, before the P1-16 gate passed (the
 - [ ] (P1-09) Camera scan sheet (expo-camera vs VisionCamera), native HID wedge via a focused input, focus return to search after a scan/sheet, dev metrics overlay, per-terminal quick-key layout and category tabs (synced layout dataset), customer attach (F4), line/sale notes UI, keyboard map (F9 pay) and command palette — owner: P1-10/P1-12
 - [ ] (P1-09) Price override labels need a permission and approval record before they are trusted; pricing context re-reads prices per variant on refresh (cache deltas instead) — owner: P1-10
 - [ ] (P1-08) Native `useOnline` needs NetInfo (no navigator.onLine on React Native); check size and license — owner: P1-09
-- [ ] (P1-08) Storage-open failure shows "quarantined" copy; add a distinct state. Corrupt vault identity silently returns to enrollment; report it — owner: P1-09
+- [x] (P1-08) Storage-open failure shows "quarantined" copy: it now blocks with its own `storage` reason and restart copy; a corrupt saved identity is reported (`parseIdentity`) before the till re-enrols (05d933e) — owner: P1-09
 - [ ] (P1-08) Wipe the per-device DB on sign-out; operator roster needs zod validation once the policy_snapshot producer ships — owner: P1-09
 - [ ] (P1-08) Web search scans (no FTS5 in wa-sqlite): measure at 100k variants, consider an in-memory index — owner: P1-09
 - [ ] (P1-07) Snapshot apply is row by row in one transaction (2.4 s per 100k variants; blocks local writes meanwhile): chunk it and stream-parse NDJSON instead of buffering — owner: P1-08 (measure with expo-sqlite)
