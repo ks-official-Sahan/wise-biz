@@ -371,6 +371,20 @@ describe("rate limiter (fail closed, writes only)", () => {
     expect((await up()).status).toBe(429);
   });
 
+  it("sign-up: 4th for one email in 10 minutes is 429 from any IP (no flooding one mailbox)", async () => {
+    const { app } = build({ identity, kernelRedis: fakeRedis(), env: trusting });
+    const up = (email: string, ip: string) =>
+      app.request("/v1/auth/sign-up/email", {
+        method: "POST",
+        headers: { "x-forwarded-for": ip, "content-type": "application/json" },
+        body: JSON.stringify({ email, password: "irrelevant-password", name: "x" }),
+      });
+    for (let i = 0; i < 3; i++)
+      expect((await up(" Victim@B.test", `4.4.4.${String(i)}`)).status).toBe(200);
+    expect((await up("victim@b.test", "4.4.5.1")).status).toBe(429);
+    expect((await up("someone-else@b.test", "4.4.5.2")).status).toBe(200);
+  });
+
   it("without TRUST_PROXY_HOPS the x-forwarded-for header cannot choose the bucket", async () => {
     const { app } = build({ identity, kernelRedis: fakeRedis() });
     for (let i = 0; i < 30; i++) await signIn(app, `u${String(i)}@b.test`, `7.7.7.${String(i)}`);

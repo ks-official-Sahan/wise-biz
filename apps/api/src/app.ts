@@ -254,7 +254,20 @@ export function createApp(opts: CreateAppOptions): OpenAPIHono<AppEnv> {
   );
   app.use(
     "/v1/auth/sign-up/*",
-    rateLimit([{ name: "signup:ip", ...LIMITS.signUpPerIp, subject: ipOf }], limited),
+    rateLimit(
+      [
+        { name: "signup:ip", ...LIMITS.signUpPerIp, subject: ipOf },
+        {
+          name: "signup:email",
+          ...LIMITS.signUpPerEmail,
+          subject: async (c) => {
+            const email = await bodyEmail(c);
+            return email === null ? null : emailDigest(email);
+          },
+        },
+      ],
+      limited,
+    ),
   );
   // Every OTHER unsafe auth route (change-password, update-user, revoke-*, sign-out...): per session, per IP without one.
   app.use(

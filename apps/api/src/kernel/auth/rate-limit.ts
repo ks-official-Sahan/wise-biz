@@ -148,6 +148,8 @@ export const LIMITS = {
   /** Per email from anywhere: loose enough that an attacker cannot lock a victim out, tight enough to stop spread-out guessing. */
   signInPerEmail: { limit: 30, windowMs: MINUTE },
   signUpPerIp: { limit: 5, windowMs: MINUTE },
+  /** Per email from anywhere: each sign-up can mail that address, so spreading over IPs must not flood one inbox. */
+  signUpPerEmail: { limit: 3, windowMs: 10 * MINUTE },
   createBusinessPerUser: { limit: 5, windowMs: MINUTE },
   /** Invite acceptance per signed-in user (token guessing; fails closed like the others). */
   acceptInvitePerUser: { limit: 10, windowMs: MINUTE },
