@@ -69,6 +69,12 @@ export const SettlementReconciledV1 = defineEvent(
   }),
 );
 
+export const ReconIssueOpenedV1 = defineEvent(
+  "payments.recon_issue.opened",
+  1,
+  z.object({ issueId: z.string(), kind: z.string(), intentId: z.string().nullable() }),
+);
+
 export const ReconIssueResolvedV1 = defineEvent(
   "payments.recon_issue.resolved",
   1,
@@ -84,5 +90,6 @@ export const PAYMENT_EVENTS = [
   RefundSucceededV1,
   RefundFailedV1,
   SettlementReconciledV1,
+  ReconIssueOpenedV1,
   ReconIssueResolvedV1,
 ] as const;

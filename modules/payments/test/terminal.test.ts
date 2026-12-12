@@ -3,6 +3,7 @@ import { uuidv7 } from "@wise-biz/ids";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { claimSaleTender, refundSaleCaptures } from "../src/application/terminal.ts";
+import { runUnclaimed } from "../src/index.ts";
 
 import { appFor, fakeOrders, hook, ids, newSim, setup } from "./helpers.ts";
 
@@ -195,5 +196,108 @@ describe("terminal QR tender", () => {
       body: JSON.stringify({ amountMinor: 100, reason: "manual" }),
     });
     expect(r.status).toBe(409);
+  });
+});
+
+describe("unclaimed captures", () => {
+  it("a capture no sale claimed in 72 h opens one issue, once; claimed and recent ones stay quiet", async () => {
+    const w = world();
+    const capturedQr = async () => {
+      const id = uuidv7();
+      expect((await w.open(w.app, { id, amountMinor: 1500, currency: "USD" })).status).toBe(201);
+      expect((await w.capture(id)).status).toBe(200);
+      return id;
+    };
+    const [stale, claimed] = [await capturedQr(), await capturedQr()];
+    await capturedQr(); // recent: inside the window, not yet unclaimed
+    await w.inTx((tx) =>
+      claimSaleTender(tx, w.t, {
+        intentId: claimed,
+        saleId: uuidv7(),
+        amountMinor: 1500,
+        currency: "USD",
+      }),
+    );
+    await f.admin.query(
+      "update payments.intents set captured_at = now() - interval '73 hours' where id = any($1::uuid[])",
+      [[stale, claimed]],
+    );
+    const errors: object[] = [];
+    const jobs = {
+      pool: f.worker,
+      gateway: w.gateway,
+      ids,
+      now: () => new Date(),
+      logger: { error: (o: object) => errors.push(o) },
+    };
+
+    expect(await runUnclaimed(jobs)).toBe(1);
+    expect(await runUnclaimed(jobs)).toBe(0);
+
+    const issues = await f.admin.query(
+      `select kind, subject_id, intent_id, expected_minor::int as expected, currency, status
+         from payments.recon_issues where tenant_id = $1`,
+      [w.T],
+    );
+    expect(issues.rows).toEqual([
+      {
+        kind: "unclaimed_capture",
+        subject_id: stale,
+        intent_id: stale,
+        expected: 1500,
+        currency: "USD",
+        status: "open",
+      },
+    ]);
+    const events = await f.admin.query<{ d: unknown }>(
+      "select payload->'data' d from infra.outbox where tenant_id = $1 and type = 'payments.recon_issue.opened'",
+      [w.T],
+    );
+    expect(events.rows.map((r) => r.d)).toEqual([
+      expect.objectContaining({ kind: "unclaimed_capture", intentId: stale }),
+    ]);
+    expect((await w.row(stale)).state).toBe("succeeded");
+    const refunds = await f.admin.query("select 1 from payments.refunds where intent_id = $1", [
+      stale,
+    ]);
+    expect(refunds.rowCount).toBe(0); // never auto-refunded: the shopper may have the goods
+    expect(errors).toEqual([]);
+  });
+
+  it("discovery: worker only, window capped at two days, partial index", async () => {
+    const T = uuidv7();
+    await f.admin.query(
+      `insert into payments.intents (tenant_id, id, amount_minor, currency, method, provider, state, expires_at, created_by,
+         created_at, updated_at, provider_ref, captured_minor, captured_at, terminal_id, sale_id)
+       select $1, gen_random_uuid(), 100, 'USD', 'qr', 'simulator', 'succeeded', now(), $1, now(), now(), 'unc_' || g,
+              100, now() - interval '73 hours', gen_random_uuid(),
+              case when g % 100 = 0 then null else gen_random_uuid() end
+         from generate_series(1, 5000) g`,
+      [T],
+    );
+    await f.admin.query("analyze payments.intents");
+    const due = (fromH: number, toH: number) =>
+      f.worker.query<{ t: string }>(
+        "select t from payments.tenants_with_unclaimed(now() - make_interval(hours => $1), now() - make_interval(hours => $2)) t",
+        [fromH, toH],
+      );
+    expect((await due(120, 72)).rows.map((r) => r.t)).toContain(T);
+    expect((await due(121, 72)).rows).toEqual([]); // over two days: nothing
+    expect((await due(72, 72)).rows).toEqual([]);
+    await expect(
+      f.pool.query("select payments.tenants_with_unclaimed(now() - interval '1 day', now())"),
+    ).rejects.toThrow(/permission denied/);
+    const c = await f.admin.connect();
+    try {
+      await c.query("set random_page_cost = 1.1");
+      const plan = await c.query(
+        `explain (format json) select distinct tenant_id from payments.intents
+          where state = 'succeeded' and terminal_id is not null and sale_id is null
+            and captured_at >= now() - interval '120 hours' and captured_at < now() - interval '72 hours'`,
+      );
+      expect(JSON.stringify(plan.rows[0])).toContain("intents_unclaimed_idx");
+    } finally {
+      c.release();
+    }
   });
 });

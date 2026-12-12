@@ -28,6 +28,8 @@ export {
   runExpiry,
   runRefunds,
   runSettlement,
+  runUnclaimed,
+  UNCLAIMED_AFTER_MS,
 } from "./jobs.ts";
 export type { JobDeps } from "./jobs.ts";
 export type { OrderPaymentPort, PaymentsDeps } from "./port.ts";

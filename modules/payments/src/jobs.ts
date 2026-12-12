@@ -3,7 +3,7 @@ import { appendAudit, appendOutbox, withTenantTx } from "@wise-biz/db";
 import { reconcileTenant } from "./application/reconcile.ts";
 import { finishRefund } from "./application/refunds.ts";
 import { SYSTEM_ACTOR, addEvent, auditEntry, paymentsEvent } from "./application/shared.ts";
-import { IntentCanceledV1 } from "./events.ts";
+import { IntentCanceledV1, ReconIssueOpenedV1 } from "./events.ts";
 
 import type { Ctx } from "./application/shared.ts";
 import type { GatewayAdapter, SettlementLine } from "@wise-biz/payments-adapters/gateway";
@@ -345,4 +345,91 @@ export async function runSettlement(deps: JobDeps, opts: { day?: string } = {}):
     }
   }
   return changed;
+}
+
+/** Offline window (offline-sync.md): a terminal capture no sale claimed by then is a reconciliation issue. */
+export const UNCLAIMED_AFTER_MS = 72 * 3_600_000;
+
+/**
+ * Opens one `unclaimed_capture` issue per terminal capture no sale claimed within 72 h (captured 72 h–5 days ago;
+ * the hourly run overlaps, and the unique key makes it idempotent). Never refunds: the shopper may have the goods.
+ * Returns how many issues it opened.
+ * shortcut: a worker down for more than two days skips older captures; add a catch-up cursor if that happens.
+ */
+export async function runUnclaimed(deps: JobDeps): Promise<number> {
+  const log = deps.logger ?? defaultLogger;
+  const to = new Date(deps.now().getTime() - UNCLAIMED_AFTER_MS);
+  const from = new Date(to.getTime() - 2 * DAY_MS);
+  // Tenant ids only (SECURITY DEFINER, intents_unclaimed_idx); outside any tx (it sets a tx-local setting).
+  const due = await deps.pool.query<{ tenant_id: string }>(
+    "select t as tenant_id from payments.tenants_with_unclaimed($1, $2) t",
+    [from, to],
+  );
+  let opened = 0;
+  for (const { tenant_id: tenantId } of due.rows) {
+    try {
+      const ctx = ctxFor(deps, tenantId, "unclaimed");
+      opened += await withTenantTx(deps.pool, tenantOf(ctx), async (tx) => {
+        const c = await tx.query<{ id: string; captured_minor: string; currency: string }>(
+          `select i.id, i.captured_minor::text as captured_minor, i.currency from payments.intents i
+            where i.tenant_id = $1 and i.state = 'succeeded' and i.terminal_id is not null and i.sale_id is null
+              and i.captured_at >= $2 and i.captured_at < $3
+              and not exists (select 1 from payments.recon_issues q
+                               where q.tenant_id = i.tenant_id and q.kind = 'unclaimed_capture' and q.subject_id = i.id)`,
+          [tenantId, from, to],
+        );
+        if (c.rows.length === 0) return 0;
+        const o = await tx.query<{
+          id: string;
+          intent_id: string;
+          expected_minor: string;
+          currency: string;
+        }>(
+          `insert into payments.recon_issues (tenant_id, id, kind, subject_id, intent_id, expected_minor, currency,
+             status, created_at, updated_at, version)
+           select $1, a.id, 'unclaimed_capture', a.intent_id, a.intent_id, a.expected, a.currency, 'open', $2, $2, 1
+             from unnest($3::uuid[], $4::uuid[], $5::bigint[], $6::text[]) as a(id, intent_id, expected, currency)
+           on conflict (tenant_id, kind, subject_id) do nothing
+           returning id, intent_id, expected_minor::text as expected_minor, currency`,
+          [
+            tenantId,
+            ctx.now,
+            c.rows.map(() => ctx.ids.uuidv7()),
+            c.rows.map((r) => r.id),
+            c.rows.map((r) => r.captured_minor),
+            c.rows.map((r) => r.currency),
+          ],
+        );
+        if (o.rows.length === 0) return 0;
+        await appendAudit(
+          tx,
+          o.rows.map((r) =>
+            auditEntry(ctx, "payments.recon_issue.opened", "payments.recon_issue", r.id, {
+              kind: "unclaimed_capture",
+              intentId: r.intent_id,
+              expectedMinor: Number(r.expected_minor),
+              currency: r.currency,
+            }),
+          ),
+        );
+        await appendOutbox(
+          tx,
+          o.rows.map((r) =>
+            paymentsEvent(ReconIssueOpenedV1, ctx, r.id, {
+              issueId: r.id,
+              kind: "unclaimed_capture",
+              intentId: r.intent_id,
+            }),
+          ),
+        );
+        return o.rows.length;
+      });
+    } catch (err) {
+      log.error(
+        { job: "payments-unclaimed", tenant_id: tenantId, error: msg(err) },
+        "payments unclaimed: tenant failed",
+      );
+    }
+  }
+  return opened;
 }
