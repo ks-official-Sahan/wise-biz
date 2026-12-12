@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 const BUSY = "Too many tries. Wait a minute, then try again.";
 const FALLBACK = "We couldn't open the payment page. Try again, or pay at pickup.";
@@ -9,6 +9,16 @@ const FALLBACK = "We couldn't open the payment page. Try again, or pay at pickup
 export function PayOnline({ orderId }: { readonly orderId: string }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  // Back from the gateway via bfcache: the page is restored as it left, still busy.
+  useEffect(() => {
+    const onShow = (e: PageTransitionEvent) => {
+      if (e.persisted) setBusy(false);
+    };
+    window.addEventListener("pageshow", onShow);
+    return () => {
+      window.removeEventListener("pageshow", onShow);
+    };
+  }, []);
   const pay = async () => {
     setBusy(true);
     setError(undefined);

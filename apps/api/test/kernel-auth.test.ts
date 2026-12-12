@@ -317,6 +317,23 @@ describe("rate limiter (fail closed, writes only)", () => {
     expect((await signIn(app, "other@b.test", "2.2.2.2")).status).toBe(200);
   });
 
+  it("11th pay click per shopper session in a minute is 429; another session still pays", async () => {
+    const { app } = build({ identity, kernelRedis: fakeRedis(), env: trusting });
+    const pay = (token: string) =>
+      app.request("/v1/storefront/public/orders/0190a0a0-0000-7000-8000-000000000001/pay", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-forwarded-for": "3.3.3.3",
+          "x-shopper-token": token,
+        },
+        body: "{}",
+      });
+    for (let i = 0; i < 10; i++) expect((await pay("session-a")).status).not.toBe(429);
+    expect((await pay("session-a")).status).toBe(429);
+    expect((await pay("session-b")).status).not.toBe(429);
+  });
+
   it("6th sign-in for one email from one IP is 429, but another IP can still sign that email in (no lockout by a stranger)", async () => {
     const redis = fakeRedis();
     const { app } = build({ identity, kernelRedis: redis, env: trusting });
