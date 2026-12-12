@@ -78,6 +78,21 @@ export async function runImport(
   }
 }
 
+/**
+ * Re-runs imports left queued or running with no progress mark for `staleMs` (a worker crashed mid-file, or the
+ * requested event was dead-lettered). runImport skips one whose advisory lock is held, so a slow live run is safe.
+ * Returns how many were picked up.
+ */
+export async function runImportSweep(deps: ImportJobDeps, staleMs: number): Promise<number> {
+  const before = new Date(deps.clock.now() - staleMs);
+  const due = await deps.pool.query<{ tenant_id: string; id: string }>(
+    "select tenant_id, id from catalog.stale_imports($1, $2)",
+    [before, 50],
+  );
+  for (const r of due.rows) await runImport(deps, r.tenant_id, r.id);
+  return due.rows.length;
+}
+
 async function run(deps: ImportJobDeps, tenantId: string, importId: string): Promise<void> {
   const scope = { tenantId, requestId: importId };
   const tx = <T>(fn: (t: TxHandle) => Promise<T>) => withTenantTx(deps.pool, scope, fn);

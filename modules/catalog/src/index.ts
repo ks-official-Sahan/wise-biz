@@ -20,6 +20,7 @@ export {
 export { gs1CheckDigitOk, normaliseBarcode } from "./domain/barcode.ts";
 export { createImportConsumer, IMPORT_CONSUMER, MAX_IMPORT_BYTES } from "./import/http.ts";
 export type { ImportConsumer } from "./import/http.ts";
+export { runImportSweep } from "./import/job.ts";
 export type { ImportJobDeps } from "./import/job.ts";
 export { MEDIA_WIDTHS, mediaObjectKey } from "./media.ts";
 export { variantNames } from "./names.ts";

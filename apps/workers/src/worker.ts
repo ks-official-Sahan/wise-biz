@@ -28,6 +28,7 @@ import {
   createPartitionJob,
   createPeriodic,
 } from "@wise-biz/module-audit";
+import { runImportSweep } from "@wise-biz/module-catalog";
 import {
   createFieldCrypto,
   customerEmail,
@@ -160,7 +161,10 @@ export function startWorker(
           pool,
           store,
           onError: (err, importId) => {
-            logger.error({ err, importId }, "catalog import job failed; POST /start resumes it");
+            logger.error(
+              { err, importId },
+              "catalog import job failed; the import sweep retries it",
+            );
           },
         },
       });
@@ -256,6 +260,13 @@ export function startWorker(
     ),
     inventoryJob("reporting-exports", 30_000, () =>
       runExports({ pool, store, ids: { uuidv7 }, now: () => new Date() }),
+    ),
+    // Imports a crash left queued or running restart after 10 quiet minutes (P1-02c follow-up).
+    inventoryJob("catalog-import-sweep", 5 * 60_000, () =>
+      runImportSweep(
+        { pool, store, ids: { uuidv7 }, clock: { now: () => Date.now() } },
+        10 * 60_000,
+      ),
     ),
     inventoryJob("loyalty-abandon-holds", 5 * 60_000, () => runAbandonSweep(inventoryDeps)),
     inventoryJob("loyalty-expiry", HOUR_MS, () => runExpirySweep(inventoryDeps)),

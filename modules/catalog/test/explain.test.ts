@@ -157,4 +157,35 @@ describe(`query plans (${String(TENANTS)} tenants x ${String(PER_TENANT)} produc
     expect(seq(plan ?? [])).toBe(false);
     expect(indexes(plan ?? [])).toContain("barcodes_code_key");
   });
+
+  it("the import sweep reads only open imports, through imports_open_idx", async () => {
+    // 20 finished imports per tenant and one stuck one; the sweep must not walk the finished history.
+    await admin.query(`
+      insert into catalog.imports (tenant_id, file_name, content_type, size_bytes, sha256, source_key, status,
+                                   created_by, started_at)
+      select t, 'f.csv', 'text/csv', 1, encode(sha256((t::text || i)::bytea), 'hex'), 'k', case when i = 0 then 'running' else 'done' end, t,
+             now() - interval '1 hour'
+      from (select distinct tenant_id t from catalog.categories) x, generate_series(0, 20) i`);
+    await admin.query("analyze catalog.imports");
+    const client = await admin.connect();
+    try {
+      await client.query("begin");
+      await client.query("set local enable_seqscan = off");
+      const res = await client.query<{ "QUERY PLAN": { Plan: PlanNode }[] }>(
+        `explain (format json) select i.tenant_id, i.id from catalog.imports i
+          where i.status in ('queued', 'running') and coalesce(i.started_at, i.created_at) < $1
+          order by coalesce(i.started_at, i.created_at) limit 50`,
+        [new Date()],
+      );
+      await client.query("rollback");
+      const root = res.rows[0]?.["QUERY PLAN"][0]?.Plan;
+      expect(indexes(root ? flatten(root) : [])).toContain("imports_open_idx");
+      const due = await admin.query<{ n: number }>(
+        "select count(*)::int n from catalog.stale_imports(now(), 1000)",
+      );
+      expect(due.rows[0]?.n).toBe(300);
+    } finally {
+      client.release();
+    }
+  });
 });

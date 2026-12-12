@@ -12,7 +12,7 @@ import { testDatabase } from "@wise-biz/testing/containers";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { gs1CheckDigitOk } from "../src/domain/barcode.ts";
-import { runImport } from "../src/import/job.ts";
+import { runImport, runImportSweep } from "../src/import/job.ts";
 import { csvCell, parseRow } from "../src/import/rows.ts";
 import { createCatalogModule, createImportConsumer } from "../src/index.ts";
 
@@ -364,5 +364,43 @@ describe("import job", () => {
       holder.release();
     }
     expect((await send("GET", `/v1/catalog/imports/${uuidv7()}`)).status).toBe(404);
+  });
+
+  it("restarts an import a worker crash left running, once it has been quiet for the threshold", async () => {
+    const deps = { pool: worker, store, ids: { uuidv7 }, clock: { now: () => Date.now() } };
+    const { dto } = await upload("product,sku\nS1,SWEEP-1\nS2,SWEEP-2\n");
+    await send("POST", `/v1/catalog/imports/${dto.id}/start`, {});
+    // A crash after the first batch: running, part done, nobody holds the lock.
+    await admin.query(
+      "update catalog.imports set status = 'running', started_at = now() - interval '1 hour' where tenant_id = $1 and id = $2",
+      [T, dto.id],
+    );
+    const fresh = await upload("product,sku\nF1,FRESH-1\n");
+    await send("POST", `/v1/catalog/imports/${fresh.dto.id}/start`, {});
+
+    // A held lock means a live runner: the sweep leaves it alone.
+    const holder = await worker.connect();
+    try {
+      await holder.query("select pg_advisory_lock(hashtextextended('catalog.import:' || $1, 0))", [
+        dto.id,
+      ]);
+      await runImportSweep(deps, 10 * 60_000);
+      expect(await json(await send("GET", `/v1/catalog/imports/${dto.id}`))).toMatchObject({
+        status: "running",
+      });
+    } finally {
+      await holder.query("select pg_advisory_unlock_all()");
+      holder.release();
+    }
+
+    expect(await runImportSweep(deps, 10 * 60_000)).toBe(1);
+    expect(await json(await send("GET", `/v1/catalog/imports/${dto.id}`))).toMatchObject({
+      status: "done",
+      okRows: 2,
+    });
+    // Queued a moment ago: its own event will run it, so the sweep does not.
+    expect(await json(await send("GET", `/v1/catalog/imports/${fresh.dto.id}`))).toMatchObject({
+      status: "queued",
+    });
   });
 });
