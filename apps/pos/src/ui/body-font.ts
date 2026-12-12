@@ -55,6 +55,9 @@ export function sniffFont(bytes: Uint8Array): FontFormat | undefined {
   return undefined;
 }
 
+/** The file arrived but this till can never use it: retrying the same version would only download it again. */
+class FontRefused extends Error {}
+
 async function load(ref: FontRef, deps: BodyFontDeps, family: string): Promise<void> {
   const { port } = deps;
   const base = `${ref.fontId}-${String(ref.version)}`;
@@ -65,10 +68,11 @@ async function load(ref: FontRef, deps: BodyFontDeps, family: string): Promise<v
   }
   if (source === undefined) {
     const bytes = await deps.download();
-    if (bytes.byteLength > MAX_FONT_BYTES) throw new Error("font file is over the size limit");
+    if (bytes.byteLength > MAX_FONT_BYTES)
+      throw new FontRefused("font file is over the size limit");
     const format = sniffFont(bytes);
     if (format === undefined || !port.formats.includes(format))
-      throw new Error(`this till cannot render a ${format ?? "unknown"} font`);
+      throw new FontRefused(`this till cannot render a ${format ?? "unknown"} font`);
     source = await port.store(`${base}.${format}`, format, bytes);
   }
   await port.register(family, source);
@@ -94,8 +98,8 @@ export function bodyFontLoader(deps: BodyFontDeps): (payload: string | undefined
         if (wanted === family) deps.onChange(family);
       },
       (error: unknown) => {
-        // Forget the attempt so the next theme pull retries it.
-        if (wanted === family) wanted = undefined;
+        // A failed download is forgotten so the next theme pull retries it; a refused file waits for a new version.
+        if (wanted === family && !(error instanceof FontRefused)) wanted = undefined;
         deps.onError(error);
       },
     );

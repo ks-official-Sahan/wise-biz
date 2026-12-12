@@ -97,10 +97,17 @@ describe("bodyFontLoader", () => {
       const { port, registered } = memoryPort();
       const onChange = vi.fn();
       const onError = vi.fn();
-      bodyFontLoader({ port, download: () => Promise.resolve(bytes), onChange, onError })(row(1));
+      const download = vi.fn(() => Promise.resolve(bytes));
+      const apply = bodyFontLoader({ port, download, onChange, onError });
+      apply(row(1));
       await settle();
       expect(registered).toEqual([]);
       expect(onChange).not.toHaveBeenCalled();
+      expect(onError).toHaveBeenCalledTimes(1);
+      // The same file would be refused again: later theme pulls must not download it on every poll.
+      apply(row(1));
+      await settle();
+      expect(download).toHaveBeenCalledTimes(1);
       expect(onError).toHaveBeenCalledTimes(1);
     }
   });
