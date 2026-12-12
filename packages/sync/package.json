@@ -12,7 +12,7 @@
   "scripts": {
     "lint": "eslint . --max-warnings 0",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run --coverage"
+    "test": "vitest run --coverage && vitest run --mode timed test/perf.test.ts test/indexes.test.ts"
   },
   "dependencies": {
     "@noble/ciphers": "2.4.0",

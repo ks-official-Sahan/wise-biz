@@ -245,7 +245,7 @@ Started 2026-11-08 at the owner's instruction, before the P1-16 gate passed (the
 - [ ] (e2e) POS `sell-layouts.spec.ts` screenshot goldens exist for win32 and darwin (added 2026-12-13); linux runs have no baseline — owner: P1-15 CI
 - [x] (P1-14) Measure a 1M-row export through `runExports` against 256 MB — done 2026-12-13: `modules/reporting/test/export-bench.test.ts` (`WB_BENCH=1`) peaked at 166 MB RSS for Excel, 171 s; synthetic rows compress to 12.7 MB, so real data (~67 MB file) lands near 220 MB (ADR 0036). Recheck on the production worker image in P1-16
 - [ ] (pos) Tenant barcode rules never reach the till: sell, count and receive all decode with `DEFAULT_RULES` (weight and price labels; no count labels) — owner: P2 follow-up
-- [ ] (P1-14) The 1M-row report p95 test (200 ms) fails when the machine runs other suites; run it serially in CI. Same for `packages/sync` `perf.test.ts` (15 ms commit) and `indexes.test.ts` (30 ms FTS): 8/8 pass without coverage, miss by up to 1.3x under coverage and load (2026-12-13) — owner: P1-15 CI
+- [ ] (P1-14) The 1M-row report p95 test (200 ms) fails when the machine runs other suites; run it serially in CI. (`packages/sync` budgets fixed 2026-12-13: asserted in a second, uninstrumented run, `vitest run --mode timed`; the coverage run had measured p95 21.5 ms against 5.7 ms uninstrumented) — owner: P1-15 CI
 - [x] (P0-08b) Upstream gaps found in Sahan packages (auth-kit IDs, Upstash limiter, Next peers, WebAuthn UV, email-kit generic SMTP) — see `docs/research/sahan-packages.md` #15–20 — owner: P0-11
 
 ## Decisions taken during build
