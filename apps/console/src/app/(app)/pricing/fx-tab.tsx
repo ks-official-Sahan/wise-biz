@@ -80,7 +80,9 @@ export function FxTab() {
             <thead>
               <tr>
                 <th scope="col">Currency</th>
-                <th scope="col">Rate</th>
+                <th scope="col" className={s.num}>
+                  Rate
+                </th>
                 <th scope="col">In force since</th>
                 <th scope="col">Source</th>
               </tr>
