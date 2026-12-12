@@ -42,6 +42,8 @@ export const DEFAULT_ROLE_GRANTS: Readonly<Record<SystemRole, readonly Permissio
     "counts:read",
     "counts:write",
     "counts:approve",
+    "expiry:read",
+    "expiry:writeoff",
     "gaps:read",
     "gaps:write",
     "gaps:resolve",

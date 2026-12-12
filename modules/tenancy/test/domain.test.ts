@@ -158,6 +158,21 @@ describe("newBusiness (pure)", () => {
     expect(payments("owner")).toEqual([]);
   });
 
+  it("expiry: only the manager reads near-expiry stock and writes it off", () => {
+    const expiry = (role: keyof typeof DEFAULT_ROLE_GRANTS): string[] =>
+      DEFAULT_ROLE_GRANTS[role].filter((p) => p.startsWith("expiry:"));
+    expect(expiry("manager")).toEqual(["expiry:read", "expiry:writeoff"]);
+    for (const role of [
+      "supervisor",
+      "cashier",
+      "inventory_clerk",
+      "accountant",
+      "owner",
+    ] as const) {
+      expect(expiry(role)).toEqual([]);
+    }
+  });
+
   it("trims names and keeps a valid cutoff", () => {
     const r = newBusiness(
       input({ name: "  Shop ", businessDayCutoff: "04:30" }, "  Acme  "),
