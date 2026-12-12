@@ -125,7 +125,7 @@ export function createController(deps: ControllerDeps) {
   let signed: SignedFetch | undefined;
   let client: SyncClient | undefined;
   let heartbeatTimer: ReturnType<typeof setInterval> | undefined;
-  let housekeepTimer: ReturnType<typeof setInterval> | undefined;
+  let tidiedAt: number | undefined;
   let started = false;
   let themeKey = "platform";
   let bodyFamily: string | undefined;
@@ -221,11 +221,6 @@ export function createController(deps: ControllerDeps) {
       beat().catch(report);
     }, HEARTBEAT_MS);
     beat().catch(report);
-    const tidy = () => {
-      if (client !== undefined) housekeep(client, clock.now()).catch(report);
-    };
-    housekeepTimer = setInterval(tidy, HOUSEKEEP_MS);
-    tidy();
     watchFirstSync().catch(report);
   }
 
@@ -266,6 +261,12 @@ export function createController(deps: ControllerDeps) {
       connection: "unknown",
       ...(operatorId === undefined ? {} : { operatorId }),
     });
+    // Pruning goes by age, so it waits for a heartbeat: the clock has the server's time by then, not a wrong device date.
+    const now = clock.now();
+    if (tidiedAt === undefined || now - tidiedAt >= HOUSEKEEP_MS) {
+      tidiedAt = now;
+      housekeep(client, now).catch(report);
+    }
     if (reply.status === "revoked" || reply.status === "blacklisted") {
       // The owner removed this terminal. Unsynced commands stay in the local database for a support export.
       try {
@@ -282,8 +283,6 @@ export function createController(deps: ControllerDeps) {
   async function stop(): Promise<void> {
     if (heartbeatTimer !== undefined) clearInterval(heartbeatTimer);
     heartbeatTimer = undefined;
-    if (housekeepTimer !== undefined) clearInterval(housekeepTimer);
-    housekeepTimer = undefined;
     await client?.stop();
     client = undefined;
     started = false;
