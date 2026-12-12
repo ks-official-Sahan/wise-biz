@@ -6,6 +6,7 @@ export interface NavItem {
     | "/"
     | "/catalog"
     | "/pricing"
+    | "/reconciliation"
     | "/storefront"
     | "/branding"
     | "/sales"
@@ -185,6 +186,14 @@ export const NAV: readonly NavItem[] = [
     label: "Pricing",
     group: "sell",
     keywords: ["prices", "price list", "tax", "promotions", "discounts", "coupons", "fees"],
+    primary: false,
+  },
+  {
+    href: "/reconciliation",
+    icon: "transfer",
+    label: "Reconciliation",
+    group: "sell",
+    keywords: ["settlement", "payout", "gateway", "mismatch", "payments", "captures", "refunds"],
     primary: false,
   },
   {
