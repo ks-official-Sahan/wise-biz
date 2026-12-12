@@ -176,7 +176,7 @@ Started 2026-11-08 at the owner's instruction, before the P1-16 gate passed (the
 - [x] (P0-08a) `@wise-biz/env` "defaults to process.env" test is hermetic: it stubs REDIS_URL (91c879c) — owner: P0-12 gate
 - [x] (P0-08a) `pnpm db:rls-check` verified against the dev DB after `pnpm infra:reset` (2026-10-22); `db:seed` verified too
 - [ ] (P0-08b) OTP attempts reset per challenge; add a per-user failed-OTP counter or rate-limit `two-factor/*` by user — owner: P1-15
-- [ ] (P0-08b) Sign-up limited per IP only (verification-mail flooding of one mailbox); add a per-email-digest limit; cap invites per tenant/user and limit `tenantName` length/charset in invite subjects — owner: P1-15
+- [ ] (P0-08b) Sign-up limited per IP only (verification-mail flooding of one mailbox). PARTLY: `signup:email` allows 3 per email digest per 10 min (1db6819). Remaining: cap invites per tenant/user and limit `tenantName` length/charset in invite subjects — owner: P1-15
 - [ ] (P0-08b) Passkey add/delete relies on Better Auth `freshAge` (1 day); consider password re-auth for factor changes — owner: P1-15
 - [ ] (P0-08b) Passkey sign-in skips the email OTP by design (UV-verified passkey = MFA); revisit if a tenant policy demands OTP on every sign-in — owner: P2 policies
 - [ ] (P0-08b) twoFactor plugin always mounts TOTP/backup-code endpoints; hide unused ones — owner: P1-15
