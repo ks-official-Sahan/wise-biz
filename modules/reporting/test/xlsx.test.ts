@@ -1,6 +1,9 @@
+import { randomBytes } from "node:crypto";
+
 import { describe, expect, it } from "vitest";
 
-import { createXlsxWriter } from "../src/xlsx.ts";
+import { MAX_EXPORT_ROWS } from "../src/export-job.ts";
+import { XLSX_MAX_ROWS, createXlsxWriter } from "../src/xlsx.ts";
 
 import { unzip } from "./unzip.ts";
 
@@ -33,6 +36,29 @@ describe("xlsx writer", () => {
     expect(sheet).toContain("=HYPERLINK(&quot;http://x&quot;)");
     expect(sheet).toContain(">a &amp; &lt;b&gt;</t>");
     expect(sheet).toContain(">NaN</t>");
+  });
+
+  it("cuts a cell at Excel's 32,767 characters", async () => {
+    const w = createXlsxWriter("x");
+    w.row(["y".repeat(40_000)]);
+    const sheet = unzip(await w.end()).get("xl/worksheets/sheet1.xml") ?? "";
+    expect(sheet).toContain(`>${"y".repeat(32_767)}</t>`);
+    expect(sheet).not.toContain("y".repeat(32_768));
+  });
+
+  it("fits the largest export, plus its header row, in one sheet", () => {
+    expect(MAX_EXPORT_ROWS + 1).toBeLessThanOrEqual(XLSX_MAX_ROWS);
+  });
+
+  it("waits for zlib when it falls behind, and still writes every row", async () => {
+    const w = createXlsxWriter("x");
+    // Random text barely compresses, so zlib's input buffer fills and drain has to wait.
+    const big = () => randomBytes(48 * 1024).toString("base64");
+    for (let i = 0; i < 40; i++) w.row([big()]);
+    await w.drain();
+    w.row(["last"]);
+    const sheet = unzip(await w.end()).get("xl/worksheets/sheet1.xml") ?? "";
+    expect(sheet).toContain('<row r="41">');
   });
 
   it("gives the same bytes for the same rows", async () => {

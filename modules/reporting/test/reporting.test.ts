@@ -1131,6 +1131,19 @@ describe("exports", () => {
     expect(sheet).toMatch(/<c><v>-?\d+<\/v><\/c>/);
   });
 
+  it("builds and lists an export queued before formats existed as CSV", async () => {
+    const a = appFor(tenantId, "analyst", "all", me);
+    const created = (await (await post(a, REQ)).json()) as Exp;
+    await withTenantTx(admin, { tenantId, requestId: "test" }, (tx) =>
+      tx.query("update reporting.exports set params = params - 'format' where id = $1", [
+        created.id,
+      ]),
+    );
+    expect((await mine(a)).find((x) => x.id === created.id)).toMatchObject({ format: "csv" });
+    await runExports(jobDeps());
+    expect(store.objects.has(`tenants/${tenantId}/exports/${created.id}.csv.gz`)).toBe(true);
+  });
+
   it("refuses a format it does not build", async () => {
     const a = appFor(tenantId, "analyst", "all", me);
     expect((await post(a, { ...REQ, format: "docx" })).status).toBe(422);
