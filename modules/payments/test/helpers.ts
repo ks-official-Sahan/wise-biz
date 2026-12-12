@@ -75,7 +75,11 @@ export function fakeOrders(): FakeOrders {
 export function appFor(
   pool: pg.Pool,
   deps: PaymentsDeps,
-  opts: { tenantId?: string; roles?: string[] } = {},
+  opts: {
+    tenantId?: string;
+    roles?: string[];
+    device?: { deviceId: string; tenantId: string };
+  } = {},
 ): OpenAPIHono<AppEnv> {
   const { module: mod } = createPayments(deps);
   const matrix = matrixFromRows(createCatalog(mod.permissions), [
@@ -103,6 +107,8 @@ export function appFor(
         permissionsVersion: 1,
       });
     } else c.set("auth", { kind: "anonymous" });
+    if (opts.device !== undefined)
+      c.set("device", { ...opts.device, branchId: uuidv7(), status: "active" });
     await next();
   });
   app.use("*", policyMiddleware(matrix));

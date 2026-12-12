@@ -14,7 +14,8 @@ export interface Ctx {
   readonly requestId: string;
   readonly now: Date;
   readonly ids: { uuidv7(): string };
-  readonly actor: { readonly type: "user" | "system"; readonly id: string };
+  /** A device actor is the terminal (P2-08b-3 QR tender); its id is the device id. */
+  readonly actor: { readonly type: "user" | "system" | "device"; readonly id: string };
 }
 
 export const notFound = (): DomainError => new DomainError("NOT_FOUND", "Not found");
@@ -63,6 +64,7 @@ export const auditEntry = (
   entityId,
   after,
   requestId: ctx.requestId,
+  ...(ctx.actor.type === "device" ? { deviceId: ctx.actor.id } : {}),
 });
 
 export type EventKind =
@@ -99,6 +101,8 @@ export async function addEvent(
 export interface IntentRow {
   id: string;
   order_id: string | null;
+  terminal_id: string | null;
+  sale_id: string | null;
   amount_minor: string;
   currency: string;
   method: "card_online" | "qr";
@@ -116,7 +120,7 @@ export interface IntentRow {
   created_at: Date;
 }
 
-export const INTENT_COLS = `id, order_id, amount_minor::text as amount_minor, currency, method, provider, provider_ref,
+export const INTENT_COLS = `id, order_id, terminal_id, sale_id, amount_minor::text as amount_minor, currency, method, provider, provider_ref,
   state, captured_minor::text as captured_minor, refunded_minor::text as refunded_minor, redirect_url, qr_payload,
   card_brand, card_last4, failure_code, expires_at, created_at`;
 
@@ -152,13 +156,16 @@ export async function loadIntent(
   return r.rows[0];
 }
 
+export type RefundReason =
+  "manual" | "late_capture" | "mismatch" | "order_closed" | "sale_voided" | "sale_returned";
+
 /** Queues a refund and reserves its amount on the intent. The caller holds the intent's row lock (or just guarded it). */
 export async function queueRefund(
   tx: TxHandle,
   ctx: Ctx,
   intent: { id: string; currency: string },
   amountMinor: number,
-  reason: "manual" | "late_capture" | "mismatch" | "order_closed",
+  reason: RefundReason,
   reserve: boolean,
 ): Promise<{ id: string; audit: AuditEntry; event: ReturnType<typeof paymentsEvent> }> {
   const id = ctx.ids.uuidv7();

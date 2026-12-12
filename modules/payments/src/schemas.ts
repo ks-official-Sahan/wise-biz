@@ -12,6 +12,18 @@ export const CreateIntentSchema = z.object({
 });
 export type CreateIntent = z.infer<typeof CreateIntentSchema>;
 
+/** A POS terminal's QR tender: the terminal picks the id (UUIDv7) offline-safe and retries with it. */
+export const TerminalIntentSchema = z
+  .object({
+    id: z
+      .string()
+      .regex(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/, "UUIDv7"),
+    amountMinor: Minor,
+    currency: Currency,
+  })
+  .strict();
+export type TerminalIntent = z.infer<typeof TerminalIntentSchema>;
+
 export const EmptyBody = z.object({}).strict();
 export const RefundBodySchema = z.object({ amountMinor: Minor, reason: z.literal("manual") });
 export type RefundBody = z.infer<typeof RefundBodySchema>;

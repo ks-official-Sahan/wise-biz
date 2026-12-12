@@ -44,7 +44,14 @@ export const RefundRequestedV1 = defineEvent(
   1,
   z.object({
     ...refund,
-    reason: z.enum(["manual", "late_capture", "mismatch", "order_closed"]),
+    reason: z.enum([
+      "manual",
+      "late_capture",
+      "mismatch",
+      "order_closed",
+      "sale_voided",
+      "sale_returned",
+    ]),
   }),
 );
 export const RefundSucceededV1 = defineEvent("payments.refund.succeeded", 1, z.object(refund));

@@ -7,6 +7,7 @@ import {
   asRouteResponse,
   authorize,
   requireTenant,
+  requireTerminal,
   runCommand,
 } from "@wise-biz/module-kit";
 import { WebhookSignatureError } from "@wise-biz/payments-adapters/gateway";
@@ -22,6 +23,13 @@ import {
   toCtx,
 } from "./application/intents.ts";
 import { listIssues, reconciliationDay, resolveIssueCommand } from "./application/recon-api.ts";
+import {
+  cancelTerminalIntent,
+  createTerminalIntent,
+  deviceCtx,
+  terminalCancelTarget,
+  terminalIntent,
+} from "./application/terminal.ts";
 import { applyGatewayEvent } from "./application/webhook.ts";
 import {
   CreateIntentSchema,
@@ -39,6 +47,7 @@ import {
   ResolveBodySchema,
   RefundBodySchema,
   RefundSchema,
+  TerminalIntentSchema,
 } from "./schemas.ts";
 
 import type { PaymentsDeps } from "./port.ts";
@@ -52,6 +61,12 @@ const needs =
     authorize(c, permission);
     await next();
   };
+
+/** A signed request from an active terminal (a user session has no device: 401). */
+const terminal: MiddlewareHandler<AppEnv> = async (c, next) => {
+  requireTerminal(c);
+  await next();
+};
 
 const json = <T extends z.ZodType>(schema: T, description: string) => ({
   description,
@@ -138,6 +153,40 @@ const routes = {
       body: { required: true, content: { "application/json": { schema: ResolveBodySchema } } },
     },
     responses: { 200: json(IssueSchema, "Resolved issue") },
+  }),
+  terminalCreate: createRoute({
+    method: "post",
+    path: "/v1/payments/terminal/intents",
+    tags: ["payments"],
+    summary:
+      "Open a QR payment for a POS tender under the terminal's own id (a retry with the same id replays)",
+    middleware: terminal,
+    request: {
+      body: { required: true, content: { "application/json": { schema: TerminalIntentSchema } } },
+    },
+    responses: {
+      201: json(IntentSchema, "Intent"),
+      200: json(IntentSchema, "Replayed intent"),
+    },
+  }),
+  terminalGet: createRoute({
+    method: "get",
+    path: "/v1/payments/terminal/intents/{id}",
+    tags: ["payments"],
+    summary: "Poll the terminal's QR payment",
+    middleware: terminal,
+    request: { params: IdParam },
+    responses: { 200: json(IntentSchema, "Intent") },
+  }),
+  terminalCancel: createRoute({
+    method: "post",
+    path: "/v1/payments/terminal/intents/{id}/cancel",
+    tags: ["payments"],
+    summary:
+      "Cancel the terminal's QR payment if still open; answers the current state (a capture that won stays)",
+    middleware: terminal,
+    request: { params: IdParam },
+    responses: { 200: json(IntentSchema, "Intent") },
   }),
   webhook: createRoute({
     method: "post",
@@ -285,6 +334,44 @@ export function mountPaymentsRoutes(
       input: ResolveBodySchema,
       handler: (tx, b, ctx) => resolveIssueCommand(tx, ctx, id, b),
     }).then(asRouteResponse);
+  });
+
+  const terminalCtx = (c: Context<AppEnv>) => {
+    const d = requireTerminal(c);
+    return {
+      tenantId: d.tenantId,
+      terminalId: d.deviceId,
+      requestId: c.get("requestId"),
+      now: new Date(deps.clock.now()),
+      ids: deps.ids,
+    };
+  };
+  const terminalTx = <T>(
+    t: { tenantId: string; requestId: string },
+    fn: (tx: Parameters<Parameters<typeof withTenantTx>[2]>[0]) => Promise<T>,
+  ) => withTenantTx(deps.pool, { tenantId: t.tenantId, requestId: t.requestId }, fn);
+
+  // The terminal's id is the idempotency key: no header, a retry with the same body replays.
+  app.openapi(routes.terminalCreate, async (c) => {
+    const t = terminalCtx(c);
+    const b = c.req.valid("json");
+    const { created } = await terminalTx(t, (tx) => createTerminalIntent(tx, t, b, pay));
+    const view = await attachGateway(deps.pool, pay, deviceCtx(t), b.id, log);
+    if (view === undefined) throw new DomainError("NOT_FOUND", "Not found");
+    return created ? c.json(view, 201) : c.json(view, 200);
+  });
+  app.openapi(routes.terminalGet, async (c) => {
+    const t = terminalCtx(c);
+    const { id } = c.req.valid("param");
+    return c.json(await terminalTx(t, (tx) => terminalIntent(tx, t, id)), 200);
+  });
+  app.openapi(routes.terminalCancel, async (c) => {
+    const t = terminalCtx(c);
+    const { id } = c.req.valid("param");
+    // Gateway first, outside any tx: a payment closed there cannot capture after we mark it canceled.
+    const ref = await terminalTx(t, (tx) => terminalCancelTarget(tx, t, id));
+    if (ref !== undefined && pay.gateway !== undefined) await pay.gateway.cancel(ref);
+    return c.json(await terminalTx(t, (tx) => cancelTerminalIntent(tx, t, id)), 200);
   });
 
   // Public: no session, no tenant header. The raw bytes are verified BEFORE any parse (api-conventions, ADR 0032).

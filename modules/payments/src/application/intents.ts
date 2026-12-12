@@ -35,7 +35,8 @@ export const toCtx = (c: CommandContext): Ctx => ({
 
 const tenantOf = (ctx: Ctx) => ({
   tenantId: ctx.tenantId,
-  userId: ctx.actor.id,
+  // A device is not a user: app.user_id stays empty for terminal calls.
+  ...(ctx.actor.type === "user" ? { userId: ctx.actor.id } : {}),
   requestId: ctx.requestId,
 });
 
@@ -98,15 +99,19 @@ export async function insertIntent(
     currency: string;
     method: GatewayMethod;
     provider: string;
+    /** A terminal's own UUIDv7 (it retries with it); otherwise a fresh one. */
+    id?: string;
+    terminalId?: string;
   },
 ): Promise<{ id: string; audit: AuditEntry; event: OutboxEvent }> {
   const { orderId, amountMinor, currency, method, provider } = input;
-  const id = ctx.ids.uuidv7();
+  const id = input.id ?? ctx.ids.uuidv7();
   const expiresAt = new Date(ctx.now.getTime() + (deps.intentTtlMs ?? DEFAULT_INTENT_TTL_MS));
-  await tx.query(
+  const ins = await tx.query(
     `insert into payments.intents (tenant_id, id, order_id, amount_minor, currency, method, provider, state,
-       expires_at, created_by, created_at, updated_at)
-     values ($1, $2, $3, $4, $5, $6, $7, 'created', $8, $9, $10, $10)`,
+       expires_at, created_by, created_at, updated_at, terminal_id)
+     values ($1, $2, $3, $4, $5, $6, $7, 'created', $8, $9, $10, $10, $11)
+     on conflict (tenant_id, id) do nothing`,
     [
       ctx.tenantId,
       id,
@@ -118,8 +123,11 @@ export async function insertIntent(
       expiresAt,
       ctx.actor.id,
       ctx.now,
+      input.terminalId ?? null,
     ],
   );
+  // Only a client-chosen id can collide: a concurrent create of the same intent committed first.
+  if (ins.rowCount === 0) throw conflict("intent is being created");
   await addEvent(tx, ctx, id, "created", amountMinor, { currency });
   return {
     id,
@@ -272,6 +280,20 @@ export async function cancelIntentCommand(
   id: string,
 ): Promise<CommandResult> {
   const ctx = toCtx(c);
+  const done = await cancelOpenIntent(tx, ctx, id);
+  if (done === undefined) {
+    if ((await loadIntent(tx, ctx.tenantId, id)) === undefined) throw notFound();
+    throw conflict("intent can no longer be canceled");
+  }
+  return { status: 200, body: toView(done.row), audit: [done.audit], events: [done.event] };
+}
+
+/** Cancels an open intent (guarded UPDATE). Undefined when it is not open (or absent): nothing was written. */
+export async function cancelOpenIntent(
+  tx: TxHandle,
+  ctx: Ctx,
+  id: string,
+): Promise<{ row: IntentRow; audit: AuditEntry; event: OutboxEvent } | undefined> {
   const u = await tx.query<IntentRow>(
     `update payments.intents set state = 'canceled', failure_code = 'canceled', version = version + 1, updated_at = $3
       where tenant_id = $1 and id = $2 and state in ('created', 'pending')
@@ -279,27 +301,21 @@ export async function cancelIntentCommand(
     [ctx.tenantId, id, ctx.now],
   );
   const row = u.rows[0];
-  if (row === undefined) {
-    if ((await loadIntent(tx, ctx.tenantId, id)) === undefined) throw notFound();
-    throw conflict("intent can no longer be canceled");
-  }
+  if (row === undefined) return undefined;
   await addEvent(tx, ctx, id, "canceled", null, { failureCode: "canceled" });
   return {
-    status: 200,
-    body: toView(row),
-    audit: [
-      auditEntry(ctx, "payments.intent.canceled", "payments.intent", id, { state: "canceled" }),
-    ],
-    events: [
-      paymentsEvent(IntentCanceledV1, ctx, id, {
-        intentId: id,
-        orderId: row.order_id,
-        amountMinor: Number(row.amount_minor),
-        currency: row.currency,
-        failureCode: "canceled",
-        state: "canceled",
-      }),
-    ],
+    row,
+    audit: auditEntry(ctx, "payments.intent.canceled", "payments.intent", id, {
+      state: "canceled",
+    }),
+    event: paymentsEvent(IntentCanceledV1, ctx, id, {
+      intentId: id,
+      orderId: row.order_id,
+      amountMinor: Number(row.amount_minor),
+      currency: row.currency,
+      failureCode: "canceled",
+      state: "canceled",
+    }),
   };
 }
 
@@ -316,6 +332,7 @@ export async function manualRefundCommand(
   const row = await loadIntent(tx, ctx.tenantId, id, true);
   if (row === undefined) throw notFound();
   if (row.order_id !== null) throw conflict("refund this through the order");
+  if (row.sale_id !== null) throw conflict("refund this through the sale (void or return)");
   const captured = Number(row.captured_minor);
   const refunded = Number(row.refunded_minor);
   if (!gw.capabilities.refunds) throw conflict("gateway does not support refunds");
