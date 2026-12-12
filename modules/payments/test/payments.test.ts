@@ -489,6 +489,50 @@ describe("database", () => {
   });
 });
 
+describe("order cancel refunds", () => {
+  it("queues order_closed refunds newest capture first, reserved, audited, and never past what was captured", async () => {
+    const w = world();
+    const order = uuidv7();
+    const capture = async (method: "card_online" | "qr", dueMinor: number) => {
+      w.orders.due = { currency: "USD", dueMinor, open: true };
+      const { v } = await w.create({ orderId: order, method });
+      await hook(w.app, "simulator", await w.gateway.complete(await w.refOf(v.id), "approve"));
+      return v.id;
+    };
+    const card = await capture("card_online", 3000);
+    const qr = await capture("qr", 2000);
+    const { orderRefunds } = createPayments({ gateway: w.gateway, orders: w.orders });
+    const userId = uuidv7();
+    const refund = (amountMinor: number) =>
+      withTenantTx(f.pool, { tenantId: w.T, requestId: "req-cancel" }, (tx) =>
+        orderRefunds.refund(
+          tx,
+          { tenantId: w.T, userId, requestId: "req-cancel", now: new Date(), ids },
+          { orderId: order, currency: "USD", amountMinor },
+        ),
+      );
+    expect(await refund(0)).toEqual({ card: 0, transfer: 0 });
+    expect(await refund(4000)).toEqual({ card: 2000, transfer: 2000 });
+    expect(Number((await w.intent(qr)).refunded_minor)).toBe(2000);
+    expect(Number((await w.intent(card)).refunded_minor)).toBe(2000);
+    expect((await w.refunds(card)).map((r) => [r.reason, r.state, Number(r.amount_minor)])).toEqual(
+      [["order_closed", "pending", 2000]],
+    );
+    // Only 1000 left on the card: the rest is the caller's to hand back.
+    expect(await refund(5000)).toEqual({ card: 1000, transfer: 0 });
+    expect(await refund(5000)).toEqual({ card: 0, transfer: 0 });
+    const audit = await f.admin.query<{ actor_type: string; actor_id: string }>(
+      `select actor_type, actor_id from audit.audit_log where tenant_id = $1 and action = 'payments.refund.requested'`,
+      [w.T],
+    );
+    expect(audit.rows).toEqual([
+      { actor_type: "user", actor_id: userId },
+      { actor_type: "user", actor_id: userId },
+      { actor_type: "user", actor_id: userId },
+    ]);
+  });
+});
+
 describe("storefront pay online", () => {
   const log = { error: () => undefined };
   const RETURN = "http://demo.shop.localhost:3003/o/x";

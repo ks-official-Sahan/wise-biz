@@ -3,11 +3,16 @@ import { join } from "node:path";
 import { defineModule } from "@wise-biz/module-kit";
 import { definePermissions } from "@wise-biz/policy";
 
-import { acceptsOnline, openOrderIntent, orderRedirect } from "./application/online.ts";
+import {
+  acceptsOnline,
+  openOrderIntent,
+  orderRedirect,
+  refundOrderCaptures,
+} from "./application/online.ts";
 import { PAYMENT_EVENTS } from "./events.ts";
 import { mountPaymentsRoutes } from "./http.ts";
 
-import type { ShopperPayCtx } from "./application/online.ts";
+import type { OrderRefundCtx, ShopperPayCtx } from "./application/online.ts";
 import type { PaymentsDeps } from "./port.ts";
 import type { TxHandle } from "@wise-biz/db";
 import type pg from "pg";
@@ -26,7 +31,7 @@ export {
 export type { JobDeps } from "./jobs.ts";
 export type { OrderPaymentPort, PaymentsDeps } from "./port.ts";
 export type { IntentView } from "./schemas.ts";
-export type { ShopperPayCtx } from "./application/online.ts";
+export type { OrderRefundCtx, ShopperPayCtx } from "./application/online.ts";
 
 export const PAYMENTS_PERMISSIONS = definePermissions("payments", ["read", "write", "refund"]);
 
@@ -54,7 +59,15 @@ export function createPayments(deps: PaymentsDeps) {
       log: { error(o: object, m?: string): void },
     ) => orderRedirect(pool, deps, t, intentId, returnUrl, log),
   };
-  return { module, storefront };
+  /** Order cancel facet (P2-08b): queue gateway refunds for the order's online captures, in the orders tx. */
+  const orderRefunds = {
+    refund: (
+      tx: TxHandle,
+      t: OrderRefundCtx,
+      req: { orderId: string; currency: string; amountMinor: number },
+    ) => refundOrderCaptures(tx, t, req),
+  };
+  return { module, storefront, orderRefunds };
 }
 
 export type PaymentsStorefront = ReturnType<typeof createPayments>["storefront"];

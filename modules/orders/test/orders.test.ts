@@ -15,6 +15,7 @@ import {
   call,
   CUSTOMER,
   docs,
+  gatewayRefundsFake,
   harness,
   inventory,
   line,
@@ -25,6 +26,7 @@ import {
   seedStock,
   T1,
   T2,
+  USER,
   VARIANT_A,
   VARIANT_B,
 } from "./helpers.ts";
@@ -282,6 +284,39 @@ describe("orders", () => {
       ["refund", -500],
     ]);
     expect(await balance(h, T1, VARIANT_A)).toEqual(before);
+  });
+
+  it("cancel sends online captures back through the gateway and records the rest for staff", async () => {
+    const app = owner();
+    const o = await call(app, "POST", "/orders", orderBody());
+    await call(app, "POST", `/orders/${o.body.id}/confirm`, none);
+    await call(app, "POST", `/orders/${o.body.id}/payments`, {
+      kind: "deposit",
+      amountMinor: 1000,
+      method: "card",
+      reference: "r-1",
+    });
+    gatewayRefundsFake.calls.length = 0;
+    gatewayRefundsFake.next = { card: 600, transfer: 300 };
+    const c = await call(app, "POST", `/orders/${o.body.id}/cancel`, none);
+    expect(c.body).toMatchObject({ status: "cancelled", paidMinor: 0 });
+    expect(gatewayRefundsFake.calls).toEqual([
+      { tenantId: T1, userId: USER, orderId: o.body.id, currency: "USD", amountMinor: 1000 },
+    ]);
+    expect(c.body.payments.map((p: any) => [p.kind, p.method, p.amountMinor, p.reference])).toEqual(
+      [
+        ["deposit", "card", 1000, "r-1"],
+        ["refund", "card", -600, "gateway"],
+        ["refund", "transfer", -300, "gateway"],
+        ["refund", "other", -100, ""],
+      ],
+    );
+    const ev = await h.admin.query<{ paid: string }>(
+      `select payload->'data'->>'paidMinor' as paid from infra.outbox
+        where tenant_id = $1 and payload->>'subject' = $2 and type = 'orders.payment.recorded' order by id`,
+      [T1, `order/${o.body.id}`],
+    );
+    expect(ev.rows.map((r) => Number(r.paid))).toEqual([1000, 400, 100, 0]);
   });
 
   it("refuses overpayment, payments on closed orders, and keeps payments insert-only", async () => {

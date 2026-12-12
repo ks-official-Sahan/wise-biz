@@ -17,7 +17,8 @@ import type { OrdersDeps } from "@wise-biz/module-orders";
  * Orders holds stock through inventory's reservations and freezes prices through pricing's quote, in the caller's
  * tenant transaction (RLS applies). Modules never import each other (AGENTS.md rule 9); the bridges live here.
  */
-export const ordersPorts: OrdersDeps = {
+/** Payments supplies `gatewayRefunds` in modules.ts: it needs the payments module, built after orders. */
+export const ordersPorts: Omit<OrdersDeps, "gatewayRefunds"> = {
   inventory: { reserve, releaseReservations, commitReservations },
   pricing: {
     // Same bridge as sales: a batch's own sale price wins over the list.

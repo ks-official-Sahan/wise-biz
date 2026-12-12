@@ -102,6 +102,24 @@ export interface SalesPort {
   saleBranch(tx: TxHandle, tenantId: string, saleId: string): Promise<string | null>;
 }
 
+export interface GatewayRefundPort {
+  /**
+   * Inside the cancel tx: queues gateway refunds for up to `amountMinor` of the order's online captures. Returns the
+   * amount queued per payment method (the method the capture was recorded with); the rest is refunded by staff.
+   */
+  refund(
+    tx: TxHandle,
+    t: {
+      tenantId: string;
+      userId: string;
+      requestId: string;
+      now: Date;
+      ids: { uuidv7(): string };
+    },
+    req: { orderId: string; currency: string; amountMinor: number },
+  ): Promise<{ card: number; transfer: number }>;
+}
+
 export interface OrdersDeps {
   readonly inventory: InventoryPort;
   readonly pricing: PricingPort;
@@ -109,4 +127,5 @@ export interface OrdersDeps {
   readonly docs: DocsPort;
   readonly operators: OperatorPort;
   readonly sales: SalesPort;
+  readonly gatewayRefunds: GatewayRefundPort;
 }

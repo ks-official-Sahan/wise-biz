@@ -635,6 +635,8 @@ export async function cancelLocked(
   deps: {
     inventory: Pick<OrdersDeps["inventory"], "releaseReservations">;
     docs: Pick<OrdersDeps["docs"], "letterhead">;
+    /** Absent in the expiry sweep: it never refunds. */
+    gatewayRefunds?: OrdersDeps["gatewayRefunds"];
   },
   opts: { reason: "manual" | "hold_expired"; canRefund: boolean },
 ): Promise<{ events: OutboxEvent[]; refunded: number; retained: number }> {
@@ -652,21 +654,44 @@ export async function cancelLocked(
   const events = [statusChanged(ctx, o, o.status, "cancelled")];
   let paidAfter = paid;
   if (refund > 0) {
-    const e = await writePayment(
+    if (deps.gatewayRefunds === undefined)
+      throw new Error("cancelLocked: refund without gatewayRefunds");
+    // Online captures go back through the gateway (queued in this tx); staff hand back the rest.
+    const gw = await deps.gatewayRefunds.refund(
       tx,
-      ctx,
       {
-        id: o.id,
-        orderNo: Number(o.order_no),
-        currency: o.currency,
-        totalMinor: Number(o.total_minor),
-        paidBefore: paid,
+        tenantId,
+        userId: ctx.userId,
+        requestId: ctx.requestId,
+        now: ctx.now,
+        ids: ctx.ids,
       },
-      "refund",
-      { amountMinor: refund, method: "other", reference: "" },
+      { orderId: o.id, currency: o.currency, amountMinor: refund },
     );
-    events.push(e);
-    paidAfter = paid - refund;
+    const parts = [
+      { method: "card", amountMinor: gw.card, reference: "gateway" },
+      { method: "transfer", amountMinor: gw.transfer, reference: "gateway" },
+      { method: "other", amountMinor: refund - gw.card - gw.transfer, reference: "" },
+    ] as const;
+    for (const p of parts) {
+      if (p.amountMinor <= 0) continue;
+      events.push(
+        await writePayment(
+          tx,
+          ctx,
+          {
+            id: o.id,
+            orderNo: Number(o.order_no),
+            currency: o.currency,
+            totalMinor: Number(o.total_minor),
+            paidBefore: paidAfter,
+          },
+          "refund",
+          p,
+        ),
+      );
+      paidAfter -= p.amountMinor;
+    }
   }
   await tx.query(
     `update orders.orders set status = 'cancelled', cancelled_at = $3, hold_expires_at = null, version = version + 1,

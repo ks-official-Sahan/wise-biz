@@ -101,7 +101,21 @@ const sales: OrdersDeps["sales"] = {
   saleBranch: (_tx, _t, saleId) => Promise.resolve(salesById.get(saleId) ?? null),
 };
 
-const built = createOrders({ inventory, pricing, refs, docs, operators, sales });
+/** The payments stand-in for cancel: tests set what the gateway takes back next; every call is kept. */
+export const gatewayRefundsFake = {
+  next: { card: 0, transfer: 0 },
+  calls: [] as { tenantId: string; userId: string; orderId: string; amountMinor: number }[],
+};
+const gatewayRefunds: OrdersDeps["gatewayRefunds"] = {
+  refund: (_tx, t, req) => {
+    gatewayRefundsFake.calls.push({ tenantId: t.tenantId, userId: t.userId, ...req });
+    const out = gatewayRefundsFake.next;
+    gatewayRefundsFake.next = { card: 0, transfer: 0 };
+    return Promise.resolve(out);
+  },
+};
+
+const built = createOrders({ inventory, pricing, refs, docs, operators, sales, gatewayRefunds });
 export const orders = built.module;
 /** The till's entry points (what sync calls), with the same rules as the console routes. */
 export const terminal = built.terminal;

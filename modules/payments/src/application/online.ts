@@ -1,7 +1,7 @@
 import { appendAudit, appendOutbox } from "@wise-biz/db";
 
 import { attachGateway, insertIntent } from "./intents.ts";
-import { SYSTEM_ACTOR, conflict, notFound } from "./shared.ts";
+import { SYSTEM_ACTOR, conflict, notFound, queueRefund } from "./shared.ts";
 
 import type { PaymentsDeps } from "../port.ts";
 import type { Ctx } from "./shared.ts";
@@ -87,4 +87,62 @@ export async function orderRedirect(
 ): Promise<string | undefined> {
   const view = await attachGateway(pool, deps, ctxOf(t), intentId, log, returnUrl);
   return view?.state === "pending" ? (view.redirectUrl ?? undefined) : undefined;
+}
+
+/** Staff cancelling an order: the user who cancels it. */
+export interface OrderRefundCtx {
+  readonly tenantId: string;
+  readonly userId: string;
+  readonly requestId: string;
+  readonly now: Date;
+  readonly ids: { uuidv7(): string };
+}
+
+/**
+ * Inside the orders cancel tx: queue gateway refunds for up to `amountMinor` of the order's online captures, newest
+ * first, reserving each on its intent. Returns the amount queued per order payment method (a card capture was
+ * recorded as `card`, a QR one as `transfer`); the caller refunds the rest outside the gateway.
+ * Index: intents_order_idx (tenant_id, order_id, id). Locks order -> intents, the same order as the webhook's
+ * capture (which waits on the order row while holding a pending intent this query skips).
+ */
+export async function refundOrderCaptures(
+  tx: TxHandle,
+  t: OrderRefundCtx,
+  req: { orderId: string; currency: string; amountMinor: number },
+): Promise<{ card: number; transfer: number }> {
+  const out = { card: 0, transfer: 0 };
+  if (req.amountMinor <= 0) return out;
+  const ctx: Ctx = {
+    tenantId: t.tenantId,
+    requestId: t.requestId,
+    now: t.now,
+    ids: t.ids,
+    actor: { type: "user", id: t.userId },
+  };
+  const rows = await tx.query<{ id: string; currency: string; method: string; left: string }>(
+    `select id, currency, method, (captured_minor - refunded_minor)::text as left from payments.intents
+      where tenant_id = $1 and order_id = $2 and currency = $3 and state = 'succeeded' and captured_minor > refunded_minor
+      order by id desc for update`,
+    [t.tenantId, req.orderId, req.currency],
+  );
+  let rest = req.amountMinor;
+  const queued: Awaited<ReturnType<typeof queueRefund>>[] = [];
+  for (const r of rows.rows) {
+    if (rest === 0) break;
+    const amount = Math.min(rest, Number(r.left));
+    queued.push(await queueRefund(tx, ctx, r, amount, "order_closed", true));
+    out[r.method === "qr" ? "transfer" : "card"] += amount;
+    rest -= amount;
+  }
+  if (queued.length > 0) {
+    await appendAudit(
+      tx,
+      queued.map((q) => q.audit),
+    );
+    await appendOutbox(
+      tx,
+      queued.map((q) => q.event),
+    );
+  }
+  return out;
 }

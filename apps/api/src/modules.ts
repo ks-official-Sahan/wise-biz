@@ -33,6 +33,7 @@ import type { CustomersDeps } from "@wise-biz/module-customers";
 import type { BranchExists, IsActiveMember } from "@wise-biz/module-devices";
 import type { LocationExists } from "@wise-biz/module-inventory";
 import type { WbModule } from "@wise-biz/module-kit";
+import type { OrdersDeps } from "@wise-biz/module-orders";
 import type { PaymentsDeps } from "@wise-biz/module-payments";
 import type { OnSyncMetric, RealtimeOptions } from "@wise-biz/module-sync";
 import type { ActiveTenantSetter, TenancyModuleOptions } from "@wise-biz/module-tenancy";
@@ -71,7 +72,11 @@ export function createModules(
 ): readonly WbModule[] {
   // Customers is built first: its terminal quick-create (a sync command) shares the module's key cache.
   // Orders is built before sync: its terminal commands (advance, complete, redeem) go through sync push.
-  const ordersModule = createOrders(ordersPorts);
+  // Orders and payments call each other; the cancel refund port binds to payments after both exist.
+  const gatewayRefunds: OrdersDeps["gatewayRefunds"] = {
+    refund: (tx, t, req) => paymentsModule.orderRefunds.refund(tx, t, req),
+  };
+  const ordersModule = createOrders({ ...ordersPorts, gatewayRefunds });
   const paymentsModule = createPayments({ ...payments, orders: ordersModule.payments });
   const customersModule = createCustomers({
     keyWrapper: envKeyWrapper(customers.kek),
