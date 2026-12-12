@@ -163,6 +163,8 @@ export const LIMITS = {
   syncPushPerDevice: { limit: 120, windowMs: MINUTE },
   /** Customer phone or email lookups per terminal: a few an hour in normal use; bounds how fast one device can probe numbers. */
   customerLookupPerDevice: { limit: 30, windowMs: MINUTE },
+  /** QR tender opens and cancels per terminal: a cashier makes a few a minute; bounds gateway calls one device can cause. */
+  paymentsTerminalPerDevice: { limit: 30, windowMs: MINUTE },
   /**
    * Setting a PIN per signed-in user. A PIN must be unique in the business, so a refusal tells the caller another operator
    * has it: without a limit that is a way to probe the business's PINs one guess at a time.

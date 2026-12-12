@@ -172,6 +172,19 @@ export function createApp(opts: CreateAppOptions): OpenAPIHono<AppEnv> {
     ),
   );
   app.use(
+    "/v1/payments/terminal/*",
+    rateLimit(
+      [
+        {
+          name: "payments-terminal:device",
+          ...LIMITS.paymentsTerminalPerDevice,
+          subject: deviceSubject,
+        },
+      ],
+      limited,
+    ),
+  );
+  app.use(
     "/v1/customers/lookup",
     rateLimit(
       [
