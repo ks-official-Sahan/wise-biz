@@ -66,7 +66,12 @@ const ports: SalesPorts = {
       Promise.resolve({
         engine: "1.0.0",
         priceListId: `${input.priceListId}:1`,
+        subtotalMinor: 1000,
+        discountMinor: 0,
+        feeMinor: 0,
+        taxMinor: 0,
         totalMinor: 1000,
+        cashRoundingMinor: 0,
         payableMinor: 1000,
         lines: [{ lineDiscounts: [], cartDiscounts: [] }],
       }),

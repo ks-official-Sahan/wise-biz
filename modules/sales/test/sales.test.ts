@@ -38,10 +38,18 @@ let drop: () => Promise<void>;
 let serverQuote: (input: QuoteInput) => QuoteResult = () => quoteOf(1000);
 const operators = new Map<string, OperatorFacts>();
 let policyVersion = 1;
-const quoteOf = (payableMinor: number, opts: { version?: number; promos?: string[] } = {}) => ({
+const quoteOf = (
+  payableMinor: number,
+  opts: { version?: number; promos?: string[]; taxMinor?: number } = {},
+) => ({
   engine: "1.0.0",
   priceListId: `${LIST}:${String(opts.version ?? 1)}`,
+  subtotalMinor: payableMinor - (opts.taxMinor ?? 0),
+  discountMinor: 0,
+  feeMinor: 0,
+  taxMinor: opts.taxMinor ?? 0,
   totalMinor: payableMinor,
+  cashRoundingMinor: 0,
   payableMinor,
   lines: [
     {
@@ -334,8 +342,29 @@ describe("CompleteSale", () => {
         tx((x) => completeSale(x, ports, t, far)),
         "PRICE_MISMATCH",
       );
-      expect(e.details).toEqual({ devicePayableMinor: 1000, serverPayableMinor: 1100 });
+      expect(e.details).toMatchObject({ devicePayableMinor: 1000, serverPayableMinor: 1100 });
       expect((await rowsOf(far.id)).sales).toBe(0);
+    });
+
+    it("same inputs and payable, but tax moved into the subtotal: PRICE_MISMATCH", async () => {
+      const t = terminal();
+      const shiftId = await open(t);
+      serverQuote = () => quoteOf(1000, { taxMinor: 100 }); // the device reports tax 0, subtotal 1000
+      const cmd = sale(t, shiftId);
+      const e = await fails(
+        tx((x) => completeSale(x, ports, t, cmd)),
+        "PRICE_MISMATCH",
+      );
+      expect(e.details).toMatchObject({ parts: ["subtotalMinor", "taxMinor"] });
+      expect((await rowsOf(cmd.id)).sales).toBe(0);
+    });
+
+    it("same inputs and payable, a component off within tolerance: flagged price_mismatch", async () => {
+      const t = terminal();
+      const shiftId = await open(t);
+      serverQuote = () => quoteOf(1000, { taxMinor: 2 });
+      const r = await tx((x) => completeSale(x, ports, t, sale(t, shiftId)));
+      expect(r.body.flags).toEqual(["price_mismatch"]);
     });
 
     it("different inputs are accepted and flagged stale_price", async () => {

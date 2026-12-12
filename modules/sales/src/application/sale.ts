@@ -141,17 +141,30 @@ async function priceCheck(
     q.engine === cmd.engineVersion &&
     samePromos;
   if (!sameInputs) return ["stale_price"];
-  const diff = Math.abs(q.payableMinor - cmd.payableMinor);
-  if (diff === 0) return [];
+  // Same inputs price the same way, so every component must match, not only the payable: a tax moved into the
+  // subtotal leaves the payable right and the tax reports wrong.
+  const parts = TOTAL_PARTS.filter((p) => q[p] !== cmd[p]);
+  if (parts.length === 0) return [];
+  const diff = Math.max(...parts.map((p) => Math.abs(q[p] - cmd[p])));
   const allowed = Math.max(
     tolerance.minMinor,
     Math.floor((q.payableMinor * tolerance.bps) / 10_000),
   );
   if (diff <= allowed) return ["price_mismatch"];
   throw new DomainError("PRICE_MISMATCH", "The sale total does not match the server price.", {
-    details: { devicePayableMinor: cmd.payableMinor, serverPayableMinor: q.payableMinor },
+    details: { devicePayableMinor: cmd.payableMinor, serverPayableMinor: q.payableMinor, parts },
   });
 }
+
+const TOTAL_PARTS = [
+  "subtotalMinor",
+  "discountMinor",
+  "feeMinor",
+  "taxMinor",
+  "totalMinor",
+  "cashRoundingMinor",
+  "payableMinor",
+] as const;
 
 interface PlannedLine {
   readonly batchId: string | null;

@@ -79,7 +79,12 @@ export interface QuoteResult {
   readonly engine: string;
   /** `<priceListId>:<version>`. */
   readonly priceListId: string;
+  readonly subtotalMinor: number;
+  readonly discountMinor: number;
+  readonly feeMinor: number;
+  readonly taxMinor: number;
   readonly totalMinor: number;
+  readonly cashRoundingMinor: number;
   readonly payableMinor: number;
   readonly lines: readonly {
     readonly lineDiscounts: readonly { readonly promotionId: string }[];
