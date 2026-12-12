@@ -5726,6 +5726,10 @@
           "finishedAt": {
             "type": ["string", "null"]
           },
+          "format": {
+            "enum": ["csv", "xlsx"],
+            "type": "string"
+          },
           "from": {
             "type": "string"
           },
@@ -5749,6 +5753,7 @@
         "required": [
           "id",
           "kind",
+          "format",
           "status",
           "from",
           "to",
@@ -18892,6 +18897,11 @@
                 "properties": {
                   "branchId": {
                     "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                    "type": "string"
+                  },
+                  "format": {
+                    "default": "csv",
+                    "enum": ["csv", "xlsx"],
                     "type": "string"
                   },
                   "from": {

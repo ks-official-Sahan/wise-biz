@@ -86,6 +86,7 @@ describe("exports", () => {
   const base = {
     id: "e1",
     kind: "sales_lines",
+    format: "xlsx",
     from: "2026-11-01",
     to: "2026-11-03",
     rowCount: null,

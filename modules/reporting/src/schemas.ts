@@ -160,8 +160,17 @@ export const RebuildResultSchema = z
   .object({ sales: z.number().int(), returns: z.number().int() })
   .meta({ id: "RebuildResult" });
 
+/** csv is gzipped (any size); xlsx opens in Excel with numbers as numbers (up to one sheet, 1,048,576 rows). */
+export const EXPORT_FORMATS = ["csv", "xlsx"] as const;
+
 export const CreateExportSchema = z
-  .object({ kind: z.enum(["sales_lines"]), from: date, to: date, branchId: uuid.optional() })
+  .object({
+    kind: z.enum(["sales_lines"]),
+    format: z.enum(EXPORT_FORMATS).default("csv"),
+    from: date,
+    to: date,
+    branchId: uuid.optional(),
+  })
   .refine((r) => r.from <= r.to, { path: ["to"], message: "must not be before from" })
   .refine((r) => days(r.from, r.to) <= 366, { path: ["to"], message: "at most 366 days" });
 
@@ -169,6 +178,7 @@ export const ExportSchema = z
   .object({
     id: z.string(),
     kind: z.string(),
+    format: z.enum(EXPORT_FORMATS),
     status: z.enum(["queued", "running", "ready", "failed", "expired"]),
     from: z.string(),
     to: z.string(),

@@ -87,6 +87,19 @@ describe("s3 store", () => {
       createS3Store({ ...cfg, fetch: fake(403, "") }).put(tenantKey(T, "x"), "a", "text/csv"),
     ).rejects.toThrow();
   });
+
+  it("streams a list of parts as one object with its total length, without joining them", async () => {
+    const s = createS3Store({ ...cfg, fetch: fake(200, "") });
+    const parts = [new Uint8Array([1, 2]), new Uint8Array([3]), new Uint8Array([4, 5, 6])];
+    await s.put(tenantKey(T, "f"), parts, "application/gzip");
+    const init = calls.at(-1)?.init as RequestInit & { duplex?: string };
+    expect((init.headers as Record<string, string>)["content-length"]).toBe("6");
+    expect(init.duplex).toBe("half");
+    expect(init.body).toBeInstanceOf(ReadableStream);
+    expect([...new Uint8Array(await new Response(init.body).arrayBuffer())]).toEqual([
+      1, 2, 3, 4, 5, 6,
+    ]);
+  });
 });
 
 describe("storeFromEnv", () => {
@@ -110,6 +123,8 @@ describe("memory store", () => {
     await s.put(tenantKey(T, "big"), big, "text/plain");
     expect(await new Response(await s.get(tenantKey(T, "big"))).text()).toBe(big);
     expect(await s.get(tenantKey(T, "missing"))).toBeNull();
+    await s.put(tenantKey(T, "parts"), [new Uint8Array([1]), new Uint8Array([2, 3])], "x/y");
+    expect([...(s.objects.get(tenantKey(T, "parts")) ?? [])]).toEqual([1, 2, 3]);
     expect(s.presignPut("k", { contentType: "a", contentLength: 1, expiresSeconds: 1 })).toContain(
       "memory://",
     );

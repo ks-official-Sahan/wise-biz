@@ -19,7 +19,7 @@ interface Row {
   id: string;
   kind: string;
   status: "queued" | "running" | "ready" | "failed" | "expired";
-  params: { from: string; to: string };
+  params: { from: string; to: string; format?: "csv" | "xlsx" };
   row_count: string | null;
   error: string | null;
   created_at: Date;
@@ -30,6 +30,8 @@ interface Row {
 const toExport = (r: Row, now: number) => ({
   id: r.id,
   kind: r.kind,
+  // Exports queued before formats existed are CSV.
+  format: r.params.format ?? "csv",
   status: r.status,
   from: r.params.from,
   to: r.params.to,
@@ -108,6 +110,7 @@ export function mountExportRoutes(
               id,
               b.kind,
               JSON.stringify({
+                format: b.format,
                 from: b.from,
                 to: b.to,
                 branchIds: b.branchId ? [b.branchId] : null,
@@ -125,7 +128,13 @@ export function mountExportRoutes(
                 action: "reporting.export.requested",
                 entity: "reporting.export",
                 entityId: id,
-                after: { kind: b.kind, from: b.from, to: b.to, branchId: b.branchId ?? null },
+                after: {
+                  kind: b.kind,
+                  format: b.format,
+                  from: b.from,
+                  to: b.to,
+                  branchId: b.branchId ?? null,
+                },
               },
             ],
             noEvents: true,

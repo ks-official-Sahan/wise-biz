@@ -168,9 +168,17 @@ export const useOperatorsReport = (t: string, f: ReportFilter) =>
 
 // ---- exports (large files built in the background) ----
 
+export type ExportFormat = "xlsx" | "csv";
+
+export const EXPORT_FORMATS: readonly { readonly value: ExportFormat; readonly label: string }[] = [
+  { value: "xlsx", label: "Excel (.xlsx)" },
+  { value: "csv", label: "CSV, compressed (.csv.gz)" },
+];
+
 export interface ExportRow {
   readonly id: string;
   readonly kind: string;
+  readonly format: ExportFormat;
   readonly status: "queued" | "running" | "ready" | "failed" | "expired";
   readonly from: string;
   readonly to: string;
@@ -224,9 +232,10 @@ export function useRequestExport(t: string) {
   const qc = useQueryClient();
   const keyFor = useAttemptKey();
   return useMutation({
-    mutationFn: (f: ReportFilter) => {
+    mutationFn: ({ filter: f, format }: { filter: ReportFilter; format: ExportFormat }) => {
       const body = {
         kind: "sales_lines",
+        format,
         from: f.from,
         to: f.to,
         ...(f.branchId ? { branchId: f.branchId } : {}),

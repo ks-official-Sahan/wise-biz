@@ -236,7 +236,11 @@ export function guardStore(store: ObjectStore, gate: QuotaGate): ObjectStore {
     put: async (key, body, contentType) => {
       gate.admit(
         "classA",
-        typeof body === "string" ? new TextEncoder().encode(body).length : body.length,
+        typeof body === "string"
+          ? new TextEncoder().encode(body).length
+          : Array.isArray(body)
+            ? (body as readonly Uint8Array[]).reduce((n, p) => n + p.byteLength, 0)
+            : (body as Uint8Array).length,
       );
       return store.put(key, body, contentType);
     },

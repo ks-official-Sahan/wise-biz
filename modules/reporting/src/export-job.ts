@@ -1,3 +1,4 @@
+import { once } from "node:events";
 import { createGzip } from "node:zlib";
 
 import { withTenantTx } from "@wise-biz/db";
@@ -5,6 +6,7 @@ import { tenantKey } from "@wise-biz/storage";
 
 import { REPORTING_TOPIC, ExportReadyV1 } from "./events.ts";
 import { csvCell } from "./queries.ts";
+import { createXlsxWriter } from "./xlsx.ts";
 
 import type { ObjectStore } from "@wise-biz/storage";
 import type pg from "pg";
@@ -22,7 +24,7 @@ export interface ExportJobDeps {
   readonly now: () => Date;
 }
 
-/** Hard ceiling: past this the request fails and asks for a shorter period (the file is gzipped in memory). */
+/** Hard ceiling: past this the request fails and asks for a shorter period (the file is compressed in memory). */
 export const MAX_EXPORT_ROWS = 1_000_000;
 const PAGE = 2000;
 const STALE_MS = 15 * 60_000;
@@ -45,9 +47,46 @@ const HEADER = [
 ] as const;
 
 interface Params {
+  /** Absent on exports queued before formats existed: CSV. */
+  format?: "csv" | "xlsx";
   from: string;
   to: string;
   branchIds: string[] | null;
+}
+
+/** Rows in, one compressed file out. Both formats deflate as rows arrive, so only compressed bytes stay in memory. */
+interface Sink {
+  row(cells: readonly (string | number)[]): void;
+  /** Waits for the compressor to catch up; awaited after every page so a fast database cannot outrun it. */
+  drain(): Promise<void>;
+  /** The file's parts in order; the store sends them without joining, so the file is held once. */
+  end(): Promise<Uint8Array[]>;
+}
+
+const FILES = {
+  csv: { ext: "csv.gz", type: "application/gzip" },
+  xlsx: { ext: "xlsx", type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" },
+} as const;
+
+function csvSink(): Sink {
+  const gzip = createGzip();
+  const chunks: Buffer[] = [];
+  gzip.on("data", (c: Buffer) => chunks.push(c));
+  const done = new Promise<void>((resolve, reject) => {
+    gzip.on("end", resolve);
+    gzip.on("error", reject);
+  });
+  return {
+    row: (cells) => gzip.write(`${cells.map(csvCell).join(",")}\n`),
+    async drain() {
+      if (gzip.writableNeedDrain) await once(gzip, "drain");
+    },
+    async end() {
+      gzip.end();
+      await done;
+      return chunks;
+    },
+  };
 }
 
 class TooLarge extends Error {}
@@ -149,9 +188,10 @@ async function build(
     return false;
   }
   try {
+    const file = FILES[claimed.params.format ?? "csv"];
     const { bytes, rows } = await render(deps, tenantId, claimed.params);
-    const key = tenantKey(tenantId, "exports", `${id}.csv.gz`);
-    await deps.store.put(key, bytes, "application/gzip");
+    const key = tenantKey(tenantId, "exports", `${id}.${file.ext}`);
+    await deps.store.put(key, bytes, file.type);
     await withTenantTx(deps.pool, ctx, async (tx) => {
       const r = await tx.query<{ requested_by: string; kind: string }>(
         `update reporting.exports set status = 'ready', row_count = $3, object_key = $4, finished_at = $5
@@ -215,21 +255,19 @@ async function fail(
   );
 }
 
-/** One CSV line per sale line, read in keyset pages (one short transaction each) and gzipped as it goes. */
+/**
+ * One row per sale line, read in keyset pages (one short transaction each) and compressed as it goes. In Excel,
+ * quantities are numbers (at most 4 decimals, exact in a double); CSV keeps the stored text.
+ */
 async function render(
   deps: ExportJobDeps,
   tenantId: string,
   p: Params,
-): Promise<{ bytes: Uint8Array; rows: number }> {
-  const gzip = createGzip();
-  const chunks: Buffer[] = [];
-  gzip.on("data", (c: Buffer) => chunks.push(c));
-  const done = new Promise<void>((resolve, reject) => {
-    gzip.on("end", resolve);
-    gzip.on("error", reject);
-  });
+): Promise<{ bytes: Uint8Array[]; rows: number }> {
+  const xlsx = p.format === "xlsx";
+  const sink = xlsx ? createXlsxWriter("Sale lines") : csvSink();
   const write = (cells: readonly (string | number)[]) => {
-    gzip.write(`${cells.map(csvCell).join(",")}\n`);
+    sink.row(cells);
   };
   write(HEADER);
 
@@ -267,7 +305,7 @@ async function render(
           s.terminal_id,
           s.operator_id ?? "",
           l.sku,
-          l.qty,
+          xlsx ? Number(l.qty) : l.qty,
           l.discountMinor,
           l.taxMinor,
           l.totalMinor,
@@ -275,12 +313,11 @@ async function render(
         ]);
       }
     }
+    await sink.drain();
     const last = page.at(-1);
     if (page.length < PAGE || last === undefined) break;
     afterDate = last.business_date;
     afterSale = last.sale_id;
   }
-  gzip.end();
-  await done;
-  return { bytes: Buffer.concat(chunks), rows };
+  return { bytes: await sink.end(), rows };
 }

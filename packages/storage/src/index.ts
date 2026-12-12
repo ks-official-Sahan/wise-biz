@@ -48,7 +48,7 @@ export function createS3Store(cfg: S3StoreConfig): ObjectStore {
   const send = async (
     method: string,
     key: string,
-    body?: Uint8Array | string,
+    body?: Uint8Array | string | readonly Uint8Array[],
     contentType?: string,
   ) => {
     const target = url(key);
@@ -60,7 +60,29 @@ export function createS3Store(cfg: S3StoreConfig): ObjectStore {
       scope,
       now: now(),
     });
-    return doFetch(target, { method, headers, ...(body === undefined ? {} : { body }) });
+    if (!Array.isArray(body))
+      return doFetch(target, {
+        method,
+        headers,
+        ...(body === undefined ? {} : { body: body as Uint8Array | string }),
+      });
+    // S3 needs the length up front (no chunked PUT); undici streams the parts and sends no copy of the whole.
+    const parts = body as readonly Uint8Array[];
+    const length = parts.reduce((n, p) => n + p.byteLength, 0);
+    let i = 0;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(c) {
+        const next = parts[i++];
+        if (next === undefined) c.close();
+        else c.enqueue(next);
+      },
+    });
+    return doFetch(target, {
+      method,
+      headers: { ...headers, "content-length": String(length) },
+      body: stream,
+      duplex: "half",
+    });
   };
   return {
     presignPut: (key, o) =>
@@ -123,7 +145,14 @@ export function createMemoryStore(): ObjectStore & { readonly objects: Map<strin
       );
     },
     put: (key, body) => {
-      objects.set(key, typeof body === "string" ? new TextEncoder().encode(body) : body);
+      objects.set(
+        key,
+        typeof body === "string"
+          ? new TextEncoder().encode(body)
+          : Array.isArray(body)
+            ? Buffer.concat(body as readonly Uint8Array[])
+            : (body as Uint8Array),
+      );
       return Promise.resolve();
     },
     delete: (key) => {

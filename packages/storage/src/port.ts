@@ -13,7 +13,12 @@ export interface ObjectStore {
   presignGet(key: string, expiresSeconds: number): string;
   /** The object's bytes as a stream (null when it does not exist). */
   get(key: string): Promise<ReadableStream<Uint8Array> | null>;
-  put(key: string, body: Uint8Array | string, contentType: string): Promise<void>;
+  /** A list of parts is sent in order as one object without being joined, so a large file is held once. */
+  put(
+    key: string,
+    body: Uint8Array | string | readonly Uint8Array[],
+    contentType: string,
+  ): Promise<void>;
   /** Removes the object. Deleting one that does not exist is not an error (S3 answers 204 either way). */
   delete(key: string): Promise<void>;
 }

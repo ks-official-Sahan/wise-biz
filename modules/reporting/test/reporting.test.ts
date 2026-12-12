@@ -25,6 +25,8 @@ import { expireOld, runExports } from "../src/export-job.ts";
 import { createReportingModule } from "../src/index.ts";
 import { csvCell, hours, operators, salesSummary } from "../src/queries.ts";
 
+import { unzip } from "./unzip.ts";
+
 import type { Q } from "../src/apply.ts";
 import type { AppEnv, IdempotencyCache, ModuleDeps } from "@wise-biz/module-kit";
 import type { TestDatabase } from "@wise-biz/testing/containers";
@@ -1047,6 +1049,7 @@ describe("exports", () => {
   const REQ = { kind: "sales_lines", from: "2026-11-01", to: "2026-11-03" };
   interface Exp {
     id: string;
+    format: string;
     status: string;
     rowCount: number | null;
     error: string | null;
@@ -1106,6 +1109,31 @@ describe("exports", () => {
     );
     expect(events.rows).toEqual([{ who: me }]);
     expect(await runExports(jobDeps())).toBe(0);
+  });
+
+  it("builds an Excel file when asked, one typed row per sale line", async () => {
+    const a = appFor(tenantId, "analyst", "all", me);
+    const res = await post(a, { ...REQ, format: "xlsx" });
+    expect(res.status).toBe(201);
+    const created = (await res.json()) as Exp;
+    expect(created).toMatchObject({ format: "xlsx" });
+    await runExports(jobDeps());
+    const lines = g.sales.reduce((n, x) => n + x.lines.length, 0);
+    expect((await mine(a)).find((x) => x.id === created.id)).toMatchObject({
+      status: "ready",
+      rowCount: lines,
+    });
+    const file = store.objects.get(`tenants/${tenantId}/exports/${created.id}.xlsx`);
+    const sheet = unzip(file ?? new Uint8Array()).get("xl/worksheets/sheet1.xml") ?? "";
+    expect(sheet.match(/<row /g)).toHaveLength(lines + 1);
+    expect(sheet).toContain(">business date</t>");
+    // Money and quantities are numbers, not text, so they sum in a spreadsheet.
+    expect(sheet).toMatch(/<c><v>-?\d+<\/v><\/c>/);
+  });
+
+  it("refuses a format it does not build", async () => {
+    const a = appFor(tenantId, "analyst", "all", me);
+    expect((await post(a, { ...REQ, format: "docx" })).status).toBe(422);
   });
 
   it("deletes the file of an expired export and says so", async () => {

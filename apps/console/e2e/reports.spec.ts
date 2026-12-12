@@ -33,6 +33,7 @@ const exportBodies: unknown[] = [];
 const exportRow = (status: string) => ({
   id: "0190a000-0000-7000-8000-0000000000e1",
   kind: "sales_lines",
+  format: "xlsx",
   status,
   from: day(-7),
   to: day(0),
@@ -257,14 +258,14 @@ test("switches between products, payments and tax, and changes the period", asyn
     .poll(() => requests.filter((r) => r.startsWith("/v1/reporting/tax")).length)
     .toBeGreaterThan(1);
   await page.getByLabel("Period").selectOption("custom");
-  await page.getByLabel("To").fill("2020-01-01");
+  await page.getByLabel("To", { exact: true }).fill("2020-01-01");
   await expect(page.getByText("Must not be before the start.")).toBeVisible();
 });
 
 test("the home page compares today with the same weekday last week", async ({ page }) => {
   await mockApi(page);
   await page.goto("/");
-  await expect(page.getByRole("heading", { name: "Today", level: 2 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Net sales today", level: 2 })).toBeVisible();
   await expect(page.getByText("$150.00")).toBeVisible();
   await expect(page.getByText(/Same weekday last week: up 50%/)).toBeVisible();
   await a11y(page);
@@ -283,5 +284,9 @@ test("requests an export and offers a finished one for download", async ({ page 
   await a11y(page);
   await page.getByRole("button", { name: "Request export" }).click();
   await expect.poll(() => exportBodies.length).toBe(1);
-  expect(exportBodies[0]).toMatchObject({ kind: "sales_lines" });
+  expect(exportBodies[0]).toMatchObject({ kind: "sales_lines", format: "xlsx" });
+  await page.getByLabel("File type").selectOption("csv");
+  await page.getByRole("button", { name: "Request export" }).click();
+  await expect.poll(() => exportBodies.length).toBe(2);
+  expect(exportBodies[1]).toMatchObject({ format: "csv" });
 });

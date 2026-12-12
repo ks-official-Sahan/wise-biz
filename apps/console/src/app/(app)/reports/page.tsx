@@ -21,6 +21,7 @@ import { ApiError } from "@/lib/api.ts";
 import { formatPrice } from "@/lib/pricing.ts";
 import { useBranches, useProfile } from "@/lib/queries.ts";
 import {
+  EXPORT_FORMATS,
   PRESETS,
   dailySeries,
   presetRange,
@@ -47,7 +48,7 @@ import s from "../ops.module.css";
 
 import own from "./reports.module.css";
 
-import type { GroupBy, PresetId, ReportFilter, TaxRateRow } from "@/lib/reports.ts";
+import type { ExportFormat, GroupBy, PresetId, ReportFilter, TaxRateRow } from "@/lib/reports.ts";
 
 const TABS = [
   { id: "sales", label: "Sales" },
@@ -410,12 +411,13 @@ function ExportsTab({ filter }: { filter: ReportFilter }) {
   const { tenant } = useTenant();
   const list = useExports(tenant.tenantId);
   const request = useRequestExport(tenant.tenantId);
+  const [format, setFormat] = useState<ExportFormat>("xlsx");
   return (
     <Stack>
       <Card>
         <h2>Sale lines</h2>
         <p className={styles.muted}>
-          {`Every sold line from ${filter.from} to ${filter.to}, one row each, as a compressed CSV. Big files are built in the background and you are told when one is ready.`}
+          {`Every sold line from ${filter.from} to ${filter.to}, one row each. Big files are built in the background and you are told when one is ready.`}
         </p>
         {request.isError ? (
           <Alert tone="danger">
@@ -424,10 +426,19 @@ function ExportsTab({ filter }: { filter: ReportFilter }) {
               : "Could not start the export. Try again."}
           </Alert>
         ) : null}
+        <SelectField
+          label="File type"
+          help="Excel opens straight in spreadsheet apps. CSV is smaller and suits other tools. Either holds up to a million lines."
+          value={format}
+          options={EXPORT_FORMATS}
+          onChange={(e) => {
+            setFormat(e.target.value as ExportFormat);
+          }}
+        />
         <Button
           disabled={request.isPending}
           onClick={() => {
-            request.mutate(filter);
+            request.mutate({ filter, format });
           }}
         >
           {request.isPending ? "Requesting…" : "Request export"}
@@ -450,6 +461,7 @@ function ExportsTab({ filter }: { filter: ReportFilter }) {
             <thead>
               <tr>
                 <th scope="col">Period</th>
+                <th scope="col">File</th>
                 <th scope="col">Status</th>
                 <th scope="col">
                   <span className="sr-only">Download</span>
@@ -460,6 +472,7 @@ function ExportsTab({ filter }: { filter: ReportFilter }) {
               {list.data.map((e) => (
                 <tr key={e.id}>
                   <th scope="row">{`${e.from} to ${e.to}`}</th>
+                  <td>{e.format === "xlsx" ? "Excel" : "CSV"}</td>
                   <td>
                     <span role={e.status === "failed" ? "alert" : undefined}>
                       {exportStatusText(e)}
