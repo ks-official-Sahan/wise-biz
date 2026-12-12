@@ -6,6 +6,7 @@ import { Row, Stack } from "@/components/ui.tsx";
 
 import s from "./branding.module.css";
 import { CardEditor } from "./card-editor.tsx";
+import { FontEditor } from "./font-editor.tsx";
 import { LogoEditor } from "./logo-editor.tsx";
 import { ReceiptEditor } from "./receipt-editor.tsx";
 import { ThemeEditor } from "./theme-editor.tsx";
@@ -13,6 +14,7 @@ import { ThemeEditor } from "./theme-editor.tsx";
 const TABS = [
   { id: "theme", label: "Theme" },
   { id: "logo", label: "Logo" },
+  { id: "font", label: "Font" },
   { id: "receipt", label: "Receipt" },
   { id: "card", label: "Loyalty card" },
 ] as const;
@@ -57,6 +59,8 @@ export default function BrandingPage() {
           <ThemeEditor />
         ) : tab === "logo" ? (
           <LogoEditor />
+        ) : tab === "font" ? (
+          <FontEditor />
         ) : tab === "receipt" ? (
           <ReceiptEditor />
         ) : (

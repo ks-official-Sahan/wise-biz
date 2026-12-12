@@ -185,3 +185,27 @@
   height: auto;
   image-rendering: pixelated;
 }
+/* The uploaded font is registered under one fixed family (CUSTOM_FAMILY in lib/font.ts). */
+.fontSample {
+  padding: var(--wb-space-4);
+  border: 1px solid var(--wb-color-border);
+  border-radius: var(--wb-radius-control);
+  font-size: var(--wb-font-size-lg);
+  line-height: 1.5;
+}
+.fontCustom {
+  font-family: "wb-custom-body", var(--wb-font-body);
+}
+.licence {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--wb-space-3);
+  min-height: 48px;
+  cursor: pointer;
+}
+.licence input {
+  flex: none;
+  width: 1.25rem;
+  height: 1.25rem;
+  margin-top: 0.15rem;
+}
