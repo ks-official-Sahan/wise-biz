@@ -14961,6 +14961,7 @@
                               "expiring",
                               "export_ready",
                               "device_offline",
+                              "device_quarantined",
                               "daily_summary"
                             ],
                             "type": "string"
@@ -15007,6 +15008,7 @@
                             "expiring",
                             "export_ready",
                             "device_offline",
+                            "device_quarantined",
                             "daily_summary"
                           ],
                           "type": "string"
@@ -15015,7 +15017,7 @@
                       "required": ["kind", "inApp", "email"],
                       "type": "object"
                     },
-                    "maxItems": 5,
+                    "maxItems": 6,
                     "minItems": 1,
                     "type": "array"
                   }
@@ -15048,6 +15050,7 @@
                               "expiring",
                               "export_ready",
                               "device_offline",
+                              "device_quarantined",
                               "daily_summary"
                             ],
                             "type": "string"

@@ -12,6 +12,7 @@ const EVENTS = [
   "inventory.balance.low@v1",
   "inventory.batch.expiring@v1",
   "devices.heartbeat.missed@v1",
+  "devices.device.quarantined@v1",
   "reporting.export.ready@v1",
   "reporting.digest.ready@v1",
 ] as const;
@@ -50,6 +51,10 @@ const Missed = z.object({
   branchId: z.string(),
   name: z.string(),
   silentMinutes: z.number(),
+});
+const Quarantined = z.object({
+  branchId: z.string(),
+  reason: z.enum(["bad_signature", "chain_broken"]),
 });
 const Digest = z.object({
   businessDate: z.string(),
@@ -180,6 +185,24 @@ export function createNotificationsConsumer(deps: NotificationsDeps): Notificati
           { branchIds: [p.branchId] },
           `${p.name} went offline`,
           `No signal from this terminal for ${String(p.silentMinutes)} minutes. Check its power and network.`,
+          event.id,
+          "/devices",
+        );
+      } else if (event.type === "devices.device.quarantined") {
+        // Told to the people who can reactivate it: a reactivation must be a decision, not a reflex.
+        const p = envelope(Quarantined).parse(event.payload).data;
+        const why =
+          p.reason === "bad_signature"
+            ? "sent a sale or change with a signature that did not match"
+            : "sent its records out of order";
+        await tell(
+          ctx.client,
+          event.tenantId,
+          "device_quarantined",
+          "devices:manage",
+          { branchIds: [p.branchId] },
+          "A terminal was suspended",
+          `A terminal ${why}, so sync suspended it. Its unsent records stay on the terminal. Check the device in Terminals before you reactivate it.`,
           event.id,
           "/devices",
         );

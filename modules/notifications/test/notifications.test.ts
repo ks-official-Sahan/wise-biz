@@ -240,6 +240,38 @@ describe("fan-out", () => {
     });
   });
 
+  it("tells the people who manage terminals when sync suspends a tampered till", async () => {
+    const t = uuidv7();
+    const u = uuidv7();
+    const branchId = uuidv7();
+    const seen: unknown[] = [];
+    const consumer = createNotificationsConsumer({
+      holders: (_c, _t, permission, scope) => {
+        seen.push([permission, scope]);
+        return Promise.resolve([u]);
+      },
+    });
+    expect(consumer.events).toContain("devices.device.quarantined@v1");
+    await withTenantTx(worker, ctx(t, u), (tx) =>
+      consumer.handle(
+        {
+          id: uuidv7(),
+          tenantId: t,
+          type: "devices.device.quarantined",
+          payload: { data: { deviceId: uuidv7(), branchId, reason: "chain_broken", seq: 41 } },
+        },
+        { client: tx as never },
+      ),
+    );
+    expect(seen).toEqual([["devices:manage", { branchIds: [branchId] }]]);
+    const body = (await (await appFor(t, u).request("/v1/notifications")).json()) as Listed;
+    expect(body.notifications[0]).toMatchObject({
+      kind: "device_quarantined",
+      title: "A terminal was suspended",
+      link: "/devices",
+    });
+  });
+
   it("tells only the requester when an export is ready", async () => {
     const t = uuidv7();
     const [asker, other] = [uuidv7(), uuidv7()];
