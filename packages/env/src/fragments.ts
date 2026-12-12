@@ -211,6 +211,8 @@ export const workerEnv = {
   INVENTORY_EXPIRY_HORIZON_DAYS: z.coerce.number().int().min(0).max(365).default(7),
   /** devices.heartbeat.missed fires when an active terminal has been silent this many minutes. */
   DEVICE_SILENT_MINUTES: z.coerce.number().int().min(2).max(1440).default(10),
+  /** FX rate source for the hourly pricing-fx-refresh job: `ecb` (free ECB daily rates; LKR stays manual) or `off`. */
+  FX_PROVIDER: z.enum(["ecb", "off"]).default("off"),
 };
 
 /**

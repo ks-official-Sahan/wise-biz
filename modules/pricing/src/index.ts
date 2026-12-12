@@ -23,6 +23,7 @@ export type { PricingFactsConsumer } from "./projection.ts";
 export { quote } from "./application/quote.ts";
 export { knownFxRates } from "./application/setup.ts";
 export { FX_PAIRS_SQL, FX_SYSTEM_ACTOR, runFxRefresh } from "./jobs.ts";
+export { createEcbProvider, ECB_DAILY_URL } from "./ecb.ts";
 export type { FxJobDeps, FxPair, FxRateProvider } from "./jobs.ts";
 export type { BatchPrices, Quote } from "./application/quote.ts";
 

@@ -46,6 +46,7 @@ import { runAbandonSweep, runExpirySweep } from "@wise-biz/module-loyalty";
 import { createExpoPush, runDeliveries } from "@wise-biz/module-notifications";
 import { runCustomerMessages, runOrderExpirySweep } from "@wise-biz/module-orders";
 import { runExpiry, runRefunds, runSettlement, runUnclaimed } from "@wise-biz/module-payments";
+import { createEcbProvider, runFxRefresh } from "@wise-biz/module-pricing";
 import { runDailyDigests, runExports } from "@wise-biz/module-reporting";
 import { cloudflarePurger } from "@wise-biz/module-storefront";
 import { letterhead } from "@wise-biz/module-tenancy";
@@ -269,6 +270,14 @@ export function startWorker(
     inventoryJob("devices-missed-heartbeats", 5 * 60_000, () =>
       runMissedHeartbeats(inventoryDeps, env.DEVICE_SILENT_MINUTES),
     ),
+    // ECB publishes once a working day; hourly keeps a missed run cheap. Rows dedupe on the as-of time.
+    ...(env.FX_PROVIDER === "ecb"
+      ? [
+          inventoryJob("pricing-fx-refresh", HOUR_MS, () =>
+            runFxRefresh({ ...inventoryDeps, provider: createEcbProvider(), logger }),
+          ),
+        ]
+      : []),
     ...(paymentsDeps === undefined
       ? []
       : [
