@@ -45,7 +45,7 @@ import {
 import { runAbandonSweep, runExpirySweep } from "@wise-biz/module-loyalty";
 import { createExpoPush, runDeliveries } from "@wise-biz/module-notifications";
 import { runCustomerMessages, runOrderExpirySweep } from "@wise-biz/module-orders";
-import { runExpiry, runRefunds } from "@wise-biz/module-payments";
+import { runExpiry, runRefunds, runSettlement } from "@wise-biz/module-payments";
 import { runDailyDigests, runExports } from "@wise-biz/module-reporting";
 import { cloudflarePurger } from "@wise-biz/module-storefront";
 import { letterhead } from "@wise-biz/module-tenancy";
@@ -274,6 +274,8 @@ export function startWorker(
       : [
           inventoryJob("payments-expiry", 60_000, () => runExpiry(paymentsDeps)),
           inventoryJob("payments-refunds", 60_000, () => runRefunds(paymentsDeps)),
+          // Hourly and idempotent: imports yesterday's settlement report and reconciles it per tenant (P2-08d).
+          inventoryJob("payments-settlement", 3_600_000, () => runSettlement(paymentsDeps)),
         ]),
   ];
   // Stage 2 of notification delivery (ADR 0018): claims flagged rows and sends outside any transaction. Rows are leased,

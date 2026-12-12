@@ -17,6 +17,7 @@ export {
   REFUND_SCAN_SQL,
   runExpiry,
   runRefunds,
+  runSettlement,
 } from "./jobs.ts";
 export type { JobDeps } from "./jobs.ts";
 export type { OrderPaymentPort, PaymentsDeps } from "./port.ts";

@@ -16,6 +16,7 @@ import type {
   GatewayMethod,
   GatewayRefund,
   GatewayRefundResult,
+  SettlementLine,
 } from "../gateway.ts";
 import type { Simulator } from "./types.ts";
 
@@ -238,6 +239,25 @@ export function simulatorHandler(
             : await sim.refund(parseRefund(rec)),
         );
       }
+      if (route === "/api/settlements") {
+        let o: { from?: unknown; to?: unknown } | null;
+        try {
+          o = JSON.parse(dec.decode(raw)) as typeof o;
+        } catch {
+          throw new BadRequest("invalid body");
+        }
+        const from = new Date(str(o?.from));
+        const to = new Date(str(o?.to));
+        if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime()))
+          throw new BadRequest("invalid body");
+        return json(
+          200,
+          (await sim.settlements(from, to)).map((l) => ({
+            ...l,
+            settledAt: l.settledAt.toISOString(),
+          })),
+        );
+      }
       if (cancel) {
         await sim.cancel(decodeURIComponent(cancel[1] ?? ""));
         return new Response(null, { status: 204 });
@@ -298,6 +318,12 @@ export function createSimulatorClient(opts: SimulatorClientOptions): GatewayAdap
     },
     refund: async (input) =>
       (await (await call("/api/refunds", input)).json()) as GatewayRefundResult,
+    settlements: async (from, to) =>
+      (
+        (await (
+          await call("/api/settlements", { from: from.toISOString(), to: to.toISOString() })
+        ).json()) as (Omit<SettlementLine, "settledAt"> & { settledAt: string })[]
+      ).map((l) => ({ ...l, settledAt: new Date(l.settledAt) })),
     parseWebhook: async (raw, header, at) => parseSimWebhook(await keyP, raw, header, at),
   };
 }

@@ -197,7 +197,7 @@ export async function getIntent(tx: TxHandle, tenantId: string, id: string): Pro
   return toView(r);
 }
 
-const decodeCursor = (s: string): string => {
+export const decodeCursor = (s: string): string => {
   const id = Buffer.from(s, "base64url").toString("utf8");
   if (!/^[0-9a-f-]{36}$/.test(id)) throw notFound();
   return id;

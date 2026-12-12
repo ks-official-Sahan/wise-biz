@@ -58,3 +58,65 @@ export const RefundSchema = z.object({
   reason: z.string(),
   state: z.enum(["pending", "succeeded", "failed"]),
 });
+
+export const DayParam = z.object({ day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) });
+
+const Count = z.object({ count: z.number().int(), minor: z.number().int() });
+export const ReconDaySchema = z.object({
+  day: z.string(),
+  lastImportedAt: z.string().nullable(),
+  currencies: z.array(
+    z.object({
+      currency: z.string(),
+      captured: Count,
+      settled: Count,
+      refundsSettledMinor: z.number().int(),
+      issuesOpen: z.number().int(),
+    }),
+  ),
+});
+export type ReconDay = z.infer<typeof ReconDaySchema>;
+
+export const ISSUE_KINDS = [
+  "missing_capture",
+  "missing_refund",
+  "unexpected_capture",
+  "unexpected_refund",
+  "amount_mismatch",
+  "refund_state_mismatch",
+] as const;
+
+export const IssueListQuery = z.object({
+  status: z.enum(["open", "resolved"]).optional(),
+  after: z.string().max(100).optional(),
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+});
+export type IssueListQueryT = z.infer<typeof IssueListQuery>;
+
+export const IssueSchema = z.object({
+  id: z.string(),
+  kind: z.enum(ISSUE_KINDS),
+  subjectId: z.string(),
+  intentId: z.string().nullable(),
+  expectedMinor: z.number().int().nullable(),
+  settledMinor: z.number().int().nullable(),
+  currency: z.string().nullable(),
+  status: z.enum(["open", "resolved"]),
+  note: z.string().nullable(),
+  resolvedAt: z.string().nullable(),
+  createdAt: z.string(),
+  version: z.number().int(),
+});
+export type IssueView = z.infer<typeof IssueSchema>;
+
+export const IssuePageSchema = z.object({
+  items: z.array(IssueSchema),
+  nextCursor: z.string().nullable(),
+});
+
+export const ResolveBodySchema = z.object({
+  note: z.string().trim().min(1).max(500),
+  /** Optional optimistic guard: resolve only if the issue is still at this version. */
+  version: z.number().int().positive().optional(),
+});
+export type ResolveBody = z.infer<typeof ResolveBodySchema>;

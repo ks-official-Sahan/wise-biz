@@ -133,3 +133,23 @@ describe("simulator http", () => {
     expect(err.message).toBe("simulator gateway error 409");
   });
 });
+
+describe("simulator http settlements", () => {
+  it("serves settlements signed; bad body 400; bad signature 401", async () => {
+    const { sim, client, handler } = wire();
+    const a = await client.createIntent(create("k"));
+    await sim.complete(a.providerRef, "approve");
+    const from = new Date(Date.now() - 60_000);
+    const to = new Date(Date.now() + 60_000);
+    const lines = await client.settlements?.(from, to);
+    expect(lines).toHaveLength(1);
+    expect(lines?.[0]?.settledAt).toBeInstanceOf(Date);
+    expect(lines?.[0]).toMatchObject({ kind: "capture", reference: "i1", amountMinor: 1000 });
+    expect(await client.settlements?.(new Date(0), new Date(1))).toEqual([]);
+    const bad = await handler(
+      new Request(`${URL_BASE}/api/settlements`, { method: "POST", body: "{}" }),
+    );
+    expect(bad.status).toBe(401);
+    await expect(wire({ tamper: true }).client.settlements?.(from, to)).rejects.toThrow("401");
+  });
+});

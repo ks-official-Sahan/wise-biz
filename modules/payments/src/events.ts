@@ -50,6 +50,24 @@ export const RefundRequestedV1 = defineEvent(
 export const RefundSucceededV1 = defineEvent("payments.refund.succeeded", 1, z.object(refund));
 export const RefundFailedV1 = defineEvent("payments.refund.failed", 1, z.object(refund));
 
+export const SettlementReconciledV1 = defineEvent(
+  "payments.settlement.reconciled",
+  1,
+  z.object({
+    day: z.string(),
+    provider: z.string(),
+    lines: minor,
+    matched: minor,
+    issuesOpened: minor,
+  }),
+);
+
+export const ReconIssueResolvedV1 = defineEvent(
+  "payments.recon_issue.resolved",
+  1,
+  z.object({ issueId: z.string(), kind: z.string(), intentId: z.string().nullable() }),
+);
+
 export const PAYMENT_EVENTS = [
   IntentCreatedV1,
   IntentSucceededV1,
@@ -58,4 +76,6 @@ export const PAYMENT_EVENTS = [
   RefundRequestedV1,
   RefundSucceededV1,
   RefundFailedV1,
+  SettlementReconciledV1,
+  ReconIssueResolvedV1,
 ] as const;

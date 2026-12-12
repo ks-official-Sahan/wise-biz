@@ -59,6 +59,29 @@ card-present payments only; there is no server-side record of an online payment 
    workers reach the same simulator through `createSimulatorClient` over HTTP at that URL. Each request carries an
    HMAC of method, route and body with a timestamp (300 s window), checked in constant time. These calls send no
    cookie, so the origin guard does not apply. Tests use the in-process simulator.
+10. **Settlement reconciliation (P2-08d).** A gateway may offer `settlements(from, to)`, which returns lines (capture or
+   refund) with the gateway line id, provider ref, our reference and the amount. The worker job `payments-settlement`
+   (hourly) imports the previous UTC day. The gateway account is platform-wide, so lines are routed to tenants by
+   provider ref through `payments.tenants_for_refs` (SECURITY DEFINER, at most 1000 refs a call). A line that no intent
+   holds is counted and logged, never stored. Report lines are untrusted: a line with a bad kind, an empty or over-long
+   id or ref, an amount that is not a positive integer, a currency that is not three capital letters, or an invalid
+   date is dropped and counted before routing. Tenants with captures or refunds in the day but no line are found
+   through `payments.tenants_to_settle` (SECURITY DEFINER, tenant ids only, range at most two days), so `wb_worker`
+   has no cross-tenant read of intents or refunds. Definer functions resolve `pg_catalog` first. `wb_app` may update
+   only the intent columns the app writes, never the settlement projections. Each tenant is reconciled in its own
+   transaction:
+   - lines are stored once (`UNIQUE (provider, line_id)`), so a re-run changes nothing. A line id already held by
+     another tenant is dropped from this tenant's sums, flagged and logged;
+   - `intents.settled_minor` is the sum of the intent's capture lines;
+   - matching is by reference, never by date. Captures are compared with `captured_minor` and the captured currency.
+     Refunds match our refund id, then the gateway refund ref;
+   - a `pending` refund (retries exhausted) that the gateway did perform is finished as `succeeded`;
+   - everything else opens one `recon_issues` row per (kind, subject): `missing_capture`, `missing_refund`,
+     `unexpected_capture`, `unexpected_refund`, `amount_mismatch` or `refund_state_mismatch`. A `missing_*` issue
+     closes itself when a later report settles the subject.
+
+   Reconciliation never changes amounts and never releases a reserved refund. People resolve issues with a note
+   (`payments:refund`), which emits `payments.recon_issue.resolved@v1`. `GET /v1/payments/reconciliation/days/{day}` is the daily report.
 
 ## Consequences
 
@@ -68,3 +91,5 @@ card-present payments only; there is no server-side record of an online payment 
   instead of a manual task.
 - The refund worker adds a delay of a few seconds before a refund shows `succeeded`.
 - The simulator HTML page is served by the API in development only. Production has no route to it.
+- A gateway that settles on T+1 opens `missing_*` issues for the previous day's late captures. These issues close
+  themselves on the next run that sees the line. A provider that settles later than that needs its own lag setting.

@@ -99,7 +99,7 @@ export async function applyGatewayEvent(env: WebhookEnv, ev: GatewayEvent): Prom
     if (decision === "late_capture") {
       // The guard also keeps a second late success of the same intent from queueing a second refund.
       const u = await tx.query(
-        `update payments.intents set captured_minor = $3, refunded_minor = $3, version = version + 1, updated_at = $4
+        `update payments.intents set captured_minor = $3, refunded_minor = $3, captured_at = $4, version = version + 1, updated_at = $4
           where tenant_id = $1 and id = $2 and state in ('canceled', 'failed') and captured_minor = 0`,
         [tenantId, row.id, ev.amountMinor, ctx.now],
       );
@@ -121,7 +121,7 @@ export async function applyGatewayEvent(env: WebhookEnv, ev: GatewayEvent): Prom
       if (mismatch) {
         const u = await tx.query(
           `update payments.intents set state = 'failed', failure_code = 'mismatch', captured_minor = $3,
-             refunded_minor = $3, version = version + 1, updated_at = $4
+             refunded_minor = $3, captured_at = $4, version = version + 1, updated_at = $4
             where tenant_id = $1 and id = $2 and state in ('created', 'pending')`,
           [tenantId, row.id, ev.amountMinor, ctx.now],
         );
@@ -144,7 +144,7 @@ export async function applyGatewayEvent(env: WebhookEnv, ev: GatewayEvent): Prom
           ev.card !== undefined && /^[0-9]{4}$/.test(ev.card.last4) ? ev.card.last4 : null;
         const u = await tx.query(
           `update payments.intents set state = 'succeeded', failure_code = null, captured_minor = $3, card_brand = $5,
-             card_last4 = $6, auth_code = $7, version = version + 1, updated_at = $4
+             card_last4 = $6, auth_code = $7, captured_at = $4, version = version + 1, updated_at = $4
             where tenant_id = $1 and id = $2 and state in ('created', 'pending')`,
           [
             tenantId,

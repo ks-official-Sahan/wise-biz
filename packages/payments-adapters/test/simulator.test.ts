@@ -219,3 +219,25 @@ describe("simulator", () => {
     await expect(rf("r6", -1)).rejects.toThrow(RangeError);
   });
 });
+
+describe("simulator settlements", () => {
+  it("reports ledger lines in [from, to) with references", async () => {
+    const s = mk();
+    const a = await s.createIntent(input("k"));
+    await s.complete(a.providerRef, "approve");
+    const r = await s.refund({
+      providerRef: a.providerRef,
+      amountMinor: 400,
+      currency: "USD",
+      idempotencyKey: "rf1",
+    });
+    const day = await s.settlements(T0, new Date(T0.getTime() + 86_400_000));
+    expect(day.map((l) => l.kind)).toEqual(["capture", "refund"]);
+    expect(day[0]).toMatchObject({ reference: "i1", amountMinor: 1000, settledAt: T0 });
+    expect(day[1]).toMatchObject({ reference: "rf1", refundRef: r.refundRef, amountMinor: 400 });
+    expect(day[0]?.lineId).toMatch(/^siml_[A-Za-z0-9_-]{24}$/);
+    expect(new Set(day.map((l) => l.lineId)).size).toBe(2);
+    expect(await s.settlements(new Date(T0.getTime() + 1), new Date(T0.getTime() + 2))).toEqual([]);
+    expect(await s.settlements(new Date(T0.getTime() - 5), T0)).toEqual([]);
+  });
+});

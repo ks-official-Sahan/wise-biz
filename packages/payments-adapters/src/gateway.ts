@@ -80,6 +80,20 @@ export interface GatewayRefundResult {
   readonly state: "succeeded" | "pending" | "failed";
 }
 
+/** One line of a settlement report. Lines from a platform-wide account hold every tenant's payments. */
+export interface SettlementLine {
+  /** The gateway's id for this line; unique per provider. Re-importing the same line is a no-op. */
+  readonly lineId: string;
+  readonly kind: "capture" | "refund";
+  readonly providerRef: string;
+  readonly refundRef?: string | undefined;
+  /** Our intent id for captures; our refund id (the idempotency key) for refunds. */
+  readonly reference: string;
+  readonly amountMinor: number;
+  readonly currency: string;
+  readonly settledAt: Date;
+}
+
 /** Thrown by `parseWebhook` for a missing, stale or wrong signature, or a malformed verified body. No detail leaks. */
 export class WebhookSignatureError extends Error {
   constructor() {
@@ -96,6 +110,8 @@ export interface GatewayAdapter {
   /** Cancels a pending payment. Resolves even if the gateway already ended it; the webhook tells the outcome. */
   readonly cancel: (providerRef: string) => Promise<void>;
   readonly refund: (input: GatewayRefund) => Promise<GatewayRefundResult>;
+  /** Settlement lines with `settledAt` in [from, to). Absent when the gateway has no report. */
+  readonly settlements?: (from: Date, to: Date) => Promise<readonly SettlementLine[]>;
   /**
    * Verifies the signature over the exact raw bytes FIRST (constant time, timestamp tolerance), then parses.
    * Throws `WebhookSignatureError` on any failure.

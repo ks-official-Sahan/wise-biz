@@ -114,6 +114,8 @@ export function createSimulator(opts: SimulatorOptions): Simulator {
       currency: r.payment.currency,
       at: now(),
       intentId: r.payment.intentId,
+      lineId: `siml_${randomB64url(24)}`,
+      reference: r.payment.intentId,
     });
   }
 
@@ -183,12 +185,31 @@ export function createSimulator(opts: SimulatorOptions): Simulator {
             currency: input.currency,
             at: now(),
             intentId: r.payment.intentId,
+            lineId: `siml_${randomB64url(24)}`,
+            refundRef,
+            reference: input.idempotencyKey,
           });
         }
         const result: GatewayRefundResult = { refundRef, state: ok ? "succeeded" : "failed" };
         refundByKey.set(input.idempotencyKey, result);
         return result;
       }),
+
+    settlements: (from, to) =>
+      settle(() =>
+        entries
+          .filter((e) => e.at >= from && e.at < to)
+          .map((e) => ({
+            lineId: e.lineId,
+            kind: e.kind,
+            providerRef: e.providerRef,
+            refundRef: e.refundRef,
+            reference: e.reference,
+            amountMinor: e.amountMinor,
+            currency: e.currency,
+            settledAt: e.at,
+          })),
+      ),
 
     parseWebhook: async (raw, header, at) => parseSimWebhook(await keyP, raw, header, at),
 

@@ -1,10 +1,12 @@
 import { appendAudit, appendOutbox, withTenantTx } from "@wise-biz/db";
 
+import { reconcileTenant } from "./application/reconcile.ts";
+import { finishRefund } from "./application/refunds.ts";
 import { SYSTEM_ACTOR, addEvent, auditEntry, paymentsEvent } from "./application/shared.ts";
-import { IntentCanceledV1, RefundFailedV1, RefundSucceededV1 } from "./events.ts";
+import { IntentCanceledV1 } from "./events.ts";
 
 import type { Ctx } from "./application/shared.ts";
-import type { GatewayAdapter } from "@wise-biz/payments-adapters/gateway";
+import type { GatewayAdapter, SettlementLine } from "@wise-biz/payments-adapters/gateway";
 import type pg from "pg";
 
 export interface JobDeps {
@@ -212,11 +214,11 @@ async function processRefund(
     // Never fail a refund the gateway may still hold: after the cap it stays `pending` with the amount reserved,
     // off the scan, for reconciliation (P2-08d). Releasing it could refund the same money twice.
     const final = outcome === "retry" ? null : outcome;
-    const body = { refundId: r.id, intentId: r.intent_id, amountMinor, currency: r.currency };
     if (final === null) {
       await tx.query(
-        `update payments.refunds set attempts = attempts + 1, updated_at = $3 where tenant_id = $1 and id = $2 and state = 'pending'`,
-        [r.tenant_id, r.id, ctx.now],
+        `update payments.refunds set attempts = attempts + 1, refund_ref = coalesce($4, refund_ref), updated_at = $3
+          where tenant_id = $1 and id = $2 and state = 'pending'`,
+        [r.tenant_id, r.id, ctx.now, refundRef],
       );
       if (attempts + 1 >= MAX_REFUND_ATTEMPTS)
         log.error(
@@ -225,44 +227,122 @@ async function processRefund(
         );
       return 0;
     }
-    await tx.query(
-      `update payments.refunds set state = $3, refund_ref = $4, attempts = attempts + 1, updated_at = $5
-        where tenant_id = $1 and id = $2 and state = 'pending'`,
-      [r.tenant_id, r.id, final, refundRef, ctx.now],
-    );
-    if (final === "failed") {
-      await tx.query(
-        `update payments.intents set refunded_minor = refunded_minor - $3, version = version + 1, updated_at = $4
-          where tenant_id = $1 and id = $2`,
-        [r.tenant_id, r.intent_id, amountMinor, ctx.now],
-      );
-    }
-    await addEvent(
+    await finishRefund(
       tx,
       ctx,
-      r.intent_id,
-      final === "succeeded" ? "refund_succeeded" : "refund_failed",
-      amountMinor,
-      {
-        refundId: r.id,
-        currency: r.currency,
-      },
+      { id: r.id, intentId: r.intent_id, amountMinor, currency: r.currency },
+      final,
+      refundRef,
     );
-    await appendAudit(tx, [
-      auditEntry(ctx, `payments.refund.${final}`, "payments.refund", r.id, {
-        intentId: r.intent_id,
-        amountMinor,
-        state: final,
-      }),
-    ]);
-    await appendOutbox(tx, [
-      paymentsEvent(
-        final === "succeeded" ? RefundSucceededV1 : RefundFailedV1,
-        ctx,
-        r.intent_id,
-        body,
-      ),
-    ]);
     return 1;
   });
+}
+
+const DAY_MS = 86_400_000;
+const ROUTE_BATCH = 1000;
+
+const okText = (s: unknown, min: number): boolean =>
+  typeof s === "string" && s.length >= min && s.length <= 200;
+/** Trust boundary: a gateway line that would break the tenant tx (or the evidence CHECKs) is dropped and counted. */
+function validLine(l: { readonly [K in keyof SettlementLine]?: unknown }): l is SettlementLine {
+  return (
+    (l.kind === "capture" || l.kind === "refund") &&
+    okText(l.lineId, 1) &&
+    okText(l.providerRef, 1) &&
+    okText(l.reference, 0) &&
+    (l.refundRef === undefined || okText(l.refundRef, 0)) &&
+    typeof l.amountMinor === "number" &&
+    Number.isSafeInteger(l.amountMinor) &&
+    l.amountMinor > 0 &&
+    typeof l.currency === "string" &&
+    /^[A-Z]{3}$/.test(l.currency) &&
+    l.settledAt instanceof Date &&
+    Number.isFinite(l.settledAt.getTime())
+  );
+}
+
+/**
+ * Imports one UTC day of the gateway's settlement report and reconciles it per tenant (ADR 0032, P2-08d).
+ * The account is platform-wide: lines are routed to tenants by gateway reference (payments.tenants_for_refs); a line
+ * no intent holds is an orphan, counted and logged as a count only, never stored. The gateway call runs outside any
+ * tx; each tenant then gets one tx. Idempotent, so an hourly run is safe. Returns the number of tenants it changed.
+ */
+export async function runSettlement(deps: JobDeps, opts: { day?: string } = {}): Promise<number> {
+  const gw = deps.gateway;
+  if (gw.settlements === undefined) return 0;
+  const log = deps.logger ?? defaultLogger;
+  const day = opts.day ?? new Date(deps.now().getTime() - DAY_MS).toISOString().slice(0, 10);
+  const fromMs = /^\d{4}-\d{2}-\d{2}$/.test(day) ? Date.parse(`${day}T00:00:00Z`) : Number.NaN;
+  if (Number.isNaN(fromMs)) throw new RangeError("day must be YYYY-MM-DD");
+  const from = new Date(fromMs);
+  const to = new Date(fromMs + DAY_MS);
+
+  const all = await gw.settlements(from, to);
+  const lines = all.filter(validLine);
+  if (lines.length < all.length)
+    log.error(
+      { job: "payments-settlement", day, invalid_lines: all.length - lines.length },
+      "payments settlement: invalid lines",
+    );
+  const tenantOfRef = new Map<string, string>();
+  const refs = [...new Set(lines.map((l) => l.providerRef))];
+  for (let i = 0; i < refs.length; i += ROUTE_BATCH) {
+    // Function reads intents_provider_ref_key; outside any tx (it sets a tx-local setting).
+    const r = await deps.pool.query<{ provider_ref: string; tenant_id: string }>(
+      "select provider_ref, tenant_id from payments.tenants_for_refs($1, $2::text[])",
+      [gw.provider, refs.slice(i, i + ROUTE_BATCH)],
+    );
+    for (const row of r.rows) tenantOfRef.set(row.provider_ref, row.tenant_id);
+  }
+  const byTenant = new Map<string, SettlementLine[]>();
+  let orphans = 0;
+  for (const l of lines) {
+    const t = tenantOfRef.get(l.providerRef);
+    if (t === undefined) orphans += 1;
+    else {
+      const list = byTenant.get(t);
+      if (list === undefined) byTenant.set(t, [l]);
+      else list.push(l);
+    }
+  }
+  if (orphans > 0)
+    log.error(
+      { job: "payments-settlement", day, orphan_lines: orphans },
+      "payments settlement: orphan lines",
+    );
+
+  // Tenants with captures or refunds in the day but no line at all still need the missing pass.
+  // Tenant ids only (SECURITY DEFINER); wb_worker has no cross-tenant read of card or auth columns.
+  const due = await deps.pool.query<{ tenant_id: string }>(
+    "select t as tenant_id from payments.tenants_to_settle($1, $2, $3) t",
+    [gw.provider, from, to],
+  );
+  const tenants = new Set([...byTenant.keys(), ...due.rows.map((r) => r.tenant_id)]);
+
+  let changed = 0;
+  for (const tenantId of tenants) {
+    try {
+      const ctx = ctxFor(deps, tenantId, "settlement");
+      const res = await withTenantTx(deps.pool, tenantOf(ctx), (tx) =>
+        reconcileTenant(
+          tx,
+          ctx,
+          { provider: gw.provider, day, from, to },
+          byTenant.get(tenantId) ?? [],
+        ),
+      );
+      if (res.dropped > 0)
+        log.error(
+          { job: "payments-settlement", tenant_id: tenantId, day, dropped_lines: res.dropped },
+          "payments settlement: line ids held by another tenant",
+        );
+      if (res.changed) changed += 1;
+    } catch (err) {
+      log.error(
+        { job: "payments-settlement", tenant_id: tenantId, day, error: msg(err) },
+        "payments settlement: tenant failed",
+      );
+    }
+  }
+  return changed;
 }

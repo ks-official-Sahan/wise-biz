@@ -16097,6 +16097,326 @@
         "tags": ["payments"]
       }
     },
+    "/v1/payments/reconciliation/days/{day}": {
+      "get": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "day",
+            "required": true,
+            "schema": {
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "currencies": {
+                      "items": {
+                        "properties": {
+                          "captured": {
+                            "properties": {
+                              "count": {
+                                "type": "integer"
+                              },
+                              "minor": {
+                                "type": "integer"
+                              }
+                            },
+                            "required": ["count", "minor"],
+                            "type": "object"
+                          },
+                          "currency": {
+                            "type": "string"
+                          },
+                          "issuesOpen": {
+                            "type": "integer"
+                          },
+                          "refundsSettledMinor": {
+                            "type": "integer"
+                          },
+                          "settled": {
+                            "properties": {
+                              "count": {
+                                "type": "integer"
+                              },
+                              "minor": {
+                                "type": "integer"
+                              }
+                            },
+                            "required": ["count", "minor"],
+                            "type": "object"
+                          }
+                        },
+                        "required": [
+                          "currency",
+                          "captured",
+                          "settled",
+                          "refundsSettledMinor",
+                          "issuesOpen"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "day": {
+                      "type": "string"
+                    },
+                    "lastImportedAt": {
+                      "type": ["string", "null"]
+                    }
+                  },
+                  "required": ["day", "lastImportedAt", "currencies"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Day report"
+          }
+        },
+        "summary": "Settlement reconciliation for intents captured on a UTC day, per currency",
+        "tags": ["payments"]
+      }
+    },
+    "/v1/payments/reconciliation/issues": {
+      "get": {
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "enum": ["open", "resolved"],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "maxLength": 100,
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "items": {
+                      "items": {
+                        "properties": {
+                          "createdAt": {
+                            "type": "string"
+                          },
+                          "currency": {
+                            "type": ["string", "null"]
+                          },
+                          "expectedMinor": {
+                            "type": ["integer", "null"]
+                          },
+                          "id": {
+                            "type": "string"
+                          },
+                          "intentId": {
+                            "type": ["string", "null"]
+                          },
+                          "kind": {
+                            "enum": [
+                              "missing_capture",
+                              "missing_refund",
+                              "unexpected_capture",
+                              "unexpected_refund",
+                              "amount_mismatch",
+                              "refund_state_mismatch"
+                            ],
+                            "type": "string"
+                          },
+                          "note": {
+                            "type": ["string", "null"]
+                          },
+                          "resolvedAt": {
+                            "type": ["string", "null"]
+                          },
+                          "settledMinor": {
+                            "type": ["integer", "null"]
+                          },
+                          "status": {
+                            "enum": ["open", "resolved"],
+                            "type": "string"
+                          },
+                          "subjectId": {
+                            "type": "string"
+                          },
+                          "version": {
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "kind",
+                          "subjectId",
+                          "intentId",
+                          "expectedMinor",
+                          "settledMinor",
+                          "currency",
+                          "status",
+                          "note",
+                          "resolvedAt",
+                          "createdAt",
+                          "version"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "nextCursor": {
+                      "type": ["string", "null"]
+                    }
+                  },
+                  "required": ["items", "nextCursor"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Page"
+          }
+        },
+        "summary": "Reconciliation issues, keyset page by id",
+        "tags": ["payments"]
+      }
+    },
+    "/v1/payments/reconciliation/issues/{id}/resolve": {
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "note": {
+                    "maxLength": 500,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "version": {
+                    "exclusiveMinimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": ["note"],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "createdAt": {
+                      "type": "string"
+                    },
+                    "currency": {
+                      "type": ["string", "null"]
+                    },
+                    "expectedMinor": {
+                      "type": ["integer", "null"]
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "intentId": {
+                      "type": ["string", "null"]
+                    },
+                    "kind": {
+                      "enum": [
+                        "missing_capture",
+                        "missing_refund",
+                        "unexpected_capture",
+                        "unexpected_refund",
+                        "amount_mismatch",
+                        "refund_state_mismatch"
+                      ],
+                      "type": "string"
+                    },
+                    "note": {
+                      "type": ["string", "null"]
+                    },
+                    "resolvedAt": {
+                      "type": ["string", "null"]
+                    },
+                    "settledMinor": {
+                      "type": ["integer", "null"]
+                    },
+                    "status": {
+                      "enum": ["open", "resolved"],
+                      "type": "string"
+                    },
+                    "subjectId": {
+                      "type": "string"
+                    },
+                    "version": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "kind",
+                    "subjectId",
+                    "intentId",
+                    "expectedMinor",
+                    "settledMinor",
+                    "currency",
+                    "status",
+                    "note",
+                    "resolvedAt",
+                    "createdAt",
+                    "version"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Resolved issue"
+          }
+        },
+        "summary": "Resolve an open reconciliation issue with a note; Idempotency-Key required",
+        "tags": ["payments"]
+      }
+    },
     "/v1/payments/webhooks/{provider}": {
       "post": {
         "parameters": [

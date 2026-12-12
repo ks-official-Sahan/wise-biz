@@ -21,15 +21,22 @@ import {
   manualRefundCommand,
   toCtx,
 } from "./application/intents.ts";
+import { listIssues, reconciliationDay, resolveIssueCommand } from "./application/recon-api.ts";
 import { applyGatewayEvent } from "./application/webhook.ts";
 import {
   CreateIntentSchema,
+  DayParam,
   EmptyBody,
   IdParam,
   IntentListQuery,
   IntentPageSchema,
   IntentSchema,
+  IssueListQuery,
+  IssuePageSchema,
+  IssueSchema,
   ProviderParam,
+  ReconDaySchema,
+  ResolveBodySchema,
   RefundBodySchema,
   RefundSchema,
 } from "./schemas.ts";
@@ -101,6 +108,36 @@ const routes = {
       body: { required: true, content: { "application/json": { schema: RefundBodySchema } } },
     },
     responses: { 201: json(RefundSchema, "Queued refund") },
+  }),
+  reconDay: createRoute({
+    method: "get",
+    path: "/v1/payments/reconciliation/days/{day}",
+    tags: ["payments"],
+    summary: "Settlement reconciliation for intents captured on a UTC day, per currency",
+    middleware: [needs("payments:read")] as const,
+    request: { params: DayParam },
+    responses: { 200: json(ReconDaySchema, "Day report") },
+  }),
+  issues: createRoute({
+    method: "get",
+    path: "/v1/payments/reconciliation/issues",
+    tags: ["payments"],
+    summary: "Reconciliation issues, keyset page by id",
+    middleware: [needs("payments:read")] as const,
+    request: { query: IssueListQuery },
+    responses: { 200: json(IssuePageSchema, "Page") },
+  }),
+  resolveIssue: createRoute({
+    method: "post",
+    path: "/v1/payments/reconciliation/issues/{id}/resolve",
+    tags: ["payments"],
+    summary: "Resolve an open reconciliation issue with a note; Idempotency-Key required",
+    middleware: [needs("payments:refund")] as const,
+    request: {
+      params: IdParam,
+      body: { required: true, content: { "application/json": { schema: ResolveBodySchema } } },
+    },
+    responses: { 200: json(IssueSchema, "Resolved issue") },
   }),
   webhook: createRoute({
     method: "post",
@@ -217,6 +254,23 @@ export function mountPaymentsRoutes(
       permission: "payments:refund",
       input: RefundBodySchema,
       handler: (tx, b, ctx) => manualRefundCommand(tx, ctx, id, b, pay),
+    }).then(asRouteResponse);
+  });
+
+  app.openapi(routes.reconDay, async (c) => {
+    const { day } = c.req.valid("param");
+    return c.json(await reading(c, (tx, t) => reconciliationDay(tx, t, day)), 200);
+  });
+  app.openapi(routes.issues, async (c) => {
+    const q = c.req.valid("query");
+    return c.json(await reading(c, (tx, t) => listIssues(tx, t, q)), 200);
+  });
+  app.openapi(routes.resolveIssue, (c) => {
+    const { id } = c.req.valid("param");
+    return runCommand(c, deps, {
+      permission: "payments:refund",
+      input: ResolveBodySchema,
+      handler: (tx, b, ctx) => resolveIssueCommand(tx, ctx, id, b),
     }).then(asRouteResponse);
   });
 

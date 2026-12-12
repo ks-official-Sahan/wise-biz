@@ -27,6 +27,10 @@ export interface SimLedgerEntry {
   readonly currency: string;
   readonly at: Date;
   readonly intentId: string;
+  readonly lineId: string;
+  readonly refundRef?: string | undefined;
+  /** Intent id for a capture; the refund idempotency key for a refund. */
+  readonly reference: string;
 }
 
 export interface SignedWebhook {
@@ -35,6 +39,7 @@ export interface SignedWebhook {
 }
 
 export interface Simulator extends GatewayAdapter {
+  readonly settlements: NonNullable<GatewayAdapter["settlements"]>;
   readonly complete: (
     providerRef: string,
     outcome: "approve" | "decline",
