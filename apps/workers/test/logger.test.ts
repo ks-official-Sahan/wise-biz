@@ -24,6 +24,13 @@ describe("logger", () => {
     expect(createLogger()).toBeDefined();
   });
 
+  it("keeps a numeric error code and drops a code that is not a scalar", () => {
+    const numeric = Object.assign(new Error("n"), { code: 503 });
+    const object = Object.assign(new Error("o"), { code: { leak: "row" } });
+    expect(serializeErr(numeric)).toMatchObject({ type: "Error", message: "n", code: 503 });
+    expect(serializeErr(object)).not.toHaveProperty("code");
+  });
+
   it("redacts email and phone fields", () => {
     let out = "";
     const sink = new Writable({
