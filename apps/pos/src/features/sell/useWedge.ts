@@ -15,7 +15,10 @@ interface KeyEventLike {
  * not a field has focus. The burst is swallowed (not typed into a field); human typing passes through untouched.
  * Native HID scanners arrive as key events on a focused input and are added with the Android build (P1-12 follow-up).
  */
-export function useWedgeScanner(onScan: (code: string) => void, enabled: boolean): void {
+export function useWedgeScanner(
+  onScan: (code: string, burstAt: number) => void,
+  enabled: boolean,
+): void {
   const handler = useRef(onScan);
   useEffect(() => {
     handler.current = onScan;
@@ -28,13 +31,17 @@ export function useWedgeScanner(onScan: (code: string) => void, enabled: boolean
       removeEventListener?: (t: string, f: (e: KeyEventLike) => void, capture?: boolean) => void;
     };
     const detector = createWedgeDetector();
+    // The burst's first key passes through (it is not yet known to be a scan): its time lets callers undo it.
+    let lastPassAt = 0;
     const onKey = (e: KeyEventLike) => {
       if (e.ctrlKey || e.altKey || e.metaKey) return;
-      const r = detector.push(e.key, performance.now());
-      if (r.type === "capturing") e.preventDefault();
-      else if (r.type === "scan") {
+      const now = performance.now();
+      const r = detector.push(e.key, now);
+      if (r.type === "pass") lastPassAt = now;
+      else if (r.type === "capturing") e.preventDefault();
+      else {
         e.preventDefault();
-        handler.current(r.code);
+        handler.current(r.code, lastPassAt);
       }
     };
     target.addEventListener?.("keydown", onKey, true);

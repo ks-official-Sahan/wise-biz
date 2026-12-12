@@ -6,6 +6,7 @@ import {
   CountError,
   countTally,
   openCounts,
+  qtyForScan,
   recordScan,
 } from "../src/features/counts/model/counts.ts";
 
@@ -162,5 +163,20 @@ describe("till stock counts", () => {
         reason: "Counting is not open.",
       },
     ]);
+  });
+});
+
+describe("qtyForScan", () => {
+  it("drops the burst's first key that leaked into the quantity field", () => {
+    // Typed "12" at t=200; the scan "4790…" starts at t=1000 and its "4" lands in the field.
+    expect(qtyForScan("124", { prev: "12", at: 1000 }, 1000)).toBe("12");
+  });
+
+  it("keeps what the operator typed before the burst", () => {
+    expect(qtyForScan("12", { prev: "1", at: 200 }, 1000)).toBe("12");
+  });
+
+  it("keeps the field as is for a typed barcode (no burst)", () => {
+    expect(qtyForScan("124", { prev: "12", at: 1000 }, undefined)).toBe("124");
   });
 });

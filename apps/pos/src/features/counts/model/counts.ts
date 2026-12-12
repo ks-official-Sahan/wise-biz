@@ -104,6 +104,7 @@ export async function recordScan(
         },
       ],
     });
+    // shortcut: rows stay after the count closes (a few KB per count), prune them when a till keeps months of counts.
     await tx.run(
       "INSERT INTO local_count_scans (id, count_id, variant_id, qty, seq, created_at) VALUES (?, ?, ?, ?, ?, ?)",
       [scanId, o.countId, o.variantId, qty, seq, at],
@@ -185,3 +186,16 @@ export async function countTally(db: Queryable, countId: string): Promise<TallyL
     ...(l.reason === undefined ? {} : { reason: l.reason }),
   }));
 }
+
+/** The quantity field as last edited: the value before the edit and when the edit happened. */
+export interface QtyEdit {
+  readonly prev: string;
+  readonly at: number;
+}
+
+/**
+ * The quantity a wedge scan should record. The burst's first key lands in the focused quantity field before the scan is
+ * recognised (typed 12, scanned 4790… gives 124); an edit at or after `burstAt` is that key, so the earlier value wins.
+ */
+export const qtyForScan = (qty: string, edit: QtyEdit, burstAt: number | undefined): string =>
+  burstAt !== undefined && edit.at >= burstAt ? edit.prev : qty;

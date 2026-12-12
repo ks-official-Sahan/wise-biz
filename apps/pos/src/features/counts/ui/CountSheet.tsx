@@ -1,14 +1,14 @@
 import { uuidv7 } from "@wise-biz/ids";
 import { Button, ListRow, Sheet, Text, TextField, createStyles, useToast } from "@wise-biz/ui";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ScrollView, View } from "react-native";
 
 import { useController } from "../../../ui/context.tsx";
 import { resolveScan } from "../../sell/model/scan.ts";
 import { useWedgeScanner } from "../../sell/useWedge.ts";
-import { CountError, countTally, openCounts, recordScan } from "../model/counts.ts";
+import { CountError, countTally, openCounts, qtyForScan, recordScan } from "../model/counts.ts";
 
-import type { OpenCount, TallyLine } from "../model/counts.ts";
+import type { OpenCount, QtyEdit, TallyLine } from "../model/counts.ts";
 
 const useStyles = createStyles((t) => ({
   body: { padding: t.space[4], gap: t.space[3] },
@@ -38,6 +38,7 @@ export function CountSheet(p: CountSheetProps) {
   const [counts, setCounts] = useState<readonly OpenCount[]>([]);
   const [countId, setCountId] = useState<string>();
   const [qty, setQty] = useState("1");
+  const qtyEdit = useRef<QtyEdit>({ prev: "1", at: Number.NEGATIVE_INFINITY });
   const [code, setCode] = useState("");
   // Tagged with its count so a switch never shows the last count's lines.
   const [tally, setTally] = useState<{ countId: string; lines: readonly TallyLine[] }>();
@@ -87,8 +88,10 @@ export function CountSheet(p: CountSheetProps) {
   }, [p.visible, countId, refresh]);
 
   const count = useCallback(
-    (raw: string): Promise<void> => {
+    (raw: string, burstAt?: number): Promise<void> => {
       if (deps === undefined || countId === undefined) return Promise.resolve();
+      const n = qtyForScan(qty, qtyEdit.current, burstAt);
+      if (n !== qty) setQty(n);
       const r = resolveScan(raw, { variantForBarcode: deps.indexes.variantForBarcode });
       if (r.type !== "variant") {
         say(`Barcode ${raw.trim()} is not on this till.`, "danger");
@@ -101,10 +104,10 @@ export function CountSheet(p: CountSheetProps) {
           newId: uuidv7,
           operatorId: p.operatorId,
         },
-        { countId, variantId: r.variantId, qty },
+        { countId, variantId: r.variantId, qty: n },
       )
         .then(() => {
-          say(`Counted ${qty}.`, "success");
+          say(`Counted ${n}.`, "success");
           setQty("1");
           setCode("");
           refresh();
@@ -119,7 +122,7 @@ export function CountSheet(p: CountSheetProps) {
     [deps, countId, qty, p.operatorId, refresh, say],
   );
 
-  useWedgeScanner((c) => void count(c), p.visible && countId !== undefined);
+  useWedgeScanner((c, at) => void count(c, at), p.visible && countId !== undefined);
 
   const current = counts.find((c) => c.countId === countId);
   return (
@@ -163,7 +166,10 @@ export function CountSheet(p: CountSheetProps) {
               label="Quantity on the shelf"
               helper="Set before you scan. Goes back to 1 after each scan."
               value={qty}
-              onChangeText={setQty}
+              onChangeText={(v) => {
+                qtyEdit.current = { prev: qty, at: performance.now() };
+                setQty(v);
+              }}
               keyboardType="decimal-pad"
               testID="count-qty"
             />

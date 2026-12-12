@@ -7793,7 +7793,8 @@
               "stock_branch",
               "loyalty",
               "theme",
-              "receipt_template"
+              "receipt_template",
+              "counts"
             ],
             "type": "string"
           },
@@ -7855,7 +7856,8 @@
               "stock_branch",
               "loyalty",
               "theme",
-              "receipt_template"
+              "receipt_template",
+              "counts"
             ],
             "type": "string"
           },
@@ -20365,7 +20367,8 @@
                 "stock_branch",
                 "loyalty",
                 "theme",
-                "receipt_template"
+                "receipt_template",
+                "counts"
               ],
               "type": "string"
             }
@@ -20403,7 +20406,8 @@
                 "stock_branch",
                 "loyalty",
                 "theme",
-                "receipt_template"
+                "receipt_template",
+                "counts"
               ],
               "type": "string"
             }
