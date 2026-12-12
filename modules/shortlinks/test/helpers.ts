@@ -132,3 +132,32 @@ export async function inTenantTx<T>(
     client.release();
   }
 }
+
+/** A theming.logo.changed@v1 envelope as the outbox delivers it. */
+export function logoEvent(
+  tenantId: string,
+  version: number,
+  light: string | null,
+): Record<string, unknown> {
+  return {
+    id: uuidv7(),
+    type: "theming.logo.changed",
+    version: 1,
+    source: "api/theming",
+    tenantId,
+    subject: "logo/0192f8c6-0000-7000-8000-0000000000f0",
+    time: "2026-11-01T10:00:00.000Z",
+    actor: { type: "user", id: uuidv7() },
+    data: {
+      logoId: "0192f8c6-0000-7000-8000-0000000000f0",
+      version,
+      light,
+      dark: null,
+      receipt: null,
+    },
+  };
+}
+
+/** The light-logo object key theming would issue for a tenant. */
+export const logoKey = (tenantId: string, n: number, ext = "png"): string =>
+  `tenants/${tenantId}/logo/0192f8c6-0000-7000-8000-${String(n).padStart(12, "0")}.${ext}`;

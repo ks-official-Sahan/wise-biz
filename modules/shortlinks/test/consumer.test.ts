@@ -1,9 +1,9 @@
 import { receiptCode } from "@wise-biz/receipt";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { applyReceiptLink } from "../src/index.ts";
+import { applyReceiptLink, applyTenantLogo } from "../src/index.ts";
 
-import { consumer, inTenantTx, saleEvent, setup } from "./helpers.ts";
+import { consumer, inTenantTx, logoEvent, logoKey, saleEvent, setup } from "./helpers.ts";
 
 import type { Fixture } from "./helpers.ts";
 
@@ -64,9 +64,12 @@ describe("sales.sale.completed consumer", () => {
 
   it("handle() runs the same write through the consumer definition", async () => {
     const SALE3 = "0192f8c6-0000-7000-8000-0000000000cc";
-    expect(consumer.events).toEqual(["sales.sale.completed@v1"]);
+    expect(consumer.events).toEqual(["sales.sale.completed@v1", "theming.logo.changed@v1"]);
     await inTenantTx(fx.worker, TENANT_A, (client) =>
-      consumer.handle({ payload: saleEvent(TENANT_A, SALE3) }, { client }),
+      consumer.handle(
+        { type: "sales.sale.completed", payload: saleEvent(TENANT_A, SALE3) },
+        { client },
+      ),
     );
     const r = await inTenantTx(fx.migrator, TENANT_A, (c) =>
       c.query("select 1 from shortlinks.receipt_links where sale_id = $1", [SALE3]),
@@ -90,6 +93,55 @@ describe("sales.sale.completed consumer", () => {
   });
 });
 
+describe("theming.logo.changed consumer", () => {
+  const logo = (tenantId: string) =>
+    inTenantTx(fx.migrator, tenantId, (c) =>
+      c.query<{ light_key: string | null; version: number }>(
+        "select light_key, version from shortlinks.tenant_logos",
+      ),
+    ).then((r) => r.rows);
+
+  it("keeps the newest light logo per tenant; an older or repeated version changes nothing", async () => {
+    const apply = (version: number, light: string | null) =>
+      inTenantTx(fx.worker, TENANT_A, (c) =>
+        applyTenantLogo(c, logoEvent(TENANT_A, version, light)),
+      );
+    expect(await apply(2, logoKey(TENANT_A, 2))).toBe(true);
+    expect(await apply(2, logoKey(TENANT_A, 2))).toBe(false);
+    expect(await apply(1, logoKey(TENANT_A, 1))).toBe(false);
+    expect(await logo(TENANT_A)).toEqual([{ light_key: logoKey(TENANT_A, 2), version: 2 }]);
+    // Removed: the row stays as a tombstone so the late version 1 above can never return.
+    expect(await apply(3, null)).toBe(true);
+    expect(await logo(TENANT_A)).toEqual([{ light_key: null, version: 3 }]);
+  });
+
+  it("handle() dispatches on the event type", async () => {
+    await inTenantTx(fx.worker, TENANT_B, (client) =>
+      consumer.handle(
+        {
+          type: "theming.logo.changed",
+          payload: logoEvent(TENANT_B, 1, logoKey(TENANT_B, 1, "webp")),
+        },
+        { client },
+      ),
+    );
+    expect(await logo(TENANT_B)).toEqual([{ light_key: logoKey(TENANT_B, 1, "webp"), version: 1 }]);
+  });
+
+  it("rejects a key outside the event tenant's own prefix, and a write for another tenant", async () => {
+    const C = "0192f8c6-0000-7000-8000-00000000000c";
+    await expect(
+      inTenantTx(fx.worker, C, (c) => applyTenantLogo(c, logoEvent(C, 1, logoKey(TENANT_A, 9)))),
+    ).rejects.toThrow(/check constraint/);
+    await expect(
+      inTenantTx(fx.worker, C, (c) =>
+        applyTenantLogo(c, logoEvent(TENANT_A, 9, logoKey(TENANT_A, 9))),
+      ),
+    ).rejects.toThrow(/row-level security/);
+    expect(await logo(C)).toEqual([]);
+  });
+});
+
 describe("tables are closed to the API role", () => {
   it("wb_app cannot read or write receipt_links directly, even as its own tenant", async () => {
     await expect(fx.pool.query("select 1 from shortlinks.receipt_links")).rejects.toThrow(
@@ -101,5 +153,11 @@ describe("tables are closed to the API role", () => {
         [TENANT_A, SALE],
       ),
     ).rejects.toThrow(/permission denied/);
+  });
+
+  it("wb_app cannot read tenant_logos directly", async () => {
+    await expect(fx.pool.query("select 1 from shortlinks.tenant_logos")).rejects.toThrow(
+      /permission denied/,
+    );
   });
 });

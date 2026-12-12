@@ -35,7 +35,7 @@ describe("consumer set", () => {
         "sync.changes",
         expect.arrayContaining(["pricing.price.changed@v1", "inventory.movement.recorded@v1"]),
       ],
-      ["shortlinks.receipt-links", ["sales.sale.completed@v1"]],
+      ["shortlinks.receipt-links", ["sales.sale.completed@v1", "theming.logo.changed@v1"]],
       ["reporting.rollups", expect.arrayContaining(["sales.sale.completed@v1"])],
       [
         "loyalty.earn",

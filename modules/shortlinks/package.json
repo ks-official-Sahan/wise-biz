@@ -21,6 +21,7 @@
     "@wise-biz/module-kit": "workspace:*",
     "@wise-biz/money": "workspace:*",
     "@wise-biz/receipt": "workspace:*",
+    "@wise-biz/storage": "workspace:*",
     "hono": "4.13.13",
     "pg": "8.23.1",
     "zod": "4.6.7"

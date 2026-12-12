@@ -12,11 +12,7 @@ import { createProcurementModule } from "@wise-biz/module-procurement";
 import { createReportingModule } from "@wise-biz/module-reporting";
 import { createSalesModule } from "@wise-biz/module-sales";
 import { createSearchModule } from "@wise-biz/module-search";
-import {
-  createPayLinkIssuer,
-  createShortlinks,
-  shortlinksModule,
-} from "@wise-biz/module-shortlinks";
+import { createPayLinkIssuer, createShortlinks } from "@wise-biz/module-shortlinks";
 import { createStorefrontModule } from "@wise-biz/module-storefront";
 import { createSupportModule } from "@wise-biz/module-support";
 import { createSyncModule } from "@wise-biz/module-sync";
@@ -128,9 +124,12 @@ export function createModules(
     ),
     createSearchModule(),
     // Public digital receipts (/r/:code) and pay links (/p/:code); the sale-to-link consumer runs in apps/workers.
-    payLinkBaseUrl === undefined
-      ? shortlinksModule
-      : createShortlinks({ pay: { payments: paymentsModule.links, baseUrl: payLinkBaseUrl } }),
+    createShortlinks({
+      store,
+      ...(payLinkBaseUrl === undefined
+        ? {}
+        : { pay: { payments: paymentsModule.links, baseUrl: payLinkBaseUrl } }),
+    }),
     // The store's look: versioned themes and receipt templates (P1-13c).
     createThemingModule({ store }),
     // Suppliers, price lists and purchase orders; receiving posts stock through the inventory port (P2-03a).
