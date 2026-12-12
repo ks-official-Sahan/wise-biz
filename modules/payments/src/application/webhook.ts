@@ -34,7 +34,8 @@ const code = (s: string | undefined): string | null => (s === undefined ? null :
  * Applies one VERIFIED gateway event (ADR 0032 rule 3). The tenant comes from the intent row via the SECURITY DEFINER
  * lookup, never from the body. One tenant tx: dedupe row, row lock, guarded state change, events + audit + outbox.
  */
-export async function applyGatewayEvent(env: WebhookEnv, ev: GatewayEvent): Promise<void> {
+/** Returns false for a reference we do not know yet (the caller answers 503 so the gateway redelivers). */
+export async function applyGatewayEvent(env: WebhookEnv, ev: GatewayEvent): Promise<boolean> {
   const { pool, deps, provider } = env;
   // Index: intents_provider_ref_key (provider, provider_ref); runs outside any tx (function sets a tx-local GUC).
   const t = await pool.query<{ t: string | null }>("select payments.intent_for_ref($1, $2) as t", [
@@ -43,8 +44,9 @@ export async function applyGatewayEvent(env: WebhookEnv, ev: GatewayEvent): Prom
   ]);
   const tenantId = t.rows[0]?.t ?? null;
   if (tenantId === null) {
-    env.log.info({ provider, event_id: ev.id }, "payments webhook: unknown reference, ignored");
-    return;
+    // A real gateway may call before attachGateway stored provider_ref; 503 makes it redeliver, never lose a capture.
+    env.log.info({ provider, event_id: ev.id }, "payments webhook: unknown reference, retry later");
+    return false;
   }
   const ctx: Ctx = {
     tenantId,
@@ -204,4 +206,5 @@ export async function applyGatewayEvent(env: WebhookEnv, ev: GatewayEvent): Prom
     await appendAudit(tx, audit);
     await appendOutbox(tx, events);
   });
+  return true;
 }

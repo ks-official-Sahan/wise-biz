@@ -16127,7 +16127,7 @@
                 }
               }
             },
-            "description": "Accepted (also for duplicates and unknown references)"
+            "description": "Accepted (also for duplicates)"
           },
           "400": {
             "content": {
@@ -16144,6 +16144,22 @@
               }
             },
             "description": "Rejected"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["error"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Unknown reference yet; redeliver later"
           }
         },
         "summary": "Gateway webhook (public; the signature over the raw body is the credential)",

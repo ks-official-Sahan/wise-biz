@@ -29,7 +29,8 @@ card-present payments only; there is no server-side record of an online payment 
    - applies the guarded state change;
    - writes the payment event, audit and outbox rows.
 
-   A duplicate event id answers 200 and changes nothing. A bad signature answers 400 with no detail.
+   A duplicate event id answers 200 and changes nothing. A bad signature answers 400 with no detail. A provider ref
+   that no intent holds yet answers 503 with `retry-after`, so the gateway redelivers and no capture is lost.
 4. **State machine.** `created → pending → succeeded | failed | canceled`. The three end states are final.
    - **Late success:** a success that arrives after cancel, fail or timeout does not change the state. It records a
      `late_capture` event and queues a full refund.
@@ -40,7 +41,9 @@ card-present payments only; there is no server-side record of an online payment 
 5. **Refunds are queued, then executed.** A refund row starts `pending`. The worker job `payments-refunds` calls the
    gateway with the refund id as the idempotency key and marks the row `succeeded` or `failed`. There are no network
    calls inside a database transaction. `intents.refunded_minor` is a projection: it changes only under the intent's
-   row lock, and the CHECK `refunded_minor <= amount_minor` holds it. A failed refund returns its amount.
+   row lock, and the CHECK `refunded_minor <= amount_minor` holds it. A failed refund returns its amount. A refund
+   whose gateway call keeps erroring is retried 10 times, then stays `pending` with its amount reserved, off the
+   scan, for reconciliation (P2-08d): the gateway may still hold it, so releasing it could refund twice.
 6. **Orders.** When an intent for an order succeeds, payments records the order payment through an orders port in the
    same transaction (`method` card for hosted card, transfer for QR, `reference` is the intent id). If the order no
    longer accepts the payment (cancelled, or already paid in full), the intent still succeeds and the money is

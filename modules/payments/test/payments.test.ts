@@ -54,6 +54,7 @@ function world() {
       state: string;
       reason: string;
       amount_minor: string;
+      attempts: number;
     }[];
   const refOf = async (id: string) => String((await intent(id)).provider_ref);
   const jobs = (now = () => new Date(Date.now() + 3_600_000)) => ({
@@ -158,7 +159,7 @@ describe("intents + webhook", () => {
     expect((await w.refunds(v.id))[0]?.reason).toBe("order_closed");
   });
 
-  it("8 tampered body 400, unknown provider 404, unknown ref 200", async () => {
+  it("8 tampered body 400, unknown provider 404, unknown ref 503 so the gateway redelivers", async () => {
     const w = world();
     const { v } = await w.create();
     const sw = await w.gateway.complete(await w.refOf(v.id), "approve");
@@ -180,7 +181,9 @@ describe("intents + webhook", () => {
       idempotencyKey: "a",
     });
     const unknown = await other.complete(o.providerRef, "approve");
-    expect((await hook(w.app, "simulator", unknown)).status).toBe(200);
+    const u = await hook(w.app, "simulator", unknown);
+    expect(u.status).toBe(503);
+    expect(u.headers.get("retry-after")).toBe("30");
     expect((await w.intent(v.id)).state).toBe("pending");
   });
 
@@ -266,7 +269,7 @@ describe("refunds, cancel, list", () => {
     expect(Number((await w.intent(v.id)).refunded_minor)).toBe(1000);
   });
 
-  it("refund with order is refused; refunds retry then abandon after 10 attempts", async () => {
+  it("refund with order is refused; refunds retry 10 times then stay pending with the amount reserved", async () => {
     const w = world();
     const { v } = await w.create({ orderId: uuidv7(), method: "qr" });
     await hook(w.app, "simulator", await w.gateway.complete(await w.refOf(v.id), "approve"));
@@ -283,15 +286,26 @@ describe("refunds, cancel, list", () => {
       reason: "manual",
     });
     const boom = { ...x.gateway, refund: () => Promise.reject(new Error("down")) };
-    for (let i = 0; i < 10; i++) await runRefunds({ ...x.jobs(), gateway: boom });
+    for (let i = 0; i < 11; i++) await runRefunds({ ...x.jobs(), gateway: boom });
     const [rf] = await x.refunds(v2.id);
-    expect(rf?.state).toBe("failed");
-    expect(Number((await x.intent(v2.id)).refunded_minor)).toBe(0);
+    expect(rf?.state).toBe("pending");
+    expect(rf?.attempts).toBe(10);
+    expect(Number((await x.intent(v2.id)).refunded_minor)).toBe(100);
+    // Off the scan: a working gateway does not pick it up again.
+    await runRefunds(x.jobs());
+    expect((await x.refunds(v2.id))[0]?.state).toBe("pending");
   });
 
-  it("cancel: open intent canceled, then 409; list pages", async () => {
+  it("cancel: keyless 422 never reaches the gateway; open intent canceled, then 409; list pages", async () => {
     const w = world();
     const { v } = await w.create();
+    const keyless = await w.app.request(`/v1/payments/intents/${v.id}/cancel`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+    });
+    expect(keyless.status).toBe(422);
+    expect(w.gateway.payment(await w.refOf(v.id))?.state).not.toBe("canceled");
     const c = await post(w.app, `/v1/payments/intents/${v.id}/cancel`, {});
     expect(c.status).toBe(200);
     expect(w.gateway.payment(await w.refOf(v.id))?.state).toBe("canceled");

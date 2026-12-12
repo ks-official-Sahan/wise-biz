@@ -152,7 +152,8 @@ export async function attachGateway(
       {
         tenant_id: ctx.tenantId,
         intent_id: intentId,
-        error: err instanceof Error ? err.message : String(err),
+        // Name only: an adapter's message may echo provider response details.
+        error: err instanceof Error ? err.name : "unknown",
       },
       "payments: gateway create failed",
     );

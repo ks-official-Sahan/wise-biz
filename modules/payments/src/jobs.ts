@@ -42,7 +42,7 @@ export const EXPIRY_SCAN_SQL = `select tenant_id, id, provider_ref from payments
 
 /** Index: refunds_pending_idx (partial, by created_at). */
 export const REFUND_SCAN_SQL = `select tenant_id, id, intent_id, amount_minor::text as amount_minor, currency, attempts
-  from payments.refunds where state = 'pending' and not (id = any($2::uuid[]))
+  from payments.refunds where state = 'pending' and attempts < $3 and not (id = any($2::uuid[]))
   order by created_at limit $1`;
 
 /**
@@ -118,14 +118,18 @@ interface RefundRow {
 
 /**
  * Sends queued refunds to the gateway (idempotency key = refund id), outside any tx, then records the outcome.
- * A failed refund (or the 10th failed attempt) gives its amount back to the intent under the row lock.
+ * A failed refund gives its amount back to the intent under the row lock. After 10 failed attempts it stays pending.
  */
 export async function runRefunds(deps: JobDeps): Promise<number> {
   const log = deps.logger ?? defaultLogger;
   const skip: string[] = [];
   let done = 0;
   for (;;) {
-    const due = await deps.pool.query<RefundRow>(REFUND_SCAN_SQL, [BATCH, skip]);
+    const due = await deps.pool.query<RefundRow>(REFUND_SCAN_SQL, [
+      BATCH,
+      skip,
+      MAX_REFUND_ATTEMPTS,
+    ]);
     // One read tx per tenant for the provider refs of all its refunds (index: intents_pkey).
     const byTenant = new Map<string, RefundRow[]>();
     for (const r of due.rows) byTenant.set(r.tenant_id, [...(byTenant.get(r.tenant_id) ?? []), r]);
@@ -205,14 +209,20 @@ async function processRefund(
     );
     const attempts = cur.rows[0]?.attempts;
     if (attempts === undefined) return 0; // someone else finished it
-    const abandoned = outcome === "retry" && attempts + 1 >= MAX_REFUND_ATTEMPTS;
-    const final = outcome === "retry" ? (abandoned ? "failed" : null) : outcome;
+    // Never fail a refund the gateway may still hold: after the cap it stays `pending` with the amount reserved,
+    // off the scan, for reconciliation (P2-08d). Releasing it could refund the same money twice.
+    const final = outcome === "retry" ? null : outcome;
     const body = { refundId: r.id, intentId: r.intent_id, amountMinor, currency: r.currency };
     if (final === null) {
       await tx.query(
         `update payments.refunds set attempts = attempts + 1, updated_at = $3 where tenant_id = $1 and id = $2 and state = 'pending'`,
         [r.tenant_id, r.id, ctx.now],
       );
+      if (attempts + 1 >= MAX_REFUND_ATTEMPTS)
+        log.error(
+          { job: "payments-refunds", tenant_id: r.tenant_id, refund_id: r.id },
+          "payments refunds: retries exhausted, left pending for reconciliation",
+        );
       return 0;
     }
     await tx.query(
@@ -236,21 +246,14 @@ async function processRefund(
       {
         refundId: r.id,
         currency: r.currency,
-        ...(abandoned ? { reason: "abandoned" } : {}),
       },
     );
     await appendAudit(tx, [
-      auditEntry(
-        ctx,
-        abandoned ? "payments.refund.abandoned" : `payments.refund.${final}`,
-        "payments.refund",
-        r.id,
-        {
-          intentId: r.intent_id,
-          amountMinor,
-          state: final,
-        },
-      ),
+      auditEntry(ctx, `payments.refund.${final}`, "payments.refund", r.id, {
+        intentId: r.intent_id,
+        amountMinor,
+        state: final,
+      }),
     ]);
     await appendOutbox(tx, [
       paymentsEvent(

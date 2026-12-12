@@ -109,11 +109,9 @@ const routes = {
     summary: "Gateway webhook (public; the signature over the raw body is the credential)",
     request: { params: ProviderParam },
     responses: {
-      200: json(
-        z.object({ ok: z.literal(true) }),
-        "Accepted (also for duplicates and unknown references)",
-      ),
+      200: json(z.object({ ok: z.literal(true) }), "Accepted (also for duplicates)"),
       400: json(z.object({ error: z.string() }), "Rejected"),
+      503: json(z.object({ error: z.string() }), "Unknown reference yet; redeliver later"),
     },
   }),
 };
@@ -243,7 +241,7 @@ export function mountPaymentsRoutes(
       }
       throw err;
     }
-    await applyGatewayEvent(
+    const known = await applyGatewayEvent(
       {
         pool: deps.pool,
         deps: pay,
@@ -255,6 +253,7 @@ export function mountPaymentsRoutes(
       },
       ev,
     );
+    if (!known) return c.json({ error: "unknown reference" }, 503, { "retry-after": "30" });
     return c.json({ ok: true as const }, 200);
   });
 }
