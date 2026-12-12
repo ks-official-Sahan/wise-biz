@@ -1,5 +1,7 @@
 import { receiptCode } from "@wise-biz/receipt";
 
+import { formatMinor } from "../../sell/model/view.ts";
+
 import type { CommittedSale } from "./commit.ts";
 import type { TenderEntry } from "./tender.ts";
 import type { CartLine } from "../../../state/slices.ts";
@@ -77,8 +79,17 @@ export function buildReceiptDoc(o: {
     ...(priced.cashRoundingMinor === 0 ? {} : { roundingMinor: priced.cashRoundingMinor }),
     totalMinor: priced.payableMinor,
     tenders: o.tenders.map((t) => ({
-      label: t.card?.last4 === undefined ? LABEL[t.kind] : `${LABEL[t.kind]} ****${t.card.last4}`,
-      amountMinor: t.receivedMinor ?? t.amountMinor,
+      label:
+        t.foreign !== undefined
+          ? `${LABEL[t.kind]} ${t.foreign.currency} ${formatMinor(t.foreign.amountMinor, t.foreign.currency, o.locale)} @ ${t.foreign.fxRate}`
+          : t.card?.last4 === undefined
+            ? LABEL[t.kind]
+            : `${LABEL[t.kind]} ****${t.card.last4}`,
+      // Foreign cash prints what it was worth here; change is in the sale currency.
+      amountMinor:
+        t.foreign !== undefined
+          ? t.amountMinor + (t.changeMinor ?? 0)
+          : (t.receivedMinor ?? t.amountMinor),
     })),
     changeMinor: change,
     ...(o.note === null || o.note === undefined ? {} : { note: o.note }),

@@ -95,6 +95,7 @@ export function buildCompleteSale(
       ...(t.receivedMinor === undefined ? {} : { receivedMinor: t.receivedMinor }),
       ...(t.changeMinor === undefined ? {} : { changeMinor: t.changeMinor }),
       ...(t.card === undefined ? {} : { card: t.card }),
+      ...(t.foreign === undefined ? {} : { foreign: t.foreign }),
     })),
     subtotalMinor: priced.subtotalMinor,
     discountMinor: priced.discountMinor,

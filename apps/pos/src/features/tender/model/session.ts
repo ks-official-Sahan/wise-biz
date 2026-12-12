@@ -1,6 +1,6 @@
 import { takeCardPayment } from "@wise-biz/payments-adapters";
 
-import { cashTender, paid, remaining } from "./tender.ts";
+import { cashTender, foreignCash, paid, remaining } from "./tender.ts";
 
 import type { CommittedSale } from "./commit.ts";
 import type { TenderEntry } from "./tender.ts";
@@ -126,6 +126,30 @@ export function createTenderSession(d: TenderDeps) {
           amountMinor,
           receivedMinor: Math.trunc(receivedMinor),
           ...(changeMinor > 0 ? { changeMinor } : {}),
+        },
+      ];
+      message = undefined;
+      if (remaining(d.payableMinor, tenders) === 0) await finish();
+      else emit();
+    },
+
+    /** Cash in another currency at a synced rate; change is given in the sale currency. */
+    async addForeignCash(f: {
+      currency: string;
+      receivedMinor: number;
+      fxRate: string;
+    }): Promise<void> {
+      if (phase !== "tendering") return;
+      const t = foreignCash(remaining(d.payableMinor, tenders), d.currency, f);
+      if (t === undefined || t.amountMinor <= 0) return;
+      tenders = [
+        ...tenders,
+        {
+          id: d.newId(),
+          kind: "cash",
+          amountMinor: t.amountMinor,
+          ...(t.changeMinor > 0 ? { changeMinor: t.changeMinor } : {}),
+          foreign: t.foreign,
         },
       ];
       message = undefined;

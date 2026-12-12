@@ -184,6 +184,7 @@ export interface ZReport {
   readonly voidedCount: number;
   /** Tender kind -> applied amount of sales minus refunds, so the report adds up to net takings. */
   readonly byTender: Readonly<Record<string, number>>;
+  /** Base-currency cash from sales less voids; foreign cash counts only the change it took out of the drawer. */
   readonly cashSalesMinor: number;
   readonly cashRefundsMinor: number;
   readonly payInMinor: number;
@@ -192,12 +193,24 @@ export interface ZReport {
   readonly dropsMinor: number;
   /** What the drawer should hold: float + cash sales + pay in + float added - cash refunds - pay out - drops. */
   readonly expectedCashMinor: number;
+  /** Foreign cash by currency, in its own minor units: counted apart from the base drawer. */
+  readonly foreignCash: readonly { currency: string; salesMinor: number; voidedMinor: number }[];
 }
 
+interface SaleTender {
+  readonly kind: string;
+  readonly amountMinor: number;
+  readonly changeMinor?: number;
+  readonly foreign?: { readonly currency: string; readonly amountMinor: number };
+}
 interface SaleBody {
   readonly payableMinor: number;
-  readonly tenders: readonly { kind: string; amountMinor: number }[];
+  readonly tenders: readonly SaleTender[];
 }
+
+/** What a cash tender did to the base drawer: foreign cash only took the change out. Same rule as the server. */
+const baseCash = (t: SaleTender): number =>
+  t.foreign === undefined ? t.amountMinor : -(t.changeMinor ?? 0);
 interface ReturnBody {
   readonly totalMinor: number;
   readonly tenders: readonly { kind: string; amountMinor: number }[];
@@ -228,13 +241,21 @@ export async function zReport(q: Queryable, shiftId: string): Promise<ZReport> {
   let salesMinor = 0;
   let voidedCount = 0;
   let cashSales = 0;
+  const foreign = new Map<string, { salesMinor: number; voidedMinor: number }>();
+  const foreignOf = (c: string) => {
+    let f = foreign.get(c);
+    if (f === undefined) foreign.set(c, (f = { salesMinor: 0, voidedMinor: 0 }));
+    return f;
+  };
   for (const s of sales) {
     const b = JSON.parse(s.body) as SaleBody;
     salesCount++;
     salesMinor += b.payableMinor;
     for (const t of b.tenders) {
       byTender[t.kind] = (byTender[t.kind] ?? 0) + t.amountMinor;
-      if (t.kind === "cash") cashSales += t.amountMinor;
+      if (t.kind === "cash") cashSales += baseCash(t);
+      if (t.foreign !== undefined)
+        foreignOf(t.foreign.currency).salesMinor += t.foreign.amountMinor;
     }
   }
   for (const v of voids) {
@@ -243,7 +264,9 @@ export async function zReport(q: Queryable, shiftId: string): Promise<ZReport> {
     salesMinor -= b.payableMinor;
     for (const t of b.tenders) {
       byTender[t.kind] = (byTender[t.kind] ?? 0) - t.amountMinor;
-      if (t.kind === "cash") cashSales -= t.amountMinor;
+      if (t.kind === "cash") cashSales -= baseCash(t);
+      if (t.foreign !== undefined)
+        foreignOf(t.foreign.currency).voidedMinor += t.foreign.amountMinor;
     }
   }
   let returnsMinor = 0;
@@ -279,6 +302,9 @@ export async function zReport(q: Queryable, shiftId: string): Promise<ZReport> {
     dropsMinor: drops,
     expectedCashMinor:
       shift.openingFloatMinor + cashSales + payIn + floatAdded - cashRefunds - payOut - drops,
+    foreignCash: [...foreign]
+      .map(([currency, f]) => ({ currency, ...f }))
+      .sort((a, b) => a.currency.localeCompare(b.currency)),
   };
 }
 

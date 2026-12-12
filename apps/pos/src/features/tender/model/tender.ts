@@ -1,5 +1,7 @@
 /** Tender arithmetic: remaining balance, cash with change, suggested amounts. Integer minor units only. */
 
+import { convert, money } from "@wise-biz/money";
+
 export type TenderKind = "cash" | "card" | "voucher" | "store_credit" | "loyalty";
 
 export interface TenderEntry {
@@ -17,6 +19,17 @@ export interface TenderEntry {
     readonly last4?: string;
     readonly brand?: string;
   };
+  /**
+   * Cash in another currency: `amountMinor` here is in that currency, and `fxRate` is sale-currency units for one of
+   * it. The tender's own amountMinor + changeMinor is that amount converted.
+   */
+  readonly foreign?: ForeignCash;
+}
+
+export interface ForeignCash {
+  readonly currency: string;
+  readonly amountMinor: number;
+  readonly fxRate: string;
 }
 
 export const paid = (tenders: readonly TenderEntry[]): number =>
@@ -39,6 +52,30 @@ export function cashTender(
   const received = Math.max(0, Math.trunc(receivedMinor));
   const amountMinor = Math.min(received, remainingMinor);
   return { amountMinor, changeMinor: received - amountMinor };
+}
+
+/**
+ * Foreign cash handed over against what is still owed: converted at `fxRate` (rounded down, so it is never credited
+ * with more than it is worth), then applied like cash with change in the sale currency. Undefined for the sale's own
+ * currency, an unknown currency, a bad rate or nothing handed over.
+ */
+export function foreignCash(
+  remainingMinor: number,
+  saleCurrency: string,
+  f: { readonly currency: string; readonly receivedMinor: number; readonly fxRate: string },
+): { amountMinor: number; changeMinor: number; foreign: ForeignCash } | undefined {
+  const received = Math.trunc(f.receivedMinor);
+  if (f.currency === saleCurrency || received <= 0) return undefined;
+  let converted: number;
+  try {
+    converted = convert(money(received, f.currency), saleCurrency, f.fxRate).minor;
+  } catch {
+    return undefined;
+  }
+  return {
+    ...cashTender(remainingMinor, converted),
+    foreign: { currency: f.currency, amountMinor: received, fxRate: f.fxRate },
+  };
 }
 
 /** Banknote and coin steps in major units, by currency; others use a decimal ladder. */
