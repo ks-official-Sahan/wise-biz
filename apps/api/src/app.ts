@@ -184,6 +184,11 @@ export function createApp(opts: CreateAppOptions): OpenAPIHono<AppEnv> {
       limited,
     ),
   );
+  // Public pay links: anyone with a link can press Pay, so bound the gateway calls one address can cause.
+  app.use(
+    "/p/*",
+    rateLimit([{ name: "pay-link:ip", ...LIMITS.payLinkPerIp, subject: ipOf }], limited),
+  );
   app.use(
     "/v1/customers/lookup",
     rateLimit(

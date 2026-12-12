@@ -218,7 +218,12 @@ export async function startServer(
           // Null while Redis is down: the dashboard shows no traffic instead of failing, the beacon answers 204.
           analytics: tenantAnalytics(() => (redis.isReady ? analyticsRedis : null)),
         },
-        simulatorPayments(env.PAYMENTS_SIMULATOR_SECRET, env.PAYMENTS_SIMULATOR_API_URL),
+        {
+          ...simulatorPayments(env.PAYMENTS_SIMULATOR_SECRET, env.PAYMENTS_SIMULATOR_API_URL),
+          ...(env.PAYMENT_LINK_BASE_URL !== undefined && {
+            payLinkBaseUrl: env.PAYMENT_LINK_BASE_URL.replace(/\/+$/, ""),
+          }),
+        },
       ),
       pool,
       ...(readPool && { readPool }),

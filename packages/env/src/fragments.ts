@@ -167,6 +167,8 @@ export const paymentsEnv = {
    * from it; workers call the simulator through it (its state lives in the API process). Both need it with the secret.
    */
   PAYMENTS_SIMULATOR_API_URL: z.url().optional(),
+  /** Public origin that serves `/p/:code` (the API's public URL). Unset: staff cannot create pay links. */
+  PAYMENT_LINK_BASE_URL: z.url().optional(),
 };
 
 /** Dev seed password (scripts/seed-demo.ts). Refused in production. */

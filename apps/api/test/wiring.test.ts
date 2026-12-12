@@ -40,7 +40,7 @@ beforeAll(async () => {
   [redis, db] = await Promise.all([startRedis(), testDatabase()]);
   await migrate(
     db.url("migrator"),
-    ["infra", "audit", "identity", "tenancy"].map((module) => ({
+    ["infra", "audit", "identity", "tenancy", "shortlinks"].map((module) => ({
       module,
       dir: join(modulesDir, module, "migrations"),
     })),
@@ -64,6 +64,7 @@ beforeAll(async () => {
     CONSOLE_URL: "http://localhost:3001",
     CORS_ORIGINS: ORIGIN,
     REDIS_URL: redis.url,
+    PAYMENT_LINK_BASE_URL: "https://pay.example.test/",
     PORT: String(await freePort()),
   });
   base = `http://127.0.0.1:${String(server.port)}`;
@@ -143,5 +144,16 @@ describe("production wiring", () => {
 
     const anon = await fetch(`${base}/v1/tenancy/me/tenants`);
     expect(anon.status).toBe(401);
+  });
+
+  it("PAYMENT_LINK_BASE_URL mounts the public pay-link page outside the API CSP", async () => {
+    const res = await fetch(`${base}/p/01ARZ3NDEKTSV4RRFFQ69G5FAV`);
+    expect(res.status).toBe(404);
+    // The page's own headers, not the API's JSON 404: proves the shortlinks pay routes are mounted.
+    expect(res.headers.get("x-robots-tag")).toBe("noindex");
+    expect(res.headers.get("content-security-policy")).toBe(
+      "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
+    );
+    expect(res.headers.get("content-type")).toContain("text/html");
   });
 });

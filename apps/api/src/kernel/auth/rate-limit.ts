@@ -180,6 +180,11 @@ export const LIMITS = {
   /** A code allows 5 wrong guesses before it is spent; this bounds how fast new codes can be burned through. */
   shopperVerifyPerEmail: { limit: 10, windowMs: MINUTE },
   shopperOrderPerSession: { limit: 10, windowMs: MINUTE },
+  /**
+   * Public pay-link presses (`POST /p/:code`) per IP: each may open an intent and call the gateway. A shopper presses
+   * once or twice; mobile carriers share addresses (CGNAT), so keep it loose. No link code goes into the key.
+   */
+  payLinkPerIp: { limit: 30, windowMs: MINUTE },
   /** Heartbeats per device (one a minute is normal). */
   heartbeatPerDevice: { limit: 30, windowMs: MINUTE },
 } as const;

@@ -12,7 +12,11 @@ import { createProcurementModule } from "@wise-biz/module-procurement";
 import { createReportingModule } from "@wise-biz/module-reporting";
 import { createSalesModule } from "@wise-biz/module-sales";
 import { createSearchModule } from "@wise-biz/module-search";
-import { shortlinksModule } from "@wise-biz/module-shortlinks";
+import {
+  createPayLinkIssuer,
+  createShortlinks,
+  shortlinksModule,
+} from "@wise-biz/module-shortlinks";
 import { createStorefrontModule } from "@wise-biz/module-storefront";
 import { createSupportModule } from "@wise-biz/module-support";
 import { createSyncModule } from "@wise-biz/module-sync";
@@ -67,8 +71,15 @@ export function createModules(
     /** Traffic analytics per tenant (P2-07d); absent when Redis analytics is not wired. */
     analytics?: (tenantId: string) => AnalyticsStore;
   },
-  /** Online payment gateway (dev: the simulator and its sandbox routes); no gateway means intents are refused. */
-  payments: Pick<PaymentsDeps, "gateway" | "sandbox" | "hostedPage"> = { gateway: undefined },
+  /**
+   * Online payment gateway (dev: the simulator and its sandbox routes); no gateway means intents are refused.
+   * payLinkBaseUrl: public origin of `/p/:code`; absent turns pay links off (creating one is a 409, `/p/*` is 404).
+   */
+  payments: Pick<PaymentsDeps, "gateway" | "sandbox" | "hostedPage"> & {
+    payLinkBaseUrl?: string;
+  } = {
+    gateway: undefined,
+  },
 ): readonly WbModule[] {
   // Customers is built first: its terminal quick-create (a sync command) shares the module's key cache.
   // Orders is built before sync: its terminal commands (advance, complete, redeem) go through sync push.
@@ -77,7 +88,14 @@ export function createModules(
     refund: (tx, t, req) => paymentsModule.orderRefunds.refund(tx, t, req),
   };
   const ordersModule = createOrders({ ...ordersPorts, gatewayRefunds });
-  const paymentsModule = createPayments({ ...payments, orders: ordersModule.payments });
+  const { payLinkBaseUrl, ...gateway } = payments;
+  // Pay links: shortlinks stores the link in the payments command tx; its page opens intents through payments.links.
+  const payLinks = payLinkBaseUrl === undefined ? undefined : createPayLinkIssuer(payLinkBaseUrl);
+  const paymentsModule = createPayments({
+    ...gateway,
+    orders: ordersModule.payments,
+    ...(payLinks && { payLinks }),
+  });
   const customersModule = createCustomers({
     keyWrapper: envKeyWrapper(customers.kek),
     refs: { tenantCountry },
@@ -109,8 +127,10 @@ export function createModules(
       realtime,
     ),
     createSearchModule(),
-    // Public digital receipts (/r/:code); the sale-to-link consumer runs in apps/workers.
-    shortlinksModule,
+    // Public digital receipts (/r/:code) and pay links (/p/:code); the sale-to-link consumer runs in apps/workers.
+    payLinkBaseUrl === undefined
+      ? shortlinksModule
+      : createShortlinks({ pay: { payments: paymentsModule.links, baseUrl: payLinkBaseUrl } }),
     // The store's look: versioned themes and receipt templates (P1-13c).
     themingModule,
     // Suppliers, price lists and purchase orders; receiving posts stock through the inventory port (P2-03a).

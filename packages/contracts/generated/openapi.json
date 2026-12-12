@@ -16097,6 +16097,79 @@
         "tags": ["payments"]
       }
     },
+    "/v1/payments/links": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "amountMinor": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "orderId": {
+                    "format": "uuid",
+                    "type": "string"
+                  }
+                },
+                "required": ["orderId"],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "amountMinor": {
+                      "type": ["integer", "null"]
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "currency": {
+                      "type": "string"
+                    },
+                    "expiresAt": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "orderId": {
+                      "type": "string"
+                    },
+                    "url": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "orderId",
+                    "code",
+                    "url",
+                    "amountMinor",
+                    "currency",
+                    "expiresAt"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Pay link"
+          }
+        },
+        "summary": "Share a pay link for an order's balance or part of it; Idempotency-Key required",
+        "tags": ["payments"]
+      }
+    },
     "/v1/payments/reconciliation/days/{day}": {
       "get": {
         "parameters": [
@@ -16414,6 +16487,383 @@
           }
         },
         "summary": "Resolve an open reconciliation issue with a note; Idempotency-Key required",
+        "tags": ["payments"]
+      }
+    },
+    "/v1/payments/terminal/intents": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "amountMinor": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "currency": {
+                    "pattern": "^[A-Z]{3}$",
+                    "type": "string"
+                  },
+                  "id": {
+                    "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                    "type": "string"
+                  }
+                },
+                "required": ["id", "amountMinor", "currency"],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "amountMinor": {
+                      "type": "integer"
+                    },
+                    "capturedMinor": {
+                      "type": "integer"
+                    },
+                    "cardBrand": {
+                      "type": ["string", "null"]
+                    },
+                    "cardLast4": {
+                      "type": ["string", "null"]
+                    },
+                    "createdAt": {
+                      "type": "string"
+                    },
+                    "currency": {
+                      "type": "string"
+                    },
+                    "expiresAt": {
+                      "type": "string"
+                    },
+                    "failureCode": {
+                      "type": ["string", "null"]
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "method": {
+                      "enum": ["card_online", "qr"],
+                      "type": "string"
+                    },
+                    "orderId": {
+                      "type": ["string", "null"]
+                    },
+                    "qrPayload": {
+                      "type": ["string", "null"]
+                    },
+                    "redirectUrl": {
+                      "type": ["string", "null"]
+                    },
+                    "refundedMinor": {
+                      "type": "integer"
+                    },
+                    "state": {
+                      "enum": ["created", "pending", "succeeded", "failed", "canceled"],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "orderId",
+                    "state",
+                    "method",
+                    "amountMinor",
+                    "currency",
+                    "capturedMinor",
+                    "refundedMinor",
+                    "redirectUrl",
+                    "qrPayload",
+                    "cardBrand",
+                    "cardLast4",
+                    "failureCode",
+                    "expiresAt",
+                    "createdAt"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Replayed intent"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "amountMinor": {
+                      "type": "integer"
+                    },
+                    "capturedMinor": {
+                      "type": "integer"
+                    },
+                    "cardBrand": {
+                      "type": ["string", "null"]
+                    },
+                    "cardLast4": {
+                      "type": ["string", "null"]
+                    },
+                    "createdAt": {
+                      "type": "string"
+                    },
+                    "currency": {
+                      "type": "string"
+                    },
+                    "expiresAt": {
+                      "type": "string"
+                    },
+                    "failureCode": {
+                      "type": ["string", "null"]
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "method": {
+                      "enum": ["card_online", "qr"],
+                      "type": "string"
+                    },
+                    "orderId": {
+                      "type": ["string", "null"]
+                    },
+                    "qrPayload": {
+                      "type": ["string", "null"]
+                    },
+                    "redirectUrl": {
+                      "type": ["string", "null"]
+                    },
+                    "refundedMinor": {
+                      "type": "integer"
+                    },
+                    "state": {
+                      "enum": ["created", "pending", "succeeded", "failed", "canceled"],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "orderId",
+                    "state",
+                    "method",
+                    "amountMinor",
+                    "currency",
+                    "capturedMinor",
+                    "refundedMinor",
+                    "redirectUrl",
+                    "qrPayload",
+                    "cardBrand",
+                    "cardLast4",
+                    "failureCode",
+                    "expiresAt",
+                    "createdAt"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Intent"
+          }
+        },
+        "summary": "Open a QR payment for a POS tender under the terminal's own id (a retry with the same id replays)",
+        "tags": ["payments"]
+      }
+    },
+    "/v1/payments/terminal/intents/{id}": {
+      "get": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "amountMinor": {
+                      "type": "integer"
+                    },
+                    "capturedMinor": {
+                      "type": "integer"
+                    },
+                    "cardBrand": {
+                      "type": ["string", "null"]
+                    },
+                    "cardLast4": {
+                      "type": ["string", "null"]
+                    },
+                    "createdAt": {
+                      "type": "string"
+                    },
+                    "currency": {
+                      "type": "string"
+                    },
+                    "expiresAt": {
+                      "type": "string"
+                    },
+                    "failureCode": {
+                      "type": ["string", "null"]
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "method": {
+                      "enum": ["card_online", "qr"],
+                      "type": "string"
+                    },
+                    "orderId": {
+                      "type": ["string", "null"]
+                    },
+                    "qrPayload": {
+                      "type": ["string", "null"]
+                    },
+                    "redirectUrl": {
+                      "type": ["string", "null"]
+                    },
+                    "refundedMinor": {
+                      "type": "integer"
+                    },
+                    "state": {
+                      "enum": ["created", "pending", "succeeded", "failed", "canceled"],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "orderId",
+                    "state",
+                    "method",
+                    "amountMinor",
+                    "currency",
+                    "capturedMinor",
+                    "refundedMinor",
+                    "redirectUrl",
+                    "qrPayload",
+                    "cardBrand",
+                    "cardLast4",
+                    "failureCode",
+                    "expiresAt",
+                    "createdAt"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Intent"
+          }
+        },
+        "summary": "Poll the terminal's QR payment",
+        "tags": ["payments"]
+      }
+    },
+    "/v1/payments/terminal/intents/{id}/cancel": {
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "amountMinor": {
+                      "type": "integer"
+                    },
+                    "capturedMinor": {
+                      "type": "integer"
+                    },
+                    "cardBrand": {
+                      "type": ["string", "null"]
+                    },
+                    "cardLast4": {
+                      "type": ["string", "null"]
+                    },
+                    "createdAt": {
+                      "type": "string"
+                    },
+                    "currency": {
+                      "type": "string"
+                    },
+                    "expiresAt": {
+                      "type": "string"
+                    },
+                    "failureCode": {
+                      "type": ["string", "null"]
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "method": {
+                      "enum": ["card_online", "qr"],
+                      "type": "string"
+                    },
+                    "orderId": {
+                      "type": ["string", "null"]
+                    },
+                    "qrPayload": {
+                      "type": ["string", "null"]
+                    },
+                    "redirectUrl": {
+                      "type": ["string", "null"]
+                    },
+                    "refundedMinor": {
+                      "type": "integer"
+                    },
+                    "state": {
+                      "enum": ["created", "pending", "succeeded", "failed", "canceled"],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "orderId",
+                    "state",
+                    "method",
+                    "amountMinor",
+                    "currency",
+                    "capturedMinor",
+                    "refundedMinor",
+                    "redirectUrl",
+                    "qrPayload",
+                    "cardBrand",
+                    "cardLast4",
+                    "failureCode",
+                    "expiresAt",
+                    "createdAt"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Intent"
+          }
+        },
+        "summary": "Cancel the terminal's QR payment if still open; answers the current state (a capture that won stays)",
         "tags": ["payments"]
       }
     },
