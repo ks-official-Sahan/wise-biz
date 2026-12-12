@@ -14,6 +14,7 @@ import { salesPorts } from "./sales-ports.ts";
 
 import type { createCustomers } from "@wise-biz/module-customers";
 import type { createOrders } from "@wise-biz/module-orders";
+import type { GatewayTenderPort } from "@wise-biz/module-sales";
 import type { OnSyncMetric, SyncPorts } from "@wise-biz/module-sync";
 import type { ObjectStore } from "@wise-biz/storage";
 
@@ -31,31 +32,36 @@ export const createSyncPorts = (
   customers: CustomersTerminal,
   orders: OrdersTerminal,
   onMetric?: OnSyncMetric,
-): SyncPorts => ({
-  ...(onMetric === undefined ? {} : { onMetric }),
-  handlers: {
-    complete_sale: (tx, t, cmd) => completeSale(tx, salesPorts, t, cmd),
-    complete_return: (tx, t, cmd) => completeReturn(tx, salesPorts, t, cmd),
-    void_sale: (tx, t, cmd) => voidSale(tx, salesPorts, t, cmd),
-    open_shift: (tx, t, cmd) => openShift(tx, salesPorts, t, cmd),
-    close_shift: (tx, t, cmd) => closeShift(tx, salesPorts, t, cmd),
-    open_drawer: (tx, t, cmd) => openDrawer(tx, salesPorts, t, cmd),
-    cash_movement: (tx, t, cmd) => cashMovement(tx, salesPorts, t, cmd),
-    record_override: (tx, t, cmd) => recordOverride(tx, salesPorts, t, cmd),
-    create_customer: (tx, t, cmd) => customers.createFromTerminal(tx, t, cmd),
-    advance_order: (tx, t, cmd) => orders.advance(tx, t, cmd),
-    complete_order: (tx, t, cmd) => orders.complete(tx, t, cmd),
-    redeem_quote: (tx, t, cmd) => orders.redeemQuote(tx, t, cmd),
-  },
-  deviceKey: devicePublicKey,
-  quarantine: quarantineDevice,
-  // Stock changes are scoped by location and tenancy owns locations: one indexed query, in the caller's tenant tx.
-  branchLocations: async (tx, tenantId, branchId) => {
-    const r = await tx.query<{ id: string }>(
-      "select id from tenancy.locations where tenant_id = $1 and branch_id = $2 order by id",
-      [tenantId, branchId],
-    );
-    return r.rows.map((x) => x.id);
-  },
-  store,
-});
+  /** Payments' QR facet: sales claims terminal captures and refunds them on void or return (P2-08b-3). */
+  gateway?: GatewayTenderPort,
+): SyncPorts => {
+  const sales = gateway === undefined ? salesPorts : { ...salesPorts, gateway };
+  return {
+    ...(onMetric === undefined ? {} : { onMetric }),
+    handlers: {
+      complete_sale: (tx, t, cmd) => completeSale(tx, sales, t, cmd),
+      complete_return: (tx, t, cmd) => completeReturn(tx, sales, t, cmd),
+      void_sale: (tx, t, cmd) => voidSale(tx, sales, t, cmd),
+      open_shift: (tx, t, cmd) => openShift(tx, salesPorts, t, cmd),
+      close_shift: (tx, t, cmd) => closeShift(tx, salesPorts, t, cmd),
+      open_drawer: (tx, t, cmd) => openDrawer(tx, salesPorts, t, cmd),
+      cash_movement: (tx, t, cmd) => cashMovement(tx, salesPorts, t, cmd),
+      record_override: (tx, t, cmd) => recordOverride(tx, salesPorts, t, cmd),
+      create_customer: (tx, t, cmd) => customers.createFromTerminal(tx, t, cmd),
+      advance_order: (tx, t, cmd) => orders.advance(tx, t, cmd),
+      complete_order: (tx, t, cmd) => orders.complete(tx, t, cmd),
+      redeem_quote: (tx, t, cmd) => orders.redeemQuote(tx, t, cmd),
+    },
+    deviceKey: devicePublicKey,
+    quarantine: quarantineDevice,
+    // Stock changes are scoped by location and tenancy owns locations: one indexed query, in the caller's tenant tx.
+    branchLocations: async (tx, tenantId, branchId) => {
+      const r = await tx.query<{ id: string }>(
+        "select id from tenancy.locations where tenant_id = $1 and branch_id = $2 order by id",
+        [tenantId, branchId],
+      );
+      return r.rows.map((x) => x.id);
+    },
+    store,
+  };
+};

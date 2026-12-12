@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { generateKeyPair, sign } from "@wise-biz/crypto";
 import { createPool, migrate } from "@wise-biz/db";
 import { uuidv7 } from "@wise-biz/ids";
+import { saleTenders } from "@wise-biz/module-payments";
 import { applyBatch, commandHash } from "@wise-biz/module-sync";
 import { seedDemoTenant } from "@wise-biz/module-tenancy";
 import { createMemoryStore } from "@wise-biz/storage";
@@ -40,9 +41,17 @@ beforeAll(async () => {
   db = await testDatabase();
   await migrate(
     db.url("migrator"),
-    ["infra", "audit", "tenancy", "devices", "pricing", "inventory", "sales", "sync"].map(
-      (module) => ({ module, dir: join(modulesDir, module, "migrations") }),
-    ),
+    [
+      "infra",
+      "audit",
+      "tenancy",
+      "devices",
+      "pricing",
+      "inventory",
+      "sales",
+      "sync",
+      "payments",
+    ].map((module) => ({ module, dir: join(modulesDir, module, "migrations") })),
   );
   pool = createPool(db.url("app"));
   admin = createPool(db.url("admin"));
@@ -115,6 +124,8 @@ const deps = () => ({
       complete: () => Promise.reject(new Error("orders not wired")),
       redeemQuote: () => Promise.reject(new Error("orders not wired")),
     },
+    undefined,
+    saleTenders,
   ),
   pool,
   clock: { now: () => Date.now() },
@@ -218,6 +229,100 @@ describe("sync into sales", () => {
       "rejected",
       "replayed",
     ]);
+  });
+  it("a QR tender claims this terminal's capture, and a void queues its refund", async () => {
+    const shiftId = uuidv7();
+    const intentId = uuidv7();
+    const at = new Date();
+    await admin.query(
+      `insert into payments.intents (tenant_id, id, amount_minor, currency, method, provider, provider_ref, state,
+         captured_minor, captured_at, expires_at, created_by, created_at, updated_at, terminal_id)
+       values ($1, $2, 1100, 'LKR', 'qr', 'sandbox', $3, 'succeeded', 1100, $4, $4, $5, $4, $4, $6)`,
+      [T, intentId, `sb_${intentId}`, at, OWNER, deviceId],
+    );
+    const policyVersion = Number(
+      (
+        await admin.query<{ v: number }>(
+          "select permissions_version v from tenancy.tenants where tenant_id = $1",
+          [T],
+        )
+      ).rows[0]?.v,
+    );
+    const open = signed("open_shift", {
+      id: shiftId,
+      operatorId: CASHIER,
+      businessDate: TODAY,
+      openedAt: now(),
+      currency: "LKR",
+      openingFloatMinor: 0,
+    });
+    saleNo += 1;
+    const saleId = uuidv7();
+    const sale = signed("complete_sale", {
+      id: saleId,
+      shiftId,
+      operatorId: CASHIER,
+      saleNo,
+      currency: "LKR",
+      businessDate: TODAY,
+      completedAt: now(),
+      priceListId: LIST,
+      priceListVersion: 1,
+      engineVersion: "1.0.0",
+      policyVersion,
+      promotionIds: [],
+      lines: [
+        {
+          variantId: VARIANT,
+          name: "Tea",
+          sku: "TEA",
+          locationId: LOC,
+          qty: "2",
+          unitPriceMinor: 500,
+          priceSource: "list",
+          discountMinor: 0,
+          taxMinor: 100,
+          totalMinor: 1100,
+        },
+      ],
+      tenders: [{ id: uuidv7(), kind: "bank_transfer", amountMinor: 1100, gateway: { intentId } }],
+      subtotalMinor: 1000,
+      discountMinor: 0,
+      feeMinor: 0,
+      taxMinor: 100,
+      totalMinor: 1100,
+      cashRoundingMinor: 0,
+      payableMinor: 1100,
+    });
+    const voided = signed("void_sale", {
+      id: uuidv7(),
+      saleId,
+      shiftId,
+      operatorId: CASHIER,
+      occurredAt: now(),
+      reason: "Wrong item",
+    });
+    const close = signed("close_shift", {
+      id: shiftId,
+      operatorId: CASHIER,
+      closedAt: now(),
+      countedCashMinor: 0,
+      blindCount: false,
+    });
+    const r = await applyBatch(deps(), ref(), "req-12345678", [open, sale, voided, close]);
+    expect(r.stopped).toBeNull();
+    expect(r.acks.map((a) => a.status)).toEqual(["applied", "applied", "applied", "applied"]);
+    expect(r.acks[1]?.result).toMatchObject({ status: "completed", flags: [] });
+    const intent = await admin.query<{ sale_id: string | null }>(
+      "select sale_id from payments.intents where tenant_id = $1 and id = $2",
+      [T, intentId],
+    );
+    expect(intent.rows[0]?.sale_id).toBe(saleId);
+    const refunds = await admin.query<{ amount_minor: string; reason: string }>(
+      "select amount_minor::text, reason from payments.refunds where tenant_id = $1 and intent_id = $2",
+      [T, intentId],
+    );
+    expect(refunds.rows).toEqual([{ amount_minor: "1100", reason: "sale_voided" }]);
   });
   it("offline drill: a backlog from a day offline is applied once, in order; a clock running ahead is refused in words", async () => {
     const shiftId = uuidv7();

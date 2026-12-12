@@ -98,7 +98,13 @@ export function createModules(
     createSalesModule(),
     // Terminals push signed command batches here; each command goes to its owning module through syncPorts.
     createSyncModule(
-      createSyncPorts(store, customersModule, ordersModule.terminal, syncMetric),
+      createSyncPorts(
+        store,
+        customersModule,
+        ordersModule.terminal,
+        syncMetric,
+        paymentsModule.saleTenders,
+      ),
       {},
       realtime,
     ),
