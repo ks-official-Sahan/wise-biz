@@ -82,7 +82,8 @@ beforeAll(async () => {
     { module: "inventory", dir: dir("inventory") },
     { module: "sales", dir: join(import.meta.dirname, "..", "migrations") },
   ]);
-  pool = createPool(db.url("app"), { max: 40 });
+  // 100 concurrent sales queue for 40 connections; under a loaded CI box 5 s is not enough to wait.
+  pool = createPool(db.url("app"), { max: 40, connectionTimeoutMs: 30_000 });
   admin = createPool(db.url("admin"));
   drop = async () => {
     await pool.end();
@@ -676,7 +677,7 @@ describe("CompleteSale", () => {
         ).then(
           (r) => r.body.invoiceNo,
           (e: unknown) => {
-            expect((e as DomainError).code).toBe("PRICE_MISMATCH");
+            expect(e).toMatchObject({ code: "PRICE_MISMATCH" });
             return undefined;
           },
         );

@@ -308,6 +308,10 @@ describe("unclaimed captures", () => {
     const gate = new Promise<void>((r) => {
       release = r;
     });
+    let claimed!: () => void;
+    const locked = new Promise<void>((r) => {
+      claimed = r;
+    });
     // The sale's tx claims the intent and stays open while the job runs.
     const claim = w.inTx(async (tx) => {
       const ok = await claimSaleTender(tx, w.t, {
@@ -316,9 +320,12 @@ describe("unclaimed captures", () => {
         amountMinor: 1500,
         currency: "USD",
       });
+      claimed();
       await gate;
       return ok;
     });
+    // Start the job only once the claim holds the row, or the job can win the race outright.
+    await Promise.race([locked, claim]);
     const jobs = { pool: f.worker, gateway: w.gateway, ids, now: () => new Date() };
     const job$ = { done: false };
     const job = runUnclaimed(jobs).finally(() => (job$.done = true));
