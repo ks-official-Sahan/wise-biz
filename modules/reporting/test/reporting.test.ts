@@ -1250,6 +1250,8 @@ describe("report speed", () => {
         [tenantId],
       );
     });
+    // Autovacuum analyzes a bulk load like this in production; without stats the planner guesses 1 row and sorts.
+    await admin.query("analyze reporting.rollup_day");
     const times: number[] = [];
     for (let i = 0; i < 20; i++) {
       const t0 = performance.now();
