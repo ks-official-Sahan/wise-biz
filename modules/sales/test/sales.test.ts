@@ -579,6 +579,27 @@ describe("CompleteSale", () => {
       expect(await movements(old.id)).toEqual([{ batchId: expired, qty: -2, line: 0 }]);
     });
 
+    it("a backdated business date is flagged and never hides an expired batch", async () => {
+      const t = terminal();
+      const shiftId = await open(t);
+      const base = sale(t, shiftId, { businessDate: "2000-01-01" });
+      const variantId = base.lines[0]?.variantId ?? "";
+      const expired = await batch(variantId, "2010-01-01", 5);
+      const cmd = withLine(base, { batchId: expired });
+      expect((await tx((x) => completeSale(x, ports, t, cmd))).body.flags).toEqual([
+        "business_date_mismatch",
+        "expired_batch",
+      ]);
+    });
+
+    it("a sale after midnight in a shift still open from yesterday is not flagged", async () => {
+      const t = terminal();
+      const shiftId = await open(t);
+      const tomorrow = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+      const cmd = sale(t, shiftId, { businessDate: tomorrow });
+      expect((await tx((x) => completeSale(x, ports, t, cmd))).body.flags).toEqual([]);
+    });
+
     it("re-allocates FEFO when the batch is unknown; the rest goes to the no-batch balance", async () => {
       const t = terminal();
       const shiftId = await open(t);

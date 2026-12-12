@@ -243,6 +243,7 @@ export function useOperatorNames(t: string, me: string): ReadonlyMap<string, str
 const FLAGS: Readonly<Record<string, string>> = {
   price_mismatch: "Price differs from the list",
   stale_price: "Priced from an old list",
+  business_date_mismatch: "Sale date does not match its shift",
   override: "Manager override used",
   offline: "Sold offline",
   over_short: "Cash over or short",

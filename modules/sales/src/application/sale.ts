@@ -43,6 +43,7 @@ export interface Applied<B> {
 
 /** One sourceLine per stock movement: a sale line re-allocated over several batches gets line*1000 + k. */
 const LINE_STRIDE = 1000;
+const DAY_MS = 86_400_000;
 
 async function storedReceipt(tx: TxHandle, tenantId: string, saleId: string): Promise<SaleReceipt> {
   const r = await tx.query<{ invoice_no: string; status: "completed" | "voided"; flags: string[] }>(
@@ -182,6 +183,7 @@ async function planStock(
   ports: SalesPorts,
   t: TerminalContext,
   cmd: CompleteSale,
+  today: string,
 ): Promise<{ movements: StockMovement[]; lines: PlannedLine[]; flags: string[] }> {
   const wanted = cmd.lines.flatMap((l) => (l.batchId == null ? [] : [l.batchId]));
   const facts =
@@ -198,8 +200,7 @@ async function planStock(
       movements.push({ ...base, qty: `-${l.qty}`, sourceLine: i * LINE_STRIDE });
       lines.push({ batchId: null, unitCostMinor: null });
     } else if (known?.variantId === l.variantId) {
-      if (known.expiresOn !== null && known.expiresOn < cmd.businessDate)
-        flags.add("expired_batch");
+      if (known.expiresOn !== null && known.expiresOn < today) flags.add("expired_batch");
       movements.push({
         ...base,
         batchId: l.batchId,
@@ -214,7 +215,7 @@ async function planStock(
         locationId: l.locationId,
         variantId: l.variantId,
         qty: l.qty,
-        today: cmd.businessDate,
+        today,
       });
       let k = 0;
       for (const a of fefo.allocations) {
@@ -270,8 +271,14 @@ export async function completeSale(
   assertDocumentTime(t, completedAt, "completedAt", o);
 
   // FOR SHARE: CloseShift locks the row FOR UPDATE, so its cash count never misses a sale committing beside it.
-  const shift = await tx.query<{ terminal_id: string; status: string; currency: string }>(
-    "select terminal_id, status, currency from sales.shifts where tenant_id = $1 and id = $2 for share",
+  const shift = await tx.query<{
+    terminal_id: string;
+    status: string;
+    currency: string;
+    business_date: string;
+  }>(
+    `select terminal_id, status, currency, business_date::text from sales.shifts
+     where tenant_id = $1 and id = $2 for share`,
     [t.tenantId, cmd.shiftId],
   );
   const s = shift.rows[0];
@@ -299,7 +306,19 @@ export async function completeSale(
     ...(await operatorFlags(tx, ports.tenancy, t, cmd.operatorId, "sales:sell", cmd.policyVersion)),
     ...(await priceCheck(tx, ports, o.priceTolerance, t, cmd)),
   ]);
-  const stock = await planStock(tx, ports, t, cmd);
+  // The device's business date is its local day of completedAt, so a shift open past midnight sells on a later day.
+  // A date before the shift's, or more than a day off the UTC day of completedAt (any time zone), is flagged; the
+  // expiry check takes the latest of the three, so a backdated sale never hides an expired batch.
+  const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+  const earliest = day(completedAt.getTime() - DAY_MS);
+  if (
+    cmd.businessDate < s.business_date ||
+    cmd.businessDate < earliest ||
+    cmd.businessDate > day(completedAt.getTime() + DAY_MS)
+  )
+    flags.add("business_date_mismatch");
+  const today = [cmd.businessDate, s.business_date, earliest].sort().at(-1) ?? cmd.businessDate;
+  const stock = await planStock(tx, ports, t, cmd, today);
   for (const f of stock.flags) flags.add(f);
   // A QR tender counts once payments confirms this terminal captured exactly that amount. Otherwise the sale stands
   // (the shopper left with the goods) and is flagged; the capture surfaces as an unclaimed recon issue.
