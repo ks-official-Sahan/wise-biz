@@ -561,6 +561,19 @@ describe("storefront pay online", () => {
     expect(Number((await s.row(c.id)).amount_minor)).toBe(3000);
   });
 
+  it("never reuses a staff-opened intent: its return URL points at the console", async () => {
+    const s = shop();
+    const order = uuidv7();
+    const staff = appFor(f.pool, { gateway: s.gateway, orders: s.orders }, { tenantId: s.T });
+    const r = await post(staff, "/v1/payments/intents", { orderId: order, method: "card_online" });
+    expect(r.status).toBe(201);
+    const staffId = ((await r.json()) as Created).id;
+    expect(Number((await s.row(staffId)).amount_minor)).toBe(5000);
+    const a = await s.start(order);
+    expect(a.id).not.toBe(staffId);
+    expect((await s.row(a.id)).created_by).toBe(SYSTEM_ACTOR);
+  });
+
   it("refuses closed or settled orders, unknown orders, and gateways that cannot take the currency", async () => {
     const s = shop();
     s.orders.due = { currency: "USD", dueMinor: 0, open: true };

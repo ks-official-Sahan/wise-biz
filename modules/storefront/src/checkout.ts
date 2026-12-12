@@ -295,5 +295,6 @@ export function returnUrlFor(rawHost: string, orderId: string): string | undefin
   if (m === null) return undefined;
   const name = m[1] ?? "";
   const local = name === "localhost" || name === "127.0.0.1" || name.endsWith(".localhost");
-  return `${local ? "http" : "https"}://${name}${m[2] ?? ""}/o/${orderId}`;
+  // Only a local dev store keeps its port; a public store is always on https's default port.
+  return local ? `http://${name}${m[2] ?? ""}/o/${orderId}` : `https://${name}/o/${orderId}`;
 }

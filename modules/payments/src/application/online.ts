@@ -56,9 +56,10 @@ export async function openOrderIntent(
   const live = await tx.query<{ id: string }>(
     `select id from payments.intents
       where tenant_id = $1 and order_id = $2 and method = 'card_online' and state in ('created', 'pending')
-        and amount_minor = $3 and currency = $4 and expires_at > $5
+        and amount_minor = $3 and currency = $4 and expires_at > $5 and created_by = $6
       order by id desc limit 1`,
-    [t.tenantId, orderId, due.dueMinor, due.currency, t.now],
+    // Only reuse a shopper intent: a staff-opened one carries the staff return URL.
+    [t.tenantId, orderId, due.dueMinor, due.currency, t.now, SYSTEM_ACTOR],
   );
   if (live.rows[0] !== undefined) return live.rows[0].id;
 

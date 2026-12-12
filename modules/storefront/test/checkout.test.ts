@@ -323,6 +323,7 @@ describe("pay online", () => {
       `http://demo.shop.localhost:3003/o/${o}`,
     );
     expect(returnUrlFor("shop.example.com.", o)).toBe(`https://shop.example.com/o/${o}`);
+    expect(returnUrlFor("shop.example.com:8443", o)).toBe(`https://shop.example.com/o/${o}`);
     expect(returnUrlFor("evil.com/x", o)).toBeUndefined();
     expect(returnUrlFor("a@evil.com", o)).toBeUndefined();
     expect(returnUrlFor("", o)).toBeUndefined();
