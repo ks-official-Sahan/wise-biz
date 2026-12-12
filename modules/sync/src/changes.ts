@@ -163,6 +163,27 @@ export function changesOf(payload: unknown): { tenantId: string; rows: ChangeRow
           ),
         ];
       }
+      case "theming.font.changed": {
+        // Only id and version ride: the till fetches the file signed, so the storage key never leaves the server.
+        const x = z
+          .object({
+            fontId: z.string(),
+            version: z.number().int().min(1),
+            key: z.string().nullable(),
+          })
+          .parse(d);
+        return [
+          x.key === null
+            ? remove("theme", "font", "tenant", x.version)
+            : upsert(
+                "theme",
+                "font",
+                "tenant",
+                { fontId: x.fontId, version: x.version },
+                x.version,
+              ),
+        ];
+      }
       case "theming.logo.changed": {
         // Only the receipt raster rides to tills (rides in the theme dataset: no new scope). The device re-checks its size.
         const x = z
@@ -310,6 +331,7 @@ const EVENTS = [
   "theming.theme.published@v1",
   "theming.receipt_template.changed@v1",
   "theming.logo.changed@v1",
+  "theming.font.changed@v1",
 ] as const;
 
 /**

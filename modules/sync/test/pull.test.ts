@@ -346,6 +346,29 @@ describe("changesOf", () => {
         }),
       ).rows[0],
     ).toMatchObject({ entity: "receipt_logo", op: "delete", version: 3, payload: null });
+    // The body font: only its id and version ride; the till fetches the file signed and never sees the key.
+    expect(
+      changesOf(
+        event("theming.font.changed", {
+          fontId: "f1",
+          version: 2,
+          key: "tenants/t/font/a.ttf",
+        }),
+      ).rows,
+    ).toEqual([
+      {
+        dataset: "theme",
+        scopeKey: "all",
+        entity: "font",
+        entityId: "tenant",
+        op: "upsert",
+        version: 2,
+        payload: { fontId: "f1", version: 2 },
+      },
+    ]);
+    expect(
+      changesOf(event("theming.font.changed", { fontId: "f1", version: 3, key: null })).rows[0],
+    ).toMatchObject({ entity: "font", op: "delete", version: 3, payload: null });
     expect(changesOf(event("identity.user.created", {})).rows).toEqual([]);
     expect(() => changesOf(event("catalog.variant.upserted", {}))).toThrow("lacks");
     expect(() => changesOf({ nope: true })).toThrow();
