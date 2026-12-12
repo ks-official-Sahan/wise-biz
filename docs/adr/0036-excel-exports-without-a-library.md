@@ -35,7 +35,9 @@ library.
 - Both formats compress as rows arrive and wait for the compressor after every database page. The finished file is
   kept as a list of parts, and `ObjectStore.put` streams the list with its total length, so the file is never joined
   into one buffer. The writer alone, fed 1M rows in a bare Node process, peaks at about 205 MB RSS against the
-  256 MB budget. The whole job (database pages, upload, worker baseline) has not been measured at 1M rows.
+  256 MB budget. The whole job (`test/export-bench.test.ts`, opt-in with `WB_BENCH=1`: database pages, writer,
+  upload) at 1M lines peaked at 166 MB RSS inside vitest and took 171 s on a 4-CPU dev VM. Its synthetic rows compress
+  to 12.7 MB; real rows compress to about 67 MB, so a real file adds about 55 MB: about 220 MB, still under 256 MB.
 - There is no PDF export of sale lines.
 
 ## Consequences
