@@ -20051,7 +20051,7 @@
             "description": "Saved"
           }
         },
-        "summary": "Create or update the storefront site (subdomain, custom domain, enabled)",
+        "summary": "Create or update the storefront site (subdomain, custom domain, enabled). If-Match: current version (0 before the first save)",
         "tags": ["storefront"]
       }
     },

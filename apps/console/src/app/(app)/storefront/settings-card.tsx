@@ -9,6 +9,8 @@ import { useBranches, useLocations } from "@/lib/queries.ts";
 import {
   formFromSite,
   fieldErrors,
+  isStale,
+  reloadSite,
   saveSite,
   storefrontKeys,
   toPutSite,
@@ -22,7 +24,16 @@ import type { PutSite, SiteDto, StoreForm } from "@/lib/storefront.ts";
  * Store address, open switch and pickup place. Remounted (by key) when the saved version changes, so the form always
  * starts from what the server holds. Pickup is the branch and location web orders are collected from.
  */
-export function SettingsCard({ t, site }: { readonly t: string; readonly site: SiteDto | null }) {
+export function SettingsCard({
+  t,
+  site,
+  onStale,
+}: {
+  readonly t: string;
+  readonly site: SiteDto | null;
+  /** Someone saved first: the store was reloaded; the argument is the version now held. */
+  readonly onStale: (version: number) => void;
+}) {
   const qc = useQueryClient();
   const [form, setForm] = useState<StoreForm>(() => formFromSite(site));
   const [errors, setErrors] = useState<ReadonlyMap<string, string>>(new Map());
@@ -31,8 +42,12 @@ export function SettingsCard({ t, site }: { readonly t: string; readonly site: S
   const save = useCommand<PutSite>(async (body, key) => {
     setErrors(new Map());
     try {
-      qc.setQueryData(storefrontKeys.site(t), await saveSite(body, key));
+      qc.setQueryData(storefrontKeys.site(t), await saveSite(body, site?.version ?? 0, key));
     } catch (err) {
+      if (isStale(err)) {
+        onStale(await reloadSite(qc, t));
+        return;
+      }
       setErrors(fieldErrors(err));
       throw err;
     }

@@ -5,6 +5,8 @@ import { useQuery } from "@tanstack/react-query";
 import { ApiError, api, isNotFound } from "./api.ts";
 import { delta } from "./reports.ts";
 
+import type { QueryClient } from "@tanstack/react-query";
+
 // ---- shapes (mirror modules/storefront/src/schemas.ts and analytics.ts) ----
 
 export interface DnsRecord {
@@ -104,8 +106,17 @@ export const useStorefrontAnalytics = (t: string, range: Range) =>
     staleTime: 30_000,
   });
 
-export const saveSite = (body: PutSite, idempotencyKey: string) =>
-  api<SiteDto>("PUT", "/v1/storefront/site", { body, idempotencyKey });
+/** Version is the one the form was loaded from (0 before the first save); a stale one answers 412. */
+export const saveSite = (body: PutSite, version: number, idempotencyKey: string) =>
+  api<SiteDto>("PUT", "/v1/storefront/site", { body, idempotencyKey, ifMatch: version });
+
+/** Someone saved the store first (412): reload it and return the version now held, for the page's notice. */
+export async function reloadSite(qc: QueryClient, t: string): Promise<number> {
+  await qc.invalidateQueries({ queryKey: storefrontKeys.site(t) });
+  return qc.getQueryData<SiteDto | null>(storefrontKeys.site(t))?.version ?? 0;
+}
+
+export const isStale = (err: unknown): boolean => err instanceof ApiError && err.status === 412;
 
 export const verifyDomain = (idempotencyKey: string) =>
   api<SiteDto>("POST", "/v1/storefront/site/domain/verify", { body: {}, idempotencyKey });

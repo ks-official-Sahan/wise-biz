@@ -37,7 +37,7 @@ describe("site settings", () => {
     expect(res.status).toBe(404);
   });
 
-  it("PUT upserts, writes audit + outbox in the same tx, bumps version", async () => {
+  it("PUT upserts under If-Match (missing 422, stale 412), writes audit + outbox in the same tx, bumps version", async () => {
     const app = appFor(fx.pool, { tenantId: A, role: "owner" });
     const first = await putSite(app, { subdomain: " Acme ", enabled: false, customDomain: null });
     expect(first.status).toBe(200);
@@ -47,8 +47,16 @@ describe("site settings", () => {
       version: 1,
       verifyToken: null,
     });
-    const second = await putSite(app, { subdomain: "acme", enabled: true, customDomain: null });
+    const open = { subdomain: "acme", enabled: true, customDomain: null };
+    expect((await putSite(app, open, null)).status).toBe(422); // no If-Match
+    expect((await putSite(app, open, 0)).status).toBe(412); // a second "first save" loses
+    const second = await putSite(app, open, 1);
     expect(await second.json()).toMatchObject({ enabled: true, version: 2 });
+    expect((await putSite(app, { ...open, enabled: false }, 1)).status).toBe(412); // stale tab
+    expect((await (await app.request("/v1/storefront/site")).json()) as object).toMatchObject({
+      enabled: true,
+      version: 2,
+    });
     const got = await app.request("/v1/storefront/site");
     expect(got.status).toBe(200);
 

@@ -1,8 +1,9 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
 
-import { Badge, ErrorState, Row, SkeletonRows, Stack } from "@/components/ui.tsx";
+import { Alert, Badge, ErrorState, Row, SkeletonRows, Stack } from "@/components/ui.tsx";
 import { storeStatus, storeUrl, useSite } from "@/lib/storefront.ts";
 import { useTenant } from "@/lib/tenant.tsx";
 
@@ -19,6 +20,8 @@ export default function StorefrontPage() {
   const data = site.data ?? null;
   const url = data === null ? "" : storeUrl(data);
   const status = storeStatus(data);
+  // Version reloaded after a 412. The notice stays until the next save moves the version on.
+  const [staleAt, setStaleAt] = useState<number | null>(null);
 
   return (
     <Stack>
@@ -46,8 +49,24 @@ export default function StorefrontPage() {
         />
       ) : (
         <>
-          <SettingsCard key={String(data?.version ?? "new")} t={t} site={data} />
-          <DomainCard key={`d-${String(data?.version ?? "new")}`} t={t} site={data} />
+          {staleAt !== null && staleAt === (data?.version ?? 0) ? (
+            <Alert tone="info">
+              Someone else saved the store while you were editing. The form now shows their version.
+              Make your change again.
+            </Alert>
+          ) : null}
+          <SettingsCard
+            key={String(data?.version ?? "new")}
+            t={t}
+            site={data}
+            onStale={setStaleAt}
+          />
+          <DomainCard
+            key={`d-${String(data?.version ?? "new")}`}
+            t={t}
+            site={data}
+            onStale={setStaleAt}
+          />
           <TrafficCard t={t} />
         </>
       )}

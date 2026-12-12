@@ -118,9 +118,24 @@ export function appFor(
   return app;
 }
 
-export const putSite = (app: OpenAPIHono<AppEnv>, body: unknown) =>
-  app.request("/v1/storefront/site", {
+/** PUT the site with If-Match: `version` when given (null sends none), else the current one (0 before the first save). */
+export async function putSite(
+  app: OpenAPIHono<AppEnv>,
+  body: unknown,
+  version?: number | null,
+): Promise<Response> {
+  let v = version;
+  if (v === undefined) {
+    const got = await app.request("/v1/storefront/site");
+    v = got.status === 200 ? ((await got.json()) as { version: number }).version : 0;
+  }
+  return app.request("/v1/storefront/site", {
     method: "PUT",
-    headers: { "content-type": "application/json", "idempotency-key": `k-${uuidv7()}` },
+    headers: {
+      "content-type": "application/json",
+      "idempotency-key": `k-${uuidv7()}`,
+      ...(v === null ? {} : { "if-match": String(v) }),
+    },
     body: JSON.stringify(body),
   });
+}

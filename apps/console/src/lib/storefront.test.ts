@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError } from "./api.ts";
 import {
@@ -9,6 +9,7 @@ import {
   formFromSite,
   isDnsPending,
   problemDetail,
+  saveSite,
   storeStatus,
   storeUrl,
   toPutSite,
@@ -153,5 +154,30 @@ describe("problem details", () => {
     });
     expect(fieldErrors(err).get("subdomain")).toBe("reserved name");
     expect(fieldErrors(new Error("x")).size).toBe(0);
+  });
+});
+
+describe("saveSite", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("sends the loaded version as If-Match and a 412 throws a stale ApiError", async () => {
+    const fetch = vi.fn(() =>
+      Promise.resolve(
+        new Response(JSON.stringify({ code: "PRECONDITION_FAILED" }), {
+          status: 412,
+          headers: { "content-type": "application/problem+json" },
+        }),
+      ),
+    );
+    vi.stubGlobal("fetch", fetch);
+    const err: unknown = await saveSite(toPutSite(formFromSite(site)), 3, "key-1").catch(
+      (e: unknown) => e,
+    );
+    expect(err).toBeInstanceOf(ApiError);
+    expect((err as ApiError).status).toBe(412);
+    const init = (fetch.mock.calls[0] as unknown as [string, RequestInit])[1];
+    expect(init.headers).toMatchObject({ "if-match": '"3"', "idempotency-key": "key-1" });
   });
 });

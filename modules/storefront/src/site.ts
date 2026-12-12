@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 
 import { DomainError } from "@wise-biz/errors";
+import { stale } from "@wise-biz/module-kit";
 
 import { STOREFRONT_SITE_TOPIC, StorefrontSiteUpdatedV1 } from "./events.ts";
 
@@ -93,50 +94,58 @@ const CONFLICTS: Record<string, string> = {
 };
 
 /**
- * Upsert the tenant's site. A new or changed custom domain starts unverified with a fresh TXT token; clearing it drops
- * the token. Taken subdomain/domain = 409.
+ * Save the tenant's site if `ifMatch` is its current version (0 = no site yet; stale = 412). A new or changed custom
+ * domain starts unverified with a fresh TXT token; clearing it drops the token. Taken subdomain/domain = 409.
  */
 export async function putSiteCommand(
   tx: TxHandle,
   body: PutSite,
   ctx: CommandContext,
   baseDomain: string,
+  ifMatch: number,
 ): Promise<CommandResult> {
   const tenantId = ctx.tenant.tenantId;
   const token = body.customDomain === null ? null : randomBytes(16).toString("hex");
   // Omitted pickup keeps the stored pair (older clients send no pickup); null clears it.
   const setPickup = body.pickupBranchId !== undefined;
+  const pickup = [body.pickupBranchId ?? null, body.pickupLocationId ?? null];
   let row: SiteRow | undefined;
   try {
-    const r = await tx.query<SiteRow>(
-      `insert into storefront.sites (tenant_id, subdomain, custom_domain, verify_token, enabled,
-                                     pickup_branch_id, pickup_location_id)
-       values ($1, $2, $3, $4, $5, $8, $9)
-       on conflict (tenant_id) do update set
-         subdomain = excluded.subdomain,
-         enabled = excluded.enabled,
-         custom_domain = excluded.custom_domain,
-         domain_verified_at = case when sites.custom_domain is not distinct from excluded.custom_domain
-                                   then sites.domain_verified_at end,
-         verify_token = case when sites.custom_domain is not distinct from excluded.custom_domain
-                             then sites.verify_token else excluded.verify_token end,
-         pickup_branch_id = case when $7 then excluded.pickup_branch_id else sites.pickup_branch_id end,
-         pickup_location_id = case when $7 then excluded.pickup_location_id else sites.pickup_location_id end,
-         version = sites.version + 1,
-         updated_at = $6
-       returning ${COLUMNS}`,
-      [
-        tenantId,
-        body.subdomain,
-        body.customDomain,
-        token,
-        body.enabled,
-        ctx.now,
-        setPickup,
-        body.pickupBranchId ?? null,
-        body.pickupLocationId ?? null,
-      ],
-    );
+    const r =
+      ifMatch === 0
+        ? await tx.query<SiteRow>(
+            `insert into storefront.sites (tenant_id, subdomain, custom_domain, verify_token, enabled,
+                                           pickup_branch_id, pickup_location_id)
+             values ($1, $2, $3, $4, $5, $6, $7)
+             on conflict (tenant_id) do nothing
+             returning ${COLUMNS}`,
+            [tenantId, body.subdomain, body.customDomain, token, body.enabled, ...pickup],
+          )
+        : await tx.query<SiteRow>(
+            `update storefront.sites set
+               subdomain = $2,
+               enabled = $5,
+               custom_domain = $3,
+               domain_verified_at = case when custom_domain is not distinct from $3 then domain_verified_at end,
+               verify_token = case when custom_domain is not distinct from $3 then verify_token else $4 end,
+               pickup_branch_id = case when $7 then $8 else pickup_branch_id end,
+               pickup_location_id = case when $7 then $9 else pickup_location_id end,
+               version = version + 1,
+               updated_at = $6
+             where tenant_id = $1 and version = $10
+             returning ${COLUMNS}`,
+            [
+              tenantId,
+              body.subdomain,
+              body.customDomain,
+              token,
+              body.enabled,
+              ctx.now,
+              setPickup,
+              ...pickup,
+              ifMatch,
+            ],
+          );
     row = r.rows[0];
   } catch (e) {
     const { code, constraint } = e as { code?: string; constraint?: string };
@@ -144,7 +153,7 @@ export async function putSiteCommand(
     if (code === "23505" && msg !== undefined) throw new DomainError("CONFLICT", msg);
     throw e;
   }
-  if (row === undefined) throw new Error("storefront.sites upsert returned no row");
+  if (row === undefined) throw stale();
   const dto = toDto(row);
   return {
     status: 200,

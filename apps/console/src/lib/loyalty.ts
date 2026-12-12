@@ -3,11 +3,10 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { isCurrency } from "@wise-biz/money";
 
-import { ApiError, api } from "./api.ts";
+import { api } from "./api.ts";
 import { formatPrice, parsePrice, priceText } from "./pricing.ts";
 import { STALE } from "./queries.ts";
 
-import type { Problem } from "./api.ts";
 import type { Built } from "./procurement.ts";
 
 // ---- shapes (mirror packages/contracts/src/loyalty/http.ts and modules/loyalty/src/schemas.ts) ----
@@ -160,40 +159,14 @@ export const useFlagged = (t: string) =>
     staleTime: STALE.live,
   });
 
-/**
- * Mutations that need an If-Match header (settings, reward edits). lib/api.ts has no header option, so this is the one
- * place that sends one. Same error shape as api(): a non-2xx answer throws ApiError with the problem body.
- */
-export async function mutateWithVersion<T>(
+/** Mutations that need an If-Match header (settings, reward edits). A stale version answers 412. */
+export const mutateWithVersion = <T>(
   method: "PUT" | "PATCH",
   path: `/v1/${string}`,
   version: number,
   body: unknown,
   idempotencyKey: string,
-): Promise<T> {
-  const res = await fetch(path, {
-    method,
-    headers: {
-      accept: "application/json",
-      "content-type": "application/json",
-      "idempotency-key": idempotencyKey,
-      "if-match": `"${String(version)}"`,
-    },
-    credentials: "same-origin",
-    body: JSON.stringify(body),
-  });
-  const data: unknown = (res.headers.get("content-type") ?? "").includes("json")
-    ? await res.json()
-    : undefined;
-  if (!res.ok) {
-    const problem: Problem =
-      typeof data === "object" && data !== null
-        ? { status: res.status, ...data }
-        : { status: res.status };
-    throw new ApiError(problem);
-  }
-  return data as T;
-}
+): Promise<T> => api<T>(method, path, { body, idempotencyKey, ifMatch: version });
 
 // ---- words and numbers (pure) ----
 

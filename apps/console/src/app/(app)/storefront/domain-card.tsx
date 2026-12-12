@@ -11,6 +11,8 @@ import {
   formFromSite,
   isDnsPending,
   problemDetail,
+  isStale,
+  reloadSite,
   saveSite,
   storefrontKeys,
   toPutSite,
@@ -22,7 +24,16 @@ import s from "./storefront.module.css";
 import type { PutSite, SiteDto } from "@/lib/storefront.ts";
 
 /** Custom domain: the name, the DNS records to publish, and a check. Remounted by key when the saved version changes. */
-export function DomainCard({ t, site }: { readonly t: string; readonly site: SiteDto | null }) {
+export function DomainCard({
+  t,
+  site,
+  onStale,
+}: {
+  readonly t: string;
+  readonly site: SiteDto | null;
+  /** Someone saved first: the store was reloaded; the argument is the version now held. */
+  readonly onStale: (version: number) => void;
+}) {
   const qc = useQueryClient();
   const [domain, setDomain] = useState(site?.customDomain ?? "");
   const [error, setError] = useState<string | undefined>(undefined);
@@ -31,8 +42,12 @@ export function DomainCard({ t, site }: { readonly t: string; readonly site: Sit
   const save = useCommand<PutSite>(async (body, key) => {
     setError(undefined);
     try {
-      qc.setQueryData(storefrontKeys.site(t), await saveSite(body, key));
+      qc.setQueryData(storefrontKeys.site(t), await saveSite(body, site?.version ?? 0, key));
     } catch (err) {
+      if (isStale(err)) {
+        onStale(await reloadSite(qc, t));
+        return;
+      }
       setError(fieldErrors(err).get("customDomain"));
       throw err;
     }

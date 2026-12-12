@@ -44,6 +44,8 @@ export interface RequestOptions {
   readonly signal?: AbortSignal | undefined;
   /** Mutations: reuse the same key on retry so the API replays instead of applying twice. */
   readonly idempotencyKey?: string | undefined;
+  /** Optimistic concurrency: the row version the edit was made against (0 = never saved). A stale one answers 412. */
+  readonly ifMatch?: number | undefined;
 }
 
 /**
@@ -58,6 +60,7 @@ export async function api<T>(
   const headers: Record<string, string> = { accept: "application/json" };
   if (opts.body !== undefined) headers["content-type"] = "application/json";
   if (method !== "GET") headers["idempotency-key"] = opts.idempotencyKey ?? uuidv7();
+  if (opts.ifMatch !== undefined) headers["if-match"] = `"${String(opts.ifMatch)}"`;
   const res = await fetch(path, {
     method,
     headers,

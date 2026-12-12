@@ -1,7 +1,7 @@
 import { createRoute, z } from "@hono/zod-openapi";
 import { withTenantTx } from "@wise-biz/db";
 import { DomainError } from "@wise-biz/errors";
-import { authorize, requireTenant, runCommand } from "@wise-biz/module-kit";
+import { authorize, parseIfMatch, requireTenant, runCommand } from "@wise-biz/module-kit";
 
 import { mountAnalyticsRoutes } from "./analytics.ts";
 import { checkoutReady, mountCheckoutRoutes } from "./checkout.ts";
@@ -64,7 +64,8 @@ const putSiteRoute = createRoute({
   method: "put",
   path: "/v1/storefront/site",
   tags: ["storefront"],
-  summary: "Create or update the storefront site (subdomain, custom domain, enabled)",
+  summary:
+    "Create or update the storefront site (subdomain, custom domain, enabled). If-Match: current version (0 before the first save)",
   middleware: [needs("storefront:write")] as const,
   request: {
     body: { required: true, content: { "application/json": { schema: PutSiteSchema } } },
@@ -141,10 +142,12 @@ export function mountStorefrontRoutes(
   });
 
   app.openapi(putSiteRoute, async (c) => {
+    const ifMatch = c.req.header("if-match");
     const res = await runCommand(c, deps, {
       permission: "storefront:write",
       input: PutSiteSchema,
-      handler: (tx, body, ctx) => putSiteCommand(tx, body, ctx, opts.baseDomain),
+      handler: (tx, body, ctx) =>
+        putSiteCommand(tx, body, ctx, opts.baseDomain, parseIfMatch(ifMatch)),
     });
     return res as never;
   });
