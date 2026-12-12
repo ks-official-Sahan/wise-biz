@@ -35,6 +35,13 @@ export { completeReturn } from "./application/return.ts";
 export type { ReturnReceipt } from "./application/return.ts";
 export { cashMovement, openDrawer } from "./application/cash.ts";
 export type { CashReceipt } from "./application/cash.ts";
+export {
+  priceOverrideEvidence,
+  returnWithoutReceiptEvidence,
+  shiftEvidence,
+  voidEvidence,
+} from "./application/evidence.ts";
+export type { EvidenceItem, EvidenceQuery } from "./application/evidence.ts";
 export { DEFAULT_OPTIONS } from "./ports.ts";
 export type {
   BatchFacts,
