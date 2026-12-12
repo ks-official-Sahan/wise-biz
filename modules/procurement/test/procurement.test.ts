@@ -269,6 +269,11 @@ describe("suppliers and price lists", () => {
 
     const list = await call(app, "GET", `/suppliers/${s.id}/prices?limit=10`);
     expect(list.body.items).toHaveLength(1);
+    await call(app, "PUT", `/suppliers/${s.id}/prices`, {
+      items: [{ ...item, variantId: VARIANT_B }],
+    });
+    const one = await call(app, "GET", `/suppliers/${s.id}/prices?variantId=${VARIANT_A}`);
+    expect(one.body.items.map((p: { variantId: string }) => p.variantId)).toEqual([VARIANT_A]);
     expect((await call(app, "GET", `/suppliers/${uuidv7()}/prices`)).status).toBe(404);
   });
 });

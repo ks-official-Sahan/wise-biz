@@ -161,9 +161,13 @@ export async function listPrices(
   await getSupplier(tx, tenantId, supplierId);
   const params: unknown[] = [tenantId, supplierId];
   let after = "";
+  if (q.variantId !== undefined) {
+    params.push(q.variantId);
+    after = ` and variant_id = $${String(params.length)}`;
+  }
   if (q.after !== undefined) {
     params.push(decodeCursor(q.after));
-    after = ` and id > $${String(params.length)}`;
+    after += ` and id > $${String(params.length)}`;
   }
   params.push(q.limit + 1);
   const r = await tx.query<PriceRow>(

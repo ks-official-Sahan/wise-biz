@@ -60,7 +60,8 @@ export const UpsertPricesSchema = z
   )
   .meta({ id: "UpsertSupplierPrices" });
 
-export const PriceListQuery = z.object(page);
+/** `variantId` narrows to one variant's price versions (a PO line's cost); the version unique index serves it. */
+export const PriceListQuery = z.object({ ...page, variantId: uuid.optional() });
 
 // --- Purchase orders ---
 
