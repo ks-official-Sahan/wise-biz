@@ -202,6 +202,9 @@ export function createIdentity(opts: CreateIdentityOptions): IdentityPort {
         issuer: ISSUER,
         // Model name for the plugin table; mapped to identity.two_factors in the drizzle adapter above.
         twoFactorTable: "two_factors",
+        // Per account, across challenges and factors: a new sign-in must not buy a new budget of OTP guesses. Pinned
+        // (these are the 1.7.12 defaults) so a library upgrade cannot loosen it silently.
+        accountLockout: { enabled: true, maxFailedAttempts: 10, durationSeconds: 15 * 60 },
         // skipVerificationOnEnable stays false: enabling is confirmed by an emailed code from the signed-in session, so
         // a typo in the account email cannot lock the user out.
         otpOptions: {

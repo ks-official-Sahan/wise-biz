@@ -67,7 +67,7 @@ export const verifications = identitySchema.table("verifications", {
 
 // One email-OTP factor per user, created by /two-factor/enable. secret and backupCodes are the plugin's encrypted
 // values (never logged). verified, failedVerificationCount and lockedUntil are read and written by the plugin
-// (account lockout); their columns are NOT in 0002 yet: see modules/identity/MIGRATION_NEEDED.md.
+// (account lockout: 10 consecutive failures across challenges lock sign-in for 15 minutes; columns from 0002).
 export const twoFactors = identitySchema.table("two_factors", {
   id: id(),
   userId: uuid("user_id")

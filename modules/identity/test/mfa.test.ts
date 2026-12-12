@@ -205,6 +205,34 @@ describe("email OTP second factor", () => {
 });
 
 describe("OTP attempts and storage", () => {
+  it("ten wrong codes across new challenges lock the account, right code included (per-user cap)", async () => {
+    const email = "mfa-account-lock@example.com";
+    await enrol(email);
+    const challenge = async () => {
+      const jar = new CookieJar();
+      await call(h.identity, "POST", "/sign-in/email", {
+        body: { email, password: PASSWORD },
+        jar,
+      });
+      const code = await nextOtp(h.mailer, email, await sendOtp(jar));
+      return { jar, code };
+    };
+    // Each challenge allows 5 tries; a fresh sign-in must not buy a fresh budget for the account.
+    for (let round = 0; round < 2; round++) {
+      const { jar, code } = await challenge();
+      const wrong = code === "000000" ? "111111" : "000000";
+      for (let i = 0; i < 5; i++)
+        expect(
+          (await call(h.identity, "POST", "/two-factor/verify-otp", { body: { code: wrong }, jar }))
+            .status,
+        ).toBe(401);
+    }
+    const { jar, code } = await challenge();
+    const res = await call(h.identity, "POST", "/two-factor/verify-otp", { body: { code }, jar });
+    expect(res.status).toBe(429);
+    expect(jar.has(SESSION_COOKIE_NAME)).toBe(false);
+  });
+
   const EMAIL = "mfa-lock@example.com";
 
   it("five wrong codes lock the challenge: no further attempt, right code included, signs in", async () => {
