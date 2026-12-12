@@ -228,12 +228,12 @@ Started 2026-11-08 at the owner's instruction, before the P1-16 gate passed (the
 - [ ] (P1-05) Re-price compares `payableMinor` only; extend `QuoteResult` and compare subtotal, discount, fee, tax and rounding — owner: P1-08
 - [ ] (P1-05) `businessDate` is not checked against the shift's business date; expired-batch flag uses the device date — owner: P1-08
 - [ ] (P1-05) `payment_intents` and the payments module with the gateway adapters — owner: P1-10
-- [ ] (P1-05) Coupon use counter on sale completion (pricing contract) — owner: P1-08
+- [x] (P1-05) Coupon use counter on sale completion (pricing contract) — owner: P1-08 — done 2026-12-13 (7db354a): event consumer `pricing.coupon-uses` on `sales.sale.completed` instead of a sync contract, so the offline sale never waits; past the cap the sale stands and a warning is logged. Voids and returns do not give uses back.
 - [ ] (P1-04) Run the 10M-row inventory perf test on a CI runner (acceptance not verified locally) — owner: P1-15
 - [ ] (P1-04) The override flow: a role over its adjustment limit gets 412, but production problems hide `details`, so clients cannot see approver roles yet — owner: P1-05 sales overrides
 - [ ] (P1-04) Transfers, stock counts and gap reports (`inventory.gap.detected`) are not built — owner: P2
 - [ ] (P1-03) Hermes determinism run of `@wise-biz/pricing-engine` — owner: P1-08
-- [ ] (P1-03b) Coupon use counter: increment (with `uses < max_uses` re-check) when a sale completes, through a pricing contract — owner: P1-05
+- [x] (P1-03b) Coupon use counter: increment (with `uses < max_uses` re-check) when a sale completes, through a pricing contract — owner: P1-05 — done 2026-12-13 (7db354a): event consumer `pricing.coupon-uses` on `sales.sale.completed` instead of a sync contract, so the offline sale never waits; past the cap the sale stands and a warning is logged. Voids and returns do not give uses back.
 - [ ] (P1-03b) Price list selection (branch, customer group, validity, priority) for a terminal; the quote takes an explicit `priceListId` now — owner: P1-06 sync feed
 - [ ] (P1-01a) Console screens for devices (codes, QR, list, suspend/revoke) — owner: P1-13b
 - [ ] (P0-11) Push Sahan `feat/wise-biz-upstream`, release email-kit 0.6.0, then switch `@wise-biz/mailer` to `createGenericSmtpProvider` and drop its own nodemailer path — owner: P1-15
