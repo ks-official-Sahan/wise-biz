@@ -53,6 +53,8 @@ export interface ThemeProviderProps {
   /** Controlled preference. Omit it to let the provider keep its own preference (default "system"). */
   readonly mode?: ModePreference | undefined;
   readonly onModeChange?: ((mode: ModePreference) => void) | undefined;
+  /** A family the app has already registered (the tenant's uploaded font): replaces the curated body font. */
+  readonly bodyFont?: string | undefined;
   readonly children?: ReactNode;
 }
 
@@ -79,6 +81,7 @@ export function ThemeProvider({
   theme,
   mode,
   onModeChange,
+  bodyFont,
   children,
 }: ThemeProviderProps): ReactNode {
   const [ownPreference, setOwnPreference] = useState<ModePreference>("system");
@@ -87,10 +90,17 @@ export function ThemeProvider({
   const { available } = theme.modes;
   const canToggle = available.length > 1;
   const effective = resolveEffectiveMode(theme, preference, systemScheme);
-  const native = useMemo(
-    () => withPlatformFonts(toNativeTheme(theme, effective)),
-    [theme, effective],
-  );
+  const native = useMemo(() => {
+    const base = toNativeTheme(theme, effective);
+    return withPlatformFonts(
+      bodyFont === undefined
+        ? base
+        : Object.freeze({
+            ...base,
+            fontFamily: Object.freeze({ ...base.fontFamily, body: bodyFont }),
+          }),
+    );
+  }, [theme, effective, bodyFont]);
 
   // Read the latest callback without re-creating setPreference (and the mode context) on every render.
   const onChangeRef = useRef(onModeChange);

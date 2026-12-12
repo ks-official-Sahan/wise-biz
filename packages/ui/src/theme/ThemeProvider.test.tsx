@@ -46,6 +46,19 @@ describe("resolveEffectiveMode", () => {
 });
 
 describe("ThemeProvider", () => {
+  it("swaps in a loaded body font family and keeps the curated one otherwise", () => {
+    const custom = renderHook(() => useTheme(), {
+      wrapper: ({ children }: { readonly children: ReactNode }) => (
+        <ThemeProvider theme={TEST_THEME} bodyFont="wb-f1-2">
+          {children}
+        </ThemeProvider>
+      ),
+    });
+    expect(custom.result.current.fontFamily.body).toMatch(/^"?wb-f1-2"?(,|$)/);
+    const curated = renderHook(() => useTheme(), { wrapper: wrapperFor(TEST_THEME) });
+    expect(curated.result.current.fontFamily.body).not.toContain("wb-f1-2");
+  });
+
   it("throws a clear error outside the provider", () => {
     const spy = vi.spyOn(console, "error").mockImplementation(() => undefined);
     expect(() => renderHook(() => useTheme())).toThrow(/inside <ThemeProvider>/);
