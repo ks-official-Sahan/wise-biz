@@ -18,7 +18,14 @@ import {
   styles,
 } from "@/components/ui.tsx";
 import { api } from "@/lib/api.ts";
-import { fromLocalInput, newId, parseFxRate, pricingKeys, useFxRates } from "@/lib/pricing.ts";
+import {
+  fromLocalInput,
+  fxExpired,
+  newId,
+  parseFxRate,
+  pricingKeys,
+  useFxRates,
+} from "@/lib/pricing.ts";
 import { useAttemptKey } from "@/lib/procurement.ts";
 import { useProfile } from "@/lib/queries.ts";
 import { useTenant } from "@/lib/tenant.tsx";
@@ -35,12 +42,15 @@ export function FxTab() {
   const rates = useFxRates(t);
   const currency = useProfile(t).data?.currency ?? "";
   const [open, setOpen] = useState(false);
+  // Read once per fetch so the badge matches the list it labels.
+  const now = rates.dataUpdatedAt;
   return (
     <Stack>
       <Row spread>
         <p className={styles.muted}>
           Tills take foreign cash at these rates. Change is given in {currency || "your currency"}.
-          A rate replaces the last one for its pair from its start time.
+          A rate replaces the last one for its pair from its start time. Tills ignore a rate older
+          than 7 days, so record a fresh one each week.
         </p>
         <Button
           disabled={currency === ""}
@@ -82,7 +92,15 @@ export function FxTab() {
                   <td className={s.num}>
                     1 {r.base} = {r.rate} {r.quote}
                   </td>
-                  <td>{when.format(new Date(r.validFrom))}</td>
+                  <td>
+                    {when.format(new Date(r.validFrom))}
+                    {fxExpired(r.validFrom, now) ? (
+                      <>
+                        {" "}
+                        <Badge tone="warning">Expired: tills ignore it</Badge>
+                      </>
+                    ) : null}
+                  </td>
                   <td>
                     <Badge>{r.source === "manual" ? "Manual" : "Rate feed"}</Badge>
                   </td>

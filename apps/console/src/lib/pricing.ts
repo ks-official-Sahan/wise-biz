@@ -274,6 +274,10 @@ export function parseFxRate(input: string): { rate: string } | { error: string }
     : { error: "Enter a rate above 0, like 1.1 or 298.45 (up to 10 decimals)." };
 }
 
+/** Tills ignore a rate older than 7 days (apps/pos tender/model/fx.ts MAX_AGE_MS); keep the two in step. */
+export const fxExpired = (validFrom: string, nowMs: number): boolean =>
+  nowMs - Date.parse(validFrom) > 7 * 86_400_000;
+
 // ---- price list editing ----
 
 export interface PriceRow {

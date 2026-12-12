@@ -7,6 +7,7 @@ import {
   exampleEffect,
   formFromPromotion,
   formatPrice,
+  fxExpired,
   parseFxRate,
   parsePercent,
   parsePrice,
@@ -246,5 +247,16 @@ describe("parseFxRate", () => {
   it("rejects zero, negatives, and junk with a message", () => {
     for (const bad of ["", "0", "0.000", "-1", "1,5", "abc", "1.12345678901"])
       expect(parseFxRate(bad)).toEqual({ error: expect.stringMatching(/^Enter/) as string });
+  });
+});
+
+describe("fxExpired", () => {
+  const now = Date.parse("2026-12-12T12:00:00Z");
+  it("keeps a rate up to 7 days old, like the tills do", () => {
+    expect(fxExpired("2026-12-05T12:00:00Z", now)).toBe(false);
+    expect(fxExpired("2026-12-12T11:00:00Z", now)).toBe(false);
+  });
+  it("marks a rate older than 7 days", () => {
+    expect(fxExpired("2026-12-05T11:59:59Z", now)).toBe(true);
   });
 });
