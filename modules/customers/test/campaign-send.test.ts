@@ -231,3 +231,24 @@ describe("campaign send job", () => {
     expect(await get(b.app, draftB.body.id)).toMatchObject({ status: "draft" });
   });
 });
+
+describe("worker discovery", () => {
+  it("gives a bare wb_worker query no campaigns; the discovery function returns ids only", async () => {
+    const a = await tenantWith(1);
+    const id = await queue(a.app, noSeg);
+    const all = await e.admin.query<{ n: number }>(
+      "select count(*)::int as n from customers.campaigns",
+    );
+    expect(all.rows[0]?.n).toBeGreaterThan(0);
+    const bare = await e.worker.query<{ n: number }>(
+      "select count(*)::int as n from customers.campaigns",
+    );
+    expect(bare.rows[0]?.n).toBe(0);
+    const open = await e.worker.query<{ tenant_id: string; id: string }>(
+      "select tenant_id, id from customers.open_campaigns(100)",
+    );
+    expect(open.rows).toContainEqual({ tenant_id: a.T, id });
+    const capped = await e.worker.query("select * from customers.open_campaigns(5000)");
+    expect(capped.rows).toHaveLength(0);
+  });
+});

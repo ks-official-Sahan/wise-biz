@@ -46,10 +46,10 @@ const defaultLogger: CampaignJobLogger = {
  */
 export async function runCampaignSends(deps: CampaignJobDeps): Promise<number> {
   const log = deps.logger ?? defaultLogger;
-  // Index campaigns_open_idx (partial on open status). Cross-tenant read is allowed by the worker_jobs_read policy.
+  // Ids only, across tenants, through the discovery function (ADR 0033, migration 0006; index campaigns_open_idx).
   const open = await deps.pool.query<{ tenant_id: string; id: string }>(
-    `select tenant_id, id from customers.campaigns where status in ('queued', 'sending')
-      order by created_at, id limit ${String(MAX_CAMPAIGNS)}`,
+    "select tenant_id, id from customers.open_campaigns($1)",
+    [MAX_CAMPAIGNS],
   );
   let sent = 0;
   for (const c of open.rows) {
