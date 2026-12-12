@@ -14,6 +14,7 @@ import {
   realtimeEnv,
   mailEnv,
   observabilityEnv,
+  paymentsEnv,
   redisEnv,
   storageEnv,
   storefrontEnv,
@@ -24,6 +25,7 @@ import { createMailer, mailerLogHooks } from "@wise-biz/mailer";
 import { SESSION_COOKIE_NAME, createIdentity } from "@wise-biz/module-identity";
 import { createTenancyPorts } from "@wise-biz/module-tenancy";
 import { captureQuotaBlocked } from "@wise-biz/observability";
+import { createSimulator, simulatorHandler } from "@wise-biz/payments-adapters/simulator";
 import { guardFromEnv, storeFromEnv } from "@wise-biz/storage";
 import { createClient } from "redis";
 
@@ -59,6 +61,7 @@ export const API_ENV = {
   ...webauthnEnv,
   ...storefrontEnv,
   ...shopperEnv,
+  ...paymentsEnv,
 };
 
 export interface RunningServer {
@@ -211,6 +214,7 @@ export async function startServer(
           // Null while Redis is down: the dashboard shows no traffic instead of failing, the beacon answers 204.
           analytics: tenantAnalytics(() => (redis.isReady ? analyticsRedis : null)),
         },
+        simulatorPayments(env.PAYMENTS_SIMULATOR_SECRET, env.PAYMENTS_SIMULATOR_API_URL),
       ),
       pool,
       ...(readPool && { readPool }),
@@ -266,4 +270,14 @@ export async function startServer(
     await teardown();
     throw err;
   }
+}
+
+/**
+ * Dev gateway (ADR 0032): the in-memory simulator plus its HTTP surface, only when both the secret and the public API
+ * URL are set (production refuses the secret). Otherwise no gateway: intents answer 404/unavailable.
+ */
+function simulatorPayments(secret: string | undefined, apiUrl: string | undefined) {
+  if (secret === undefined || apiUrl === undefined) return { gateway: undefined };
+  const sim = createSimulator({ secret, baseUrl: `${apiUrl.replace(/\/+$/, "")}/v1/payments/sim` });
+  return { gateway: sim, sandbox: simulatorHandler(sim, secret) };
 }

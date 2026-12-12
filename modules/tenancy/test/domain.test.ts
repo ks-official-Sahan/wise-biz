@@ -146,6 +146,18 @@ describe("newBusiness (pure)", () => {
     expect(orders("owner")).toEqual([]);
   });
 
+  it("payments: manager holds all three; supervisor and cashier take payments; accountant reads", () => {
+    const payments = (role: keyof typeof DEFAULT_ROLE_GRANTS): string[] =>
+      DEFAULT_ROLE_GRANTS[role].filter((p) => p.startsWith("payments:"));
+    expect(payments("manager")).toEqual(["payments:read", "payments:write", "payments:refund"]);
+    for (const role of ["supervisor", "cashier"] as const) {
+      expect(payments(role)).toEqual(["payments:read", "payments:write"]);
+    }
+    expect(payments("inventory_clerk")).toEqual([]);
+    expect(payments("accountant")).toEqual(["payments:read"]);
+    expect(payments("owner")).toEqual([]);
+  });
+
   it("trims names and keeps a valid cutoff", () => {
     const r = newBusiness(
       input({ name: "  Shop ", businessDayCutoff: "04:30" }, "  Acme  "),

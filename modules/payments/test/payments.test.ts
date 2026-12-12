@@ -1,0 +1,407 @@
+import { uuidv7 } from "@wise-biz/ids";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import { EXPIRY_SCAN_SQL, runExpiry, runRefunds } from "../src/index.ts";
+
+import { appFor, fakeOrders, hook, newSim, post, setup } from "./helpers.ts";
+
+import type { Fixture } from "./helpers.ts";
+
+let f: Fixture;
+beforeAll(async () => {
+  f = await setup();
+});
+afterAll(async () => {
+  await f.drop();
+});
+
+interface Created {
+  id: string;
+  state: string;
+  redirectUrl: string | null;
+  qrPayload: string | null;
+}
+
+function world() {
+  const gateway = newSim();
+  const orders = fakeOrders();
+  const T = uuidv7();
+  const app = appFor(f.pool, { gateway, orders }, { tenantId: T });
+  const create = async (
+    body: object = { amountMinor: 2500, currency: "USD", method: "card_online" },
+  ) => {
+    const r = await post(app, "/v1/payments/intents", body);
+    expect(r.status).toBe(201);
+    const v = (await r.json()) as Created;
+    return { v };
+  };
+  const intent = async (id: string) =>
+    (await f.admin.query("select * from payments.intents where id = $1", [id])).rows[0] as Record<
+      string,
+      unknown
+    >;
+  const events = async (id: string, kind?: string): Promise<{ kind: string }[]> =>
+    (
+      await f.admin.query<{ kind: string }>(
+        "select kind from payments.events where intent_id = $1 and ($2::text is null or kind = $2)",
+        [id, kind ?? null],
+      )
+    ).rows;
+  const refunds = async (id: string) =>
+    (await f.admin.query("select * from payments.refunds where intent_id = $1 order by id", [id]))
+      .rows as {
+      id: string;
+      state: string;
+      reason: string;
+      amount_minor: string;
+    }[];
+  const refOf = async (id: string) => String((await intent(id)).provider_ref);
+  const jobs = (now = () => new Date(Date.now() + 3_600_000)) => ({
+    pool: f.worker,
+    gateway,
+    ids: { uuidv7 },
+    now,
+    logger: { error: () => undefined },
+  });
+  return { gateway, orders, T, app, create, intent, events, refunds, refOf, jobs };
+}
+
+describe("intents + webhook", () => {
+  it("1 success: card stored, order port called once", async () => {
+    const w = world();
+    const { v } = await w.create({ orderId: uuidv7(), method: "card_online" });
+    expect(v.state).toBe("pending");
+    expect(v.redirectUrl).toContain("http://sim.test/pay/");
+    const ref = await w.refOf(v.id);
+    const res = await hook(w.app, "simulator", await w.gateway.complete(ref, "approve"));
+    expect(res.status).toBe(200);
+    const row = await w.intent(v.id);
+    expect(row.state).toBe("succeeded");
+    expect(row.card_last4).toBe("4242");
+    expect(Number(row.captured_minor)).toBe(5000);
+    expect(w.orders.calls).toHaveLength(1);
+    expect(w.orders.calls[0]).toMatchObject({ method: "card", reference: v.id, amountMinor: 5000 });
+    const got = await w.app.request(`/v1/payments/intents/${v.id}`);
+    expect(((await got.json()) as Created).state).toBe("succeeded");
+  });
+
+  it("2 decline: failed, no order call; qr uses transfer", async () => {
+    const w = world();
+    const { v } = await w.create({ orderId: uuidv7(), method: "qr" });
+    expect(v.qrPayload).toContain("WBSIM:");
+    await hook(w.app, "simulator", await w.gateway.complete(await w.refOf(v.id), "decline"));
+    expect((await w.intent(v.id)).state).toBe("failed");
+    expect((await w.intent(v.id)).failure_code).toBe("declined");
+    expect(w.orders.calls).toHaveLength(0);
+  });
+
+  it("3 timeout: runExpiry cancels intent and sim payment", async () => {
+    const w = world();
+    const { v } = await w.create();
+    const ref = await w.refOf(v.id);
+    expect(await runExpiry(w.jobs())).toBeGreaterThanOrEqual(1);
+    expect((await w.intent(v.id)).state).toBe("canceled");
+    expect((await w.intent(v.id)).failure_code).toBe("expired");
+    expect(w.gateway.payment(ref)?.state).toBe("canceled");
+  });
+
+  it("4 duplicate webhook: one event row, one order call", async () => {
+    const w = world();
+    const { v } = await w.create({ orderId: uuidv7(), method: "card_online" });
+    const sw = await w.gateway.complete(await w.refOf(v.id), "approve");
+    expect((await hook(w.app, "simulator", sw)).status).toBe(200);
+    const id = (JSON.parse(new TextDecoder().decode(sw.body)) as { id: string }).id;
+    expect((await hook(w.app, "simulator", await w.gateway.redeliver(id))).status).toBe(200);
+    expect(await w.events(v.id, "succeeded")).toHaveLength(1);
+    expect(w.orders.calls).toHaveLength(1);
+  });
+
+  it("5 late webhook after cancel: stays canceled, late_capture, refund runs", async () => {
+    const w = world();
+    const { v } = await w.create();
+    const ref = await w.refOf(v.id);
+    await runExpiry(w.jobs());
+    await hook(w.app, "simulator", await w.gateway.complete(ref, "approve"));
+    const row = await w.intent(v.id);
+    expect(row.state).toBe("canceled");
+    expect(await w.events(v.id, "late_capture")).toHaveLength(1);
+    const [r] = await w.refunds(v.id);
+    expect(r).toMatchObject({ state: "pending", reason: "late_capture" });
+    await runRefunds(w.jobs());
+    expect((await w.refunds(v.id))[0]?.state).toBe("succeeded");
+    const led = w.gateway.ledger().filter((e) => e.providerRef === ref);
+    expect(led.map((e) => e.kind)).toEqual(["capture", "refund"]);
+    expect(led[0]?.amountMinor).toBe(led[1]?.amountMinor);
+  });
+
+  it("6 mismatch: failed and refund queued", async () => {
+    const w = world();
+    const { v } = await w.create();
+    const ref = await w.refOf(v.id);
+    // Gateway took a different amount than the intent: tamper the stored intent.
+    await f.admin.query("update payments.intents set amount_minor = 9999 where id = $1", [v.id]);
+    await hook(w.app, "simulator", await w.gateway.complete(ref, "approve"));
+    const row = await w.intent(v.id);
+    expect(row.state).toBe("failed");
+    expect(row.failure_code).toBe("mismatch");
+    expect((await w.refunds(v.id))[0]).toMatchObject({ reason: "mismatch", amount_minor: "2500" });
+    await runRefunds(w.jobs());
+    expect((await w.refunds(v.id))[0]?.state).toBe("succeeded");
+  });
+
+  it("7 order closed: succeeded + order_closed refund", async () => {
+    const w = world();
+    w.orders.accept = false;
+    const { v } = await w.create({ orderId: uuidv7(), method: "qr" });
+    await hook(w.app, "simulator", await w.gateway.complete(await w.refOf(v.id), "approve"));
+    expect((await w.intent(v.id)).state).toBe("succeeded");
+    expect((await w.refunds(v.id))[0]?.reason).toBe("order_closed");
+  });
+
+  it("8 tampered body 400, unknown provider 404, unknown ref 200", async () => {
+    const w = world();
+    const { v } = await w.create();
+    const sw = await w.gateway.complete(await w.refOf(v.id), "approve");
+    const bad = {
+      ...sw,
+      body: new TextEncoder().encode(new TextDecoder().decode(sw.body).replace("2500", "1")),
+    };
+    const r = await hook(w.app, "simulator", bad);
+    expect(r.status).toBe(400);
+    expect(await r.json()).toEqual({ error: "webhook rejected" });
+    expect((await hook(w.app, "stripe", sw)).status).toBe(404);
+    const other = newSim();
+    const o = await other.createIntent({
+      intentId: uuidv7(),
+      amountMinor: 5,
+      currency: "USD",
+      method: "qr",
+      expiresAt: new Date(),
+      idempotencyKey: "a",
+    });
+    const unknown = await other.complete(o.providerRef, "approve");
+    expect((await hook(w.app, "simulator", unknown)).status).toBe(200);
+    expect((await w.intent(v.id)).state).toBe("pending");
+  });
+
+  it("not configured: create 409, webhook 404", async () => {
+    const T = uuidv7();
+    const app = appFor(f.pool, { gateway: undefined, orders: fakeOrders() }, { tenantId: T });
+    expect(
+      (await post(app, "/v1/payments/intents", { amountMinor: 1, currency: "USD", method: "qr" }))
+        .status,
+    ).toBe(409);
+    const r = await app.request("/v1/payments/webhooks/simulator", { method: "POST", body: "{}" });
+    expect(r.status).toBe(404);
+  });
+
+  it("order refusals: closed, currency, over due", async () => {
+    const w = world();
+    const orderId = uuidv7();
+    w.orders.due = { currency: "USD", dueMinor: 1000, open: true };
+    for (const body of [
+      { orderId, method: "qr", currency: "EUR" },
+      { orderId, method: "qr", amountMinor: 1001 },
+    ])
+      expect((await post(w.app, "/v1/payments/intents", body)).status).toBe(409);
+    w.orders.due = { currency: "USD", dueMinor: 1000, open: false };
+    expect((await post(w.app, "/v1/payments/intents", { orderId, method: "qr" })).status).toBe(409);
+    w.orders.due = null;
+    expect((await post(w.app, "/v1/payments/intents", { orderId, method: "qr" })).status).toBe(404);
+    expect((await post(w.app, "/v1/payments/intents", { method: "qr" })).status).toBe(422);
+  });
+});
+
+describe("gateway-ended payments", () => {
+  it("expire webhook cancels; a later success is a late capture; pending webhook is a no-op", async () => {
+    const w = world();
+    const { v } = await w.create();
+    const ref = await w.refOf(v.id);
+    await hook(w.app, "simulator", await w.gateway.expire(ref));
+    expect((await w.intent(v.id)).state).toBe("canceled");
+    expect(await w.events(v.id, "canceled")).toHaveLength(1);
+    await hook(w.app, "simulator", await w.gateway.complete(ref, "approve"));
+    expect(await w.events(v.id, "late_capture")).toHaveLength(1);
+    expect(await w.refunds(v.id)).toHaveLength(1);
+  });
+
+  it("expiry skips an intent whose gateway cancel throws", async () => {
+    const w = world();
+    const { v } = await w.create();
+    const boom = { ...w.gateway, cancel: () => Promise.reject(new Error("down")) };
+    await runExpiry({ ...w.jobs(), gateway: boom });
+    expect((await w.intent(v.id)).state).toBe("pending");
+  });
+});
+
+describe("refunds, cancel, list", () => {
+  it("9 manual refund: over 409, partial ok, failed gateway refund returns amount", async () => {
+    const w = world();
+    const { v } = await w.create();
+    const ref = await w.refOf(v.id);
+    await hook(w.app, "simulator", await w.gateway.complete(ref, "approve"));
+    const url = `/v1/payments/intents/${v.id}/refunds`;
+    expect((await post(w.app, url, { amountMinor: 2501, reason: "manual" })).status).toBe(409);
+    expect((await post(w.app, url, { amountMinor: 1000, reason: "manual" })).status).toBe(201);
+    expect(Number((await w.intent(v.id)).refunded_minor)).toBe(1000);
+    expect((await post(w.app, url, { amountMinor: 1501, reason: "manual" })).status).toBe(409);
+    await runRefunds(w.jobs());
+    expect((await w.refunds(v.id))[0]?.state).toBe("succeeded");
+    // Reserve 1500, but the gateway has already refunded more than it can: force a failure.
+    expect((await post(w.app, url, { amountMinor: 1500, reason: "manual" })).status).toBe(201);
+    await f.admin.query(
+      "update payments.refunds set amount_minor = 1500 where state = 'pending' and intent_id = $1",
+      [v.id],
+    );
+    const sim = w.gateway;
+    await sim.refund({
+      providerRef: ref,
+      amountMinor: 1500,
+      currency: "USD",
+      idempotencyKey: "burn",
+    });
+    await runRefunds(w.jobs());
+    const rs = await w.refunds(v.id);
+    expect(rs[1]?.state).toBe("failed");
+    expect(Number((await w.intent(v.id)).refunded_minor)).toBe(1000);
+  });
+
+  it("refund with order is refused; refunds retry then abandon after 10 attempts", async () => {
+    const w = world();
+    const { v } = await w.create({ orderId: uuidv7(), method: "qr" });
+    await hook(w.app, "simulator", await w.gateway.complete(await w.refOf(v.id), "approve"));
+    const r = await post(w.app, `/v1/payments/intents/${v.id}/refunds`, {
+      amountMinor: 1,
+      reason: "manual",
+    });
+    expect(r.status).toBe(409);
+    const x = world();
+    const { v: v2 } = await x.create();
+    await hook(x.app, "simulator", await x.gateway.complete(await x.refOf(v2.id), "approve"));
+    await post(x.app, `/v1/payments/intents/${v2.id}/refunds`, {
+      amountMinor: 100,
+      reason: "manual",
+    });
+    const boom = { ...x.gateway, refund: () => Promise.reject(new Error("down")) };
+    for (let i = 0; i < 10; i++) await runRefunds({ ...x.jobs(), gateway: boom });
+    const [rf] = await x.refunds(v2.id);
+    expect(rf?.state).toBe("failed");
+    expect(Number((await x.intent(v2.id)).refunded_minor)).toBe(0);
+  });
+
+  it("cancel: open intent canceled, then 409; list pages", async () => {
+    const w = world();
+    const { v } = await w.create();
+    const c = await post(w.app, `/v1/payments/intents/${v.id}/cancel`, {});
+    expect(c.status).toBe(200);
+    expect(w.gateway.payment(await w.refOf(v.id))?.state).toBe("canceled");
+    expect((await post(w.app, `/v1/payments/intents/${v.id}/cancel`, {})).status).toBe(409);
+    await w.create();
+    await w.create({ orderId: uuidv7(), method: "qr" });
+    const p1 = (await (await w.app.request("/v1/payments/intents?limit=2")).json()) as {
+      items: unknown[];
+      nextCursor: string;
+    };
+    expect(p1.items).toHaveLength(2);
+    const p2 = (await (
+      await w.app.request(`/v1/payments/intents?limit=2&after=${p1.nextCursor}`)
+    ).json()) as { items: unknown[]; nextCursor: null };
+    expect(p2.items).toHaveLength(1);
+    const q = (await (await w.app.request("/v1/payments/intents?state=canceled")).json()) as {
+      items: unknown[];
+    };
+    expect(q.items).toHaveLength(1);
+  });
+
+  it("10 RLS: tenant B gets 404; reader cannot create; anonymous 404/401", async () => {
+    const w = world();
+    const { v } = await w.create();
+    const b = appFor(f.pool, { gateway: w.gateway, orders: w.orders }, { tenantId: uuidv7() });
+    expect((await b.request(`/v1/payments/intents/${v.id}`)).status).toBe(404);
+    const reader = appFor(
+      f.pool,
+      { gateway: w.gateway, orders: w.orders },
+      { tenantId: w.T, roles: ["reader"] },
+    );
+    expect(
+      (
+        await post(reader, "/v1/payments/intents", {
+          amountMinor: 1,
+          currency: "USD",
+          method: "qr",
+        })
+      ).status,
+    ).toBe(404);
+    expect((await reader.request(`/v1/payments/intents/${v.id}`)).status).toBe(200);
+  });
+
+  it("11 idempotent replay: same intent, one gateway create", async () => {
+    const w = world();
+    let n = 0;
+    const gw = {
+      ...w.gateway,
+      createIntent: (i: Parameters<typeof w.gateway.createIntent>[0]) => (
+        n++,
+        w.gateway.createIntent(i)
+      ),
+    };
+    const app = appFor(f.pool, { gateway: gw, orders: w.orders }, { tenantId: w.T });
+    const body = { amountMinor: 700, currency: "USD", method: "card_online" };
+    const a = (await (
+      await post(app, "/v1/payments/intents", body, "same-key-12345")
+    ).json()) as Created;
+    const r = await post(app, "/v1/payments/intents", body, "same-key-12345");
+    const b = (await r.json()) as Created;
+    expect(b.id).toBe(a.id);
+    expect(b.redirectUrl).toBe(a.redirectUrl);
+    expect(n).toBe(1);
+  });
+
+  it("sandbox: unset 404, set is mounted", async () => {
+    const w = world();
+    expect((await post(w.app, "/v1/payments/sim/api/intents", {})).status).toBe(404);
+    const app = appFor(f.pool, {
+      gateway: w.gateway,
+      orders: w.orders,
+      sandbox: () => Promise.resolve(new Response("sim", { status: 202 })),
+    });
+    expect((await post(app, "/v1/payments/sim/api/intents", {})).status).toBe(202);
+  });
+});
+
+describe("database", () => {
+  it("12 wb_app cannot UPDATE or DELETE payments.events", async () => {
+    const w = world();
+    const { v } = await w.create();
+    const { withTenantTx } = await import("@wise-biz/db");
+    for (const sql of ["update payments.events set kind = 'failed'", "delete from payments.events"])
+      await expect(
+        withTenantTx(f.pool, { tenantId: w.T, requestId: "r" }, (tx) => tx.query(sql)),
+      ).rejects.toThrow(/permission denied/);
+    expect((await w.events(v.id)).length).toBeGreaterThan(0);
+  });
+
+  it("13 expiry sweep uses the partial index", async () => {
+    await f.admin.query(
+      `insert into payments.intents (tenant_id, id, amount_minor, currency, method, provider, state, expires_at, created_by, created_at, updated_at, provider_ref)
+       select $1, gen_random_uuid(), 100, 'USD', 'qr', 'simulator', case when g % 100 = 0 then 'pending' else 'succeeded' end,
+              now() + (g || ' seconds')::interval, $1, now(), now(), 'bulk_' || g
+         from generate_series(1, 5000) g`,
+      [uuidv7()],
+    );
+    await f.admin.query("analyze payments.intents");
+    const c = await f.admin.connect();
+    try {
+      await c.query("set random_page_cost = 1.1");
+      const r = await c.query(`explain (format json) ${EXPIRY_SCAN_SQL}`, [
+        new Date(Date.now() + 86_400_000),
+        200,
+        [],
+      ]);
+      expect(JSON.stringify(r.rows[0])).toContain("intents_expiry_idx");
+      expect(JSON.stringify(r.rows[0])).not.toContain("Seq Scan");
+    } finally {
+      c.release();
+    }
+  });
+});

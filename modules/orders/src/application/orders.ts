@@ -719,7 +719,7 @@ export async function cancelOrderCommand(
  * One insert-only payment row plus the paid_minor projection, in the caller's transaction. Returns the event.
  * `kind` refund stores the amount negative.
  */
-async function writePayment(
+export async function writePayment(
   tx: TxHandle,
   ctx: CommandContext,
   o: { id: string; orderNo: number; currency: string; totalMinor: number; paidBefore: number },

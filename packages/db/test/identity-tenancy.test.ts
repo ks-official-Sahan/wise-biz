@@ -89,6 +89,7 @@ describe("registry + migrations", () => {
       "customers",
       "loyalty",
       "orders",
+      "payments",
       "storefront",
       "template",
     ]);

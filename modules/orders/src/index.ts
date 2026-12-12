@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { defineModule } from "@wise-biz/module-kit";
 import { definePermissions } from "@wise-biz/policy";
 
+import { balanceDue, recordGatewayPayment } from "./application/gateway.ts";
 import { createFromStorefront, getForShopper } from "./application/storefront.ts";
 import {
   advanceFromTerminal,
@@ -39,6 +40,7 @@ export type { ExpireDeps } from "./jobs.ts";
 export { runCustomerMessages } from "./send-messages.ts";
 export type { TerminalOrderContext, Applied } from "./application/terminal.ts";
 export type { ShopperOrderContext, ShopperOrderInput } from "./application/storefront.ts";
+export type { BalanceDue, GatewayPayment, GatewayPaymentResult } from "./application/gateway.ts";
 export type { OrderView } from "./application/orders.ts";
 export type { MessagesDeps } from "./send-messages.ts";
 export type {
@@ -83,6 +85,11 @@ export function createOrders(deps: OrdersDeps): {
     ): ReturnType<typeof createFromStorefront>;
     get(tx: TxHandle, t: ShopperOrderContext, id: string): ReturnType<typeof getForShopper>;
   };
+  /** The payments module's port: balance for an intent, and gateway-confirmed payments (inside its transaction). */
+  payments: {
+    balanceDue: typeof balanceDue;
+    recordGatewayPayment: typeof recordGatewayPayment;
+  };
 } {
   const module = defineModule({
     name: "orders",
@@ -104,5 +111,6 @@ export function createOrders(deps: OrdersDeps): {
       create: (tx, t, input) => createFromStorefront(tx, deps, t, input),
       get: (tx, t, id) => getForShopper(tx, t, id),
     },
+    payments: { balanceDue, recordGatewayPayment },
   };
 }

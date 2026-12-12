@@ -88,6 +88,7 @@ describe("migrations and lint", () => {
       "customers",
       "loyalty",
       "orders",
+      "payments",
       "storefront",
       "template",
     ]);

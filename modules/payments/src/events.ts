@@ -1,0 +1,61 @@
+import { defineEvent } from "@wise-biz/contracts";
+import { z } from "zod";
+
+/** One topic keyed by tenant, so an intent's and its refunds' events reach consumers in order. Ids, amounts, currency, state, reason only: no card data, no PII. */
+export const PAYMENTS_TOPIC = "payments";
+
+const minor = z.number().int().min(0);
+const base = {
+  intentId: z.string(),
+  orderId: z.string().nullable(),
+  amountMinor: minor,
+  currency: z.string(),
+};
+
+export const IntentCreatedV1 = defineEvent(
+  "payments.intent.created",
+  1,
+  z.object({ ...base, method: z.enum(["card_online", "qr"]), state: z.literal("created") }),
+);
+export const IntentSucceededV1 = defineEvent(
+  "payments.intent.succeeded",
+  1,
+  z.object({ ...base, capturedMinor: minor, state: z.literal("succeeded") }),
+);
+export const IntentFailedV1 = defineEvent(
+  "payments.intent.failed",
+  1,
+  z.object({ ...base, failureCode: z.string().nullable(), state: z.literal("failed") }),
+);
+export const IntentCanceledV1 = defineEvent(
+  "payments.intent.canceled",
+  1,
+  z.object({ ...base, failureCode: z.string().nullable(), state: z.literal("canceled") }),
+);
+
+const refund = {
+  refundId: z.string(),
+  intentId: z.string(),
+  amountMinor: minor,
+  currency: z.string(),
+};
+export const RefundRequestedV1 = defineEvent(
+  "payments.refund.requested",
+  1,
+  z.object({
+    ...refund,
+    reason: z.enum(["manual", "late_capture", "mismatch", "order_closed"]),
+  }),
+);
+export const RefundSucceededV1 = defineEvent("payments.refund.succeeded", 1, z.object(refund));
+export const RefundFailedV1 = defineEvent("payments.refund.failed", 1, z.object(refund));
+
+export const PAYMENT_EVENTS = [
+  IntentCreatedV1,
+  IntentSucceededV1,
+  IntentFailedV1,
+  IntentCanceledV1,
+  RefundRequestedV1,
+  RefundSucceededV1,
+  RefundFailedV1,
+] as const;

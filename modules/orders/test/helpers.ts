@@ -106,6 +106,7 @@ export const orders = built.module;
 /** The till's entry points (what sync calls), with the same rules as the console routes. */
 export const terminal = built.terminal;
 export const storefront = built.storefront;
+export const paymentsPort = built.payments;
 export const FULFILLER = uuidv7();
 export const SELLER = uuidv7();
 export const TERMINAL = uuidv7();

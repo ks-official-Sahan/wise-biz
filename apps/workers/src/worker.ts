@@ -14,6 +14,7 @@ import {
   inviteEnv,
   mailEnv,
   observabilityEnv,
+  paymentsEnv,
   redisEnv,
   storefrontEnv,
   workerEnv,
@@ -44,10 +45,12 @@ import {
 import { runAbandonSweep, runExpirySweep } from "@wise-biz/module-loyalty";
 import { createExpoPush, runDeliveries } from "@wise-biz/module-notifications";
 import { runCustomerMessages, runOrderExpirySweep } from "@wise-biz/module-orders";
+import { runExpiry, runRefunds } from "@wise-biz/module-payments";
 import { runDailyDigests, runExports } from "@wise-biz/module-reporting";
 import { cloudflarePurger } from "@wise-biz/module-storefront";
 import { letterhead } from "@wise-biz/module-tenancy";
 import { captureQuotaBlocked } from "@wise-biz/observability";
+import { createSimulatorClient } from "@wise-biz/payments-adapters/simulator";
 import { createMemoryStore, guardFromEnv, storeFromEnv } from "@wise-biz/storage";
 
 import { createConsumers } from "./consumers.ts";
@@ -69,6 +72,7 @@ export const WORKER_ENV = {
   ...observabilityEnv,
   ...workerEnv,
   ...chainerEnv,
+  ...paymentsEnv,
   REDIS_URL: redisEnv.REDIS_URL.optional(),
 };
 /** Only the default consumer set needs these (invite email); an explicit consumer list does not require them. */
@@ -231,6 +235,15 @@ export function startWorker(
           logger.info({ job: name, result }, "inventory job done");
       },
     });
+  // Payment intent expiry and refund retries (P2-08a) need a gateway; the dev simulator lives in the API process.
+  const gateway =
+    env.PAYMENTS_SIMULATOR_SECRET !== undefined && env.PAYMENTS_SIMULATOR_API_URL !== undefined
+      ? createSimulatorClient({
+          secret: env.PAYMENTS_SIMULATOR_SECRET,
+          apiUrl: `${env.PAYMENTS_SIMULATOR_API_URL.replace(/\/+$/, "")}/v1/payments/sim`,
+        })
+      : undefined;
+  const paymentsDeps = gateway === undefined ? undefined : { ...inventoryDeps, gateway, logger };
   const inventoryLoops = [
     inventoryJob("inventory-partitions", 24 * HOUR_MS, () => ensureInventoryPartitions(pool)),
     inventoryJob("inventory-expiring", 6 * HOUR_MS, () =>
@@ -256,6 +269,12 @@ export function startWorker(
     inventoryJob("devices-missed-heartbeats", 5 * 60_000, () =>
       runMissedHeartbeats(inventoryDeps, env.DEVICE_SILENT_MINUTES),
     ),
+    ...(paymentsDeps === undefined
+      ? []
+      : [
+          inventoryJob("payments-expiry", 60_000, () => runExpiry(paymentsDeps)),
+          inventoryJob("payments-refunds", 60_000, () => runRefunds(paymentsDeps)),
+        ]),
   ];
   // Stage 2 of notification delivery (ADR 0018): claims flagged rows and sends outside any transaction. Rows are leased,
   // so several replicas can run it at once.

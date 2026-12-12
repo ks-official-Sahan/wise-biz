@@ -6,6 +6,7 @@ import { batchSalePrices, createInventoryModule } from "@wise-biz/module-invento
 import { createLoyaltyModule } from "@wise-biz/module-loyalty";
 import { notificationsModule } from "@wise-biz/module-notifications";
 import { createOrders } from "@wise-biz/module-orders";
+import { createPayments } from "@wise-biz/module-payments";
 import { createPricingModule } from "@wise-biz/module-pricing";
 import { createProcurementModule } from "@wise-biz/module-procurement";
 import { createReportingModule } from "@wise-biz/module-reporting";
@@ -32,6 +33,7 @@ import type { CustomersDeps } from "@wise-biz/module-customers";
 import type { BranchExists, IsActiveMember } from "@wise-biz/module-devices";
 import type { LocationExists } from "@wise-biz/module-inventory";
 import type { WbModule } from "@wise-biz/module-kit";
+import type { PaymentsDeps } from "@wise-biz/module-payments";
 import type { OnSyncMetric, RealtimeOptions } from "@wise-biz/module-sync";
 import type { ActiveTenantSetter, TenancyModuleOptions } from "@wise-biz/module-tenancy";
 import type { ObjectStore } from "@wise-biz/storage";
@@ -64,6 +66,8 @@ export function createModules(
     /** Traffic analytics per tenant (P2-07d); absent when Redis analytics is not wired. */
     analytics?: (tenantId: string) => AnalyticsStore;
   },
+  /** Online payment gateway (dev: the simulator and its sandbox routes); no gateway means intents are refused. */
+  payments: Pick<PaymentsDeps, "gateway" | "sandbox"> = { gateway: undefined },
 ): readonly WbModule[] {
   // Customers is built first: its terminal quick-create (a sync command) shares the module's key cache.
   // Orders is built before sync: its terminal commands (advance, complete, redeem) go through sync push.
@@ -113,6 +117,8 @@ export function createModules(
     createLoyaltyModule(),
     // Quotes, orders and layaway; stock holds via inventory reservations; expiry sweep in apps/workers (P2-06a).
     ordersModule.module,
+    // Online payments: intents, signed gateway webhooks, refunds; expiry and refund retries run in apps/workers (P2-08a).
+    createPayments({ ...payments, orders: ordersModule.payments }).module,
     // Online store read side: site settings, tenant-by-host, public catalogue; CDN purge runs in apps/workers (P2-07a).
     // Checkout (P2-07c): email sign-in codes, pay-at-pickup orders through the orders module.
     createStorefrontModule(
