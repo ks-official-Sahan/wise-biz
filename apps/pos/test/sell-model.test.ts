@@ -181,7 +181,7 @@ async function setup(opts: { permissions?: string[] | "all"; clock?: { t: number
     onMetric: (name, ms) => metrics.push([name, ms]),
   });
   await model.refresh();
-  return { model, store, db, clock, metrics, ctx };
+  return { model, store, db, clock, metrics, ctx, indexes };
 }
 
 describe("scan and totals", () => {
@@ -218,6 +218,39 @@ describe("scan and totals", () => {
       qty: "1.25",
     });
     expect(model.pricing()?.totals.subtotalMinor).toBe(375);
+  });
+
+  it("reads labels with the business's layouts as soon as sync applies them", async () => {
+    const { model, store, indexes } = await setup();
+    // Prefix 20 now means a price label: the same code is one item at 12.50, not 1.25 kg.
+    indexes.apply("catalog", [
+      {
+        entity: "barcode_rules",
+        entityId: "tenant",
+        op: "upsert",
+        version: 1,
+        payload: { rules: [{ prefix: "20", itemDigits: 5, valueDigits: 5, kind: "price_minor" }] },
+        changedAt: "t",
+      },
+    ]);
+    await model.scan(withCheck("200123401250"));
+    expect(Object.values(store.getState().cart.entities)[0]).toMatchObject({
+      variantId: "v3",
+      qty: "1",
+    });
+    expect(model.pricing()?.totals.subtotalMinor).toBe(1250);
+    // An empty list turns labels off: the code is unknown.
+    indexes.apply("catalog", [
+      {
+        entity: "barcode_rules",
+        entityId: "tenant",
+        op: "upsert",
+        version: 2,
+        payload: { rules: [] },
+        changedAt: "t",
+      },
+    ]);
+    expect(await model.scan(withCheck("200123401250"))).toMatchObject({ type: "unknown" });
   });
 
   it("is not ready before the first sync", async () => {

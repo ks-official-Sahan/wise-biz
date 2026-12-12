@@ -23,6 +23,7 @@ export interface SellModelDeps {
   readonly ctx: SellContext;
   readonly indexes: {
     variantForBarcode: (code: string) => string | undefined;
+    readonly barcodeRules?: readonly CustomRule[] | undefined;
     search: (
       text: string,
       limit?: number,
@@ -31,7 +32,6 @@ export interface SellModelDeps {
   readonly newId: () => string;
   readonly now?: () => number;
   readonly locale?: string;
-  readonly rules?: readonly CustomRule[];
   /** Local timings (scan_to_line_ms, add_to_totals_ms) for the dev overlay and the sampled metrics. */
   readonly onMetric?: (name: string, ms: number) => void;
   readonly onError?: (err: unknown) => void;
@@ -210,10 +210,7 @@ export function createSellModel(deps: SellModelDeps) {
     /** A scanned or typed code. The whole path (decode, map lookup, price read, dispatch) is timed. */
     async scan(raw: string): Promise<AddResult> {
       const t0 = performance.now();
-      const r = resolveScan(raw, {
-        variantForBarcode: deps.indexes.variantForBarcode,
-        ...(deps.rules === undefined ? {} : { rules: deps.rules }),
-      });
+      const r = resolveScan(raw, deps.indexes);
       if (r.type === "unknown") return r;
       if (r.type === "customer") {
         store.dispatch(cartSlice.actions.customerSet(r.customerId));

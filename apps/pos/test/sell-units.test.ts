@@ -43,7 +43,7 @@ describe("resolveScan", () => {
     });
     const qty = {
       ...deps,
-      rules: [{ prefix: "20", itemDigits: 5, valueDigits: 5, kind: "qty" as const }],
+      barcodeRules: [{ prefix: "20", itemDigits: 5, valueDigits: 5, kind: "qty" as const }],
     };
     expect(resolveScan(withCheck("200123400003"), qty)).toMatchObject({ qty: "3" });
     expect(resolveScan(withCheck("200123400000"), qty)).toMatchObject({ type: "unknown" });
@@ -54,7 +54,7 @@ describe("resolveScan", () => {
     expect(resolveScan(withCheck("200123401250"), deps)).toMatchObject({ measured: true });
     const qty = {
       ...deps,
-      rules: [{ prefix: "20", itemDigits: 5, valueDigits: 5, kind: "qty" as const }],
+      barcodeRules: [{ prefix: "20", itemDigits: 5, valueDigits: 5, kind: "qty" as const }],
     };
     expect(resolveScan(withCheck("200123400003"), qty)).toMatchObject({ measured: true });
     // A price label fixes the price of one item; a plain barcode is one item.

@@ -26,7 +26,8 @@ export type ScanResult =
 export interface ScanDeps {
   /** In-memory barcode map from the sync client: one Map read, no database. */
   readonly variantForBarcode: (code: string) => string | undefined;
-  readonly rules?: readonly CustomRule[];
+  /** The business's label layouts from sync; undefined = the built-in layout (see @wise-biz/barcode). */
+  readonly barcodeRules?: readonly CustomRule[] | undefined;
 }
 
 /**
@@ -36,7 +37,7 @@ export interface ScanDeps {
 export function resolveScan(raw: string, deps: ScanDeps): ScanResult {
   const customerId = parseCardCode(raw);
   if (customerId !== undefined) return { type: "customer", customerId };
-  const d = decode(raw, deps.rules);
+  const d = decode(raw, deps.barcodeRules);
   const unknown = { type: "unknown", code: raw.trim() } as const;
   if (d === undefined) return unknown;
   switch (d.type) {

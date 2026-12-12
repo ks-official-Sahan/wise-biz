@@ -1,5 +1,6 @@
 import type { Dataset, PullChange } from "./pull.ts";
 import type { LocalDb } from "./storage/local-db.ts";
+import type { CustomRule } from "@wise-biz/barcode";
 
 export interface VariantHit {
   readonly variantId: string;
@@ -38,6 +39,9 @@ interface BarcodePayload {
 export function createIndexes(db: LocalDb) {
   const byCode = new Map<string, string>();
   const codesOf = new Map<string, readonly string[]>();
+  /** The business's in-store label layouts; undefined = never set, so decoding uses the built-in layout. */
+  let barcodeRules: readonly CustomRule[] | undefined;
+  const rulesOf = (payload: unknown) => (payload as { rules: readonly CustomRule[] }).rules;
 
   function setCodes(variantId: string, codes: readonly string[]): void {
     for (const old of codesOf.get(variantId) ?? []) {
@@ -66,6 +70,10 @@ export function createIndexes(db: LocalDb) {
       const rows = await db.all<{ payload: string }>(
         "SELECT payload FROM entities WHERE dataset = 'catalog' AND entity = 'barcodes'",
       );
+      const rules = await db.get<{ payload: string }>(
+        "SELECT payload FROM entities WHERE dataset = 'catalog' AND entity = 'barcode_rules' AND entity_id = 'tenant'",
+      );
+      barcodeRules = rules === undefined ? undefined : rulesOf(JSON.parse(rules.payload));
       // Scans keep working on the old map until the new one is complete, then it is swapped in whole.
       byCode.clear();
       codesOf.clear();
@@ -79,6 +87,8 @@ export function createIndexes(db: LocalDb) {
     apply(dataset: Dataset, changes: readonly PullChange[]): void {
       if (dataset !== "catalog") return;
       for (const c of changes) {
+        if (c.entity === "barcode_rules")
+          barcodeRules = c.op === "delete" ? undefined : rulesOf(c.payload);
         if (c.entity !== "barcodes") continue;
         if (c.op === "delete") setCodes(c.entityId, []);
         else {
@@ -86,6 +96,11 @@ export function createIndexes(db: LocalDb) {
           setCodes(p.variantId, p.codes);
         }
       }
+    },
+
+    /** Layouts for in-store EAN-13 labels (prefix 20-29), read on every scan without touching SQLite. */
+    get barcodeRules(): readonly CustomRule[] | undefined {
+      return barcodeRules;
     },
 
     /** The variant a scanned code belongs to, or undefined. */

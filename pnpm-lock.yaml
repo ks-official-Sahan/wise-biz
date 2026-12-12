@@ -2947,6 +2947,9 @@ importers:
       '@noble/hashes':
         specifier: 2.4.0
         version: 2.4.0
+      '@wise-biz/barcode':
+        specifier: workspace:*
+        version: link:../barcode
       '@wise-biz/crypto':
         specifier: workspace:*
         version: link:../crypto

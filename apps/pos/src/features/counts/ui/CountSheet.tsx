@@ -92,7 +92,7 @@ export function CountSheet(p: CountSheetProps) {
       if (deps === undefined || countId === undefined) return Promise.resolve();
       const typed = qtyForScan(qty, qtyEdit.current, burstAt);
       if (typed !== qty) setQty(typed);
-      const r = resolveScan(raw, { variantForBarcode: deps.indexes.variantForBarcode });
+      const r = resolveScan(raw, deps.indexes);
       if (r.type !== "variant") {
         say(`Barcode ${raw.trim()} is not on this till.`, "danger");
         return Promise.resolve();

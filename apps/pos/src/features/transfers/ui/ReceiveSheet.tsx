@@ -102,7 +102,7 @@ export function ReceiveSheet(p: ReceiveSheetProps) {
     (raw: string, burstAt?: number) => {
       if (deps === undefined || current === undefined) return;
       const base = undoLeak(received, lastEdit.current, burstAt);
-      const r = resolveScan(raw, { variantForBarcode: deps.indexes.variantForBarcode });
+      const r = resolveScan(raw, deps.indexes);
       const line = r.type === "variant" ? scanLine(current.lines, base, r.variantId) : undefined;
       if (line === undefined || r.type !== "variant") {
         setReceived(base);

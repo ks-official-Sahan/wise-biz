@@ -71,6 +71,33 @@ describe("indexes", () => {
     expect(idx.variantForBarcode("9")).toBeUndefined();
   });
 
+  it("holds the business's label layouts: built-in until pulled, then the list (an empty list stays empty)", async () => {
+    const db = await newDb();
+    const idx = createIndexes(db);
+    expect(idx.barcodeRules).toBeUndefined();
+    const rules = [{ prefix: "23", itemDigits: 4, valueDigits: 6, kind: "qty" }];
+    idx.apply("catalog", [change("barcode_rules", "tenant", { rules })]);
+    expect(idx.barcodeRules).toEqual(rules);
+    idx.apply("catalog", [change("barcode_rules", "tenant", { rules: [] })]);
+    expect(idx.barcodeRules).toEqual([]);
+    idx.apply("catalog", [change("barcode_rules", "tenant", null, "delete")]);
+    expect(idx.barcodeRules).toBeUndefined();
+
+    await applySnapshot(
+      db,
+      "catalog",
+      {
+        cursor: "c1",
+        rows: [{ entity: "barcode_rules", id: "tenant", version: 2, payload: { rules } }],
+      },
+      0,
+    );
+    const fresh = createIndexes(db);
+    await fresh.load();
+    expect(fresh.barcodeRules).toEqual(rules);
+    expect(fresh.barcodeCount).toBe(0);
+  });
+
   it("rebuilds from the database after a snapshot", async () => {
     const db = await newDb();
     await applySnapshot(
