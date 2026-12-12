@@ -2,7 +2,7 @@ import { appendAudit, withTenantTx } from "@wise-biz/db";
 import { createMemoryBus, createPgBus, defineConsumer } from "@wise-biz/events";
 import { uuidv7 } from "@wise-biz/ids";
 import pg from "pg";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { createRelay } from "../src/relay.ts";
 import { startWorker } from "../src/worker.ts";
@@ -476,6 +476,30 @@ describe("startWorker", () => {
       STORAGE_FORCE_PATH_STYLE: "true",
     });
     await w.stop();
+  });
+
+  it("runs the fx refresh job when FX_PROVIDER=ecb, and stops cleanly", async () => {
+    // The job runs at start: a stubbed fetch keeps the test off the real ECB feed.
+    const fetch = vi.fn(() => Promise.reject(new Error("offline")));
+    vi.stubGlobal("fetch", fetch);
+    try {
+      const w = startWorker(
+        {
+          NODE_ENV: "test",
+          LOG_LEVEL: "fatal",
+          DATABASE_WORKER_URL: db.workerUrl,
+          DATABASE_CHAINER_URL: db.chainerUrl,
+          WORKER_IDLE_MS: "10",
+          FX_PROVIDER: "ecb",
+        },
+        [],
+      );
+      await w.stop();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    for (const [url] of fetch.mock.calls as unknown as [string][])
+      expect(url).toMatch(/^https:\/\/www\.ecb\.europa\.eu\//);
   });
 
   it("chains audit rows within 5 s and stops all loops", async () => {
