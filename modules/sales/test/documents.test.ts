@@ -155,7 +155,8 @@ async function till(openingFloatMinor = 5000): Promise<Till> {
 const VARIANT = uuidv7();
 async function sell(
   k: Till,
-  over: { completedAt?: string; qty?: string; tenderKind?: string } = {},
+  over: { completedAt?: string; qty?: string; tenderKind?: string; gatewayIntentId?: string } = {},
+  salePorts: SalesPorts = ports,
 ) {
   const qty = over.qty ?? "2";
   const total = Number(qty) * 500;
@@ -191,6 +192,9 @@ async function sell(
         kind: over.tenderKind ?? "cash",
         amountMinor: total,
         ...(over.tenderKind === "card" ? { card: { provider: "acme", last4: "4242" } } : {}),
+        ...(over.gatewayIntentId === undefined
+          ? {}
+          : { gateway: { intentId: over.gatewayIntentId } }),
       },
     ],
     subtotalMinor: total,
@@ -204,10 +208,10 @@ async function sell(
   });
   // The quote stub answers 1000; scale so a sale of another size passes the same-inputs check.
   const ok = total === 1000 ? cmd : { ...cmd };
-  await tx((x) =>
-    completeSale(x, ports, k.t, ok, { priceTolerance: { bps: 10_000, minMinor: 1 } }),
+  const r = await tx((x) =>
+    completeSale(x, salePorts, k.t, ok, { priceTolerance: { bps: 10_000, minMinor: 1 } }),
   );
-  return cmd;
+  return Object.assign(cmd, { flags: r.body.flags });
 }
 
 const balance = async () =>
@@ -253,6 +257,7 @@ const returnCmd = (
     refundMinor?: number;
     disposition?: "restock" | "writeoff";
     kind?: string;
+    gatewayIntentId?: string;
   } = {},
 ) => {
   const refundMinor = over.refundMinor ?? 500;
@@ -279,7 +284,16 @@ const returnCmd = (
         disposition: over.disposition ?? "restock",
       },
     ],
-    tenders: [{ id: uuidv7(), kind: over.kind ?? "cash", amountMinor: refundMinor }],
+    tenders: [
+      {
+        id: uuidv7(),
+        kind: over.kind ?? "cash",
+        amountMinor: refundMinor,
+        ...(over.gatewayIntentId === undefined
+          ? {}
+          : { gateway: { intentId: over.gatewayIntentId } }),
+      },
+    ],
     totalMinor: refundMinor,
     meta: meta(k.t),
   });
@@ -688,5 +702,129 @@ describe("CloseShift", () => {
     expect(z.rows[0]?.z.sales.count).toBe(inShift);
     expect(racing.status === "fulfilled" ? 1 : 0).toBe(inShift);
     await fails(sell(k), "VALIDATION_FAILED");
+  });
+});
+
+describe("gateway (QR) tenders", () => {
+  // A stand-in for payments: records what sales asks of it and answers what a test sets.
+  const calls: { op: "claim" | "refund"; args: Record<string, unknown> }[] = [];
+  let claimed = true;
+  let queued = 500;
+  const gateway: SalesPorts = {
+    ...ports,
+    gateway: {
+      claim: (_tx, _t, args) => {
+        calls.push({ op: "claim", args });
+        return Promise.resolve(claimed);
+      },
+      refund: (_tx, _t, args) => {
+        calls.push({ op: "refund", args });
+        return Promise.resolve(queued);
+      },
+    },
+  };
+  const qr = { tenderKind: "bank_transfer" };
+  const reset = () => {
+    calls.length = 0;
+    claimed = true;
+    queued = 500;
+  };
+
+  it("claims the intent for the sale and stores it on the tender", async () => {
+    reset();
+    const k = await till();
+    const intentId = uuidv7();
+    const s = await sell(k, { ...qr, gatewayIntentId: intentId }, gateway);
+    expect(s.flags).toEqual([]);
+    expect(calls).toEqual([
+      { op: "claim", args: { intentId, saleId: s.id, amountMinor: 1000, currency: "USD" } },
+    ]);
+    const row = await admin.query<{ gateway_intent_id: string | null }>(
+      "select gateway_intent_id from sales.sale_tenders where sale_id = $1",
+      [s.id],
+    );
+    expect(row.rows[0]?.gateway_intent_id).toBe(intentId);
+  });
+
+  it("an unclaimable intent, or no gateway at all, keeps the sale and flags it", async () => {
+    reset();
+    const k = await till();
+    claimed = false;
+    expect((await sell(k, { ...qr, gatewayIntentId: uuidv7() }, gateway)).flags).toEqual([
+      "gateway_tender_unverified",
+    ]);
+    expect((await sell(k, { ...qr, gatewayIntentId: uuidv7() })).flags).toEqual([
+      "gateway_tender_unverified",
+    ]);
+    // A plain bank transfer without an intent never reaches the gateway.
+    calls.length = 0;
+    expect((await sell(k, qr, gateway)).flags).toEqual([]);
+    expect(calls).toEqual([]);
+  });
+
+  it("a void refunds every capture the sale claimed", async () => {
+    reset();
+    const k = await till();
+    const s = await sell(k, { ...qr, gatewayIntentId: uuidv7() }, gateway);
+    calls.length = 0;
+    const v = voidCmd(k, s.id);
+    await tx((x) => voidSale(x, gateway, k.t, v));
+    expect(calls).toEqual([
+      { op: "refund", args: { saleId: s.id, currency: "USD", reason: "sale_voided" } },
+    ]);
+    // A replay writes nothing and asks for nothing again.
+    calls.length = 0;
+    expect((await tx((x) => voidSale(x, gateway, k.t, v))).replayed).toBe(true);
+    expect(calls).toEqual([]);
+  });
+
+  it("a return refunds its QR tender through the gateway and flags any shortfall", async () => {
+    reset();
+    const k = await till();
+    const intentId = uuidv7();
+    const s = await sell(k, { ...qr, gatewayIntentId: intentId }, gateway);
+    calls.length = 0;
+    const full = returnCmd(k, s.id, { kind: "bank_transfer", gatewayIntentId: intentId });
+    const r = await tx((x) => completeReturn(x, gateway, k.t, full));
+    expect(r.body.flags).toEqual([]);
+    expect(calls).toEqual([
+      {
+        op: "refund",
+        args: {
+          saleId: s.id,
+          currency: "USD",
+          reason: "sale_returned",
+          intentId,
+          amountMinor: 500,
+        },
+      },
+    ]);
+    const row = await admin.query<{ gateway_intent_id: string | null }>(
+      "select gateway_intent_id from sales.return_tenders where return_id = $1",
+      [full.id],
+    );
+    expect(row.rows[0]?.gateway_intent_id).toBe(intentId);
+    queued = 200;
+    const short = returnCmd(k, s.id, { kind: "bank_transfer", gatewayIntentId: intentId });
+    expect((await tx((x) => completeReturn(x, gateway, k.t, short))).body.flags).toEqual([
+      "gateway_refund_short",
+    ]);
+  });
+
+  it("a no-receipt QR refund has no capture to return and is flagged", async () => {
+    reset();
+    const k = await till();
+    const good = await override(k, "sales:return_no_receipt");
+    const base = returnCmd(k, uuidv7(), { kind: "bank_transfer", gatewayIntentId: uuidv7() });
+    const cmd = CompleteReturnSchema.parse({
+      ...base,
+      saleId: null,
+      overrideId: good.id,
+      lines: [{ ...base.lines[0], saleLine: undefined }],
+    });
+    expect((await tx((x) => completeReturn(x, gateway, k.t, cmd))).body.flags).toEqual([
+      "gateway_refund_short",
+    ]);
+    expect(calls).toEqual([]);
   });
 });

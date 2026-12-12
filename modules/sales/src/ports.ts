@@ -108,10 +108,34 @@ export interface TenancyPort {
   policyVersion(tx: TxHandle, tenantId: string): Promise<number>;
 }
 
+/** Payments (P2-08b-3): the QR intents a terminal opened, settled by the sale that names them. */
+export interface GatewayTenderPort {
+  /** Claims this terminal's captured intent for the sale (exact amount and currency); false when it does not match. */
+  claim(
+    tx: TxHandle,
+    t: TerminalContext,
+    req: { intentId: string; saleId: string; amountMinor: number; currency: string },
+  ): Promise<boolean>;
+  /** Queues gateway refunds for the sale's claimed captures (one intent, up to an amount); returns the amount queued. */
+  refund(
+    tx: TxHandle,
+    t: TerminalContext,
+    req: {
+      saleId: string;
+      currency: string;
+      reason: "sale_voided" | "sale_returned";
+      intentId?: string;
+      amountMinor?: number;
+    },
+  ): Promise<number>;
+}
+
 export interface SalesPorts {
   readonly inventory: InventoryPort;
   readonly pricing: PricingPort;
   readonly tenancy: TenancyPort;
+  /** Absent: a gateway tender cannot be verified and is flagged `gateway_tender_unverified`. */
+  readonly gateway?: GatewayTenderPort;
 }
 
 export interface SalesOptions {

@@ -142,6 +142,12 @@ export async function voidSale(
       t.tenantId,
       cmd.saleId,
     ]);
+    // Every QR capture the sale claimed goes back to the shopper, in this transaction (payments queues the refunds).
+    await ports.gateway?.refund(tx, t, {
+      saleId: cmd.saleId,
+      currency: sale.currency,
+      reason: "sale_voided",
+    });
     const stock = await ports.inventory.recordMovements(
       tx,
       commandContext(t, cmd.operatorId),

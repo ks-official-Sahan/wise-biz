@@ -255,6 +255,20 @@ export async function completeSale(
   ]);
   const stock = await planStock(tx, ports, t, cmd);
   for (const f of stock.flags) flags.add(f);
+  // A QR tender counts once payments confirms this terminal captured exactly that amount. Otherwise the sale stands
+  // (the shopper left with the goods) and is flagged; the capture surfaces as an unclaimed recon issue.
+  for (const x of cmd.tenders) {
+    if (x.gateway === undefined) continue;
+    const claimed =
+      ports.gateway !== undefined &&
+      (await ports.gateway.claim(tx, t, {
+        intentId: x.gateway.intentId,
+        saleId: cmd.id,
+        amountMinor: x.amountMinor,
+        currency: cmd.currency,
+      }));
+    if (!claimed) flags.add("gateway_tender_unverified");
+  }
   const flagList = [...flags].sort();
 
   return pgErrors(async () => {
@@ -338,12 +352,14 @@ export async function completeSale(
     await tx.query(
       `insert into sales.sale_tenders (id, tenant_id, sale_id, kind, amount_minor, received_minor, change_minor,
          foreign_currency, foreign_amount_minor, fx_rate, card_provider, card_ref, card_auth_code, card_last4,
-         card_brand)
+         card_brand, gateway_intent_id)
        select x.id, $1, $2, x.kind, x.amount_minor, x.received_minor, x.change_minor, x.foreign_currency,
-         x.foreign_amount_minor, x.fx_rate, x.card_provider, x.card_ref, x.card_auth_code, x.card_last4, x.card_brand
+         x.foreign_amount_minor, x.fx_rate, x.card_provider, x.card_ref, x.card_auth_code, x.card_last4, x.card_brand,
+         x.gateway_intent_id
        from jsonb_to_recordset($3::jsonb) as x(id uuid, kind text, amount_minor bigint, received_minor bigint,
          change_minor bigint, foreign_currency char(3), foreign_amount_minor bigint, fx_rate numeric,
-         card_provider text, card_ref text, card_auth_code text, card_last4 char(4), card_brand text)`,
+         card_provider text, card_ref text, card_auth_code text, card_last4 char(4), card_brand text,
+         gateway_intent_id uuid)`,
       [
         t.tenantId,
         cmd.id,
@@ -362,6 +378,7 @@ export async function completeSale(
             card_auth_code: x.card?.authCode ?? null,
             card_last4: x.card?.last4 ?? null,
             card_brand: x.card?.brand ?? null,
+            gateway_intent_id: x.gateway?.intentId ?? null,
           })),
         ),
       ],

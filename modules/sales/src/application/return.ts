@@ -135,6 +135,22 @@ export async function completeReturn(
     };
     for (const f of await overrideFlags(tx, t, cmd.overrideId, need)) flags.add(f);
   }
+  // A QR refund tender goes back through the gateway against the sale's claimed capture; short of it is flagged
+  // (no receipt, another sale's intent, or already refunded) for the back office to settle by hand.
+  for (const x of cmd.tenders) {
+    if (x.gateway === undefined) continue;
+    const queued =
+      cmd.saleId === null || ports.gateway === undefined
+        ? 0
+        : await ports.gateway.refund(tx, t, {
+            saleId: cmd.saleId,
+            currency: cmd.currency,
+            reason: "sale_returned",
+            intentId: x.gateway.intentId,
+            amountMinor: x.amountMinor,
+          });
+    if (queued < x.amountMinor) flags.add("gateway_refund_short");
+  }
   const flagList = [...flags].sort();
   const restock: StockMovement[] = cmd.lines.flatMap((l, i) =>
     l.disposition === "restock"
@@ -205,14 +221,19 @@ export async function completeReturn(
       ],
     );
     await tx.query(
-      `insert into sales.return_tenders (id, tenant_id, return_id, kind, amount_minor)
-       select x.id, $1, $2, x.kind, x.amount_minor
-       from jsonb_to_recordset($3::jsonb) as x(id uuid, kind text, amount_minor bigint)`,
+      `insert into sales.return_tenders (id, tenant_id, return_id, kind, amount_minor, gateway_intent_id)
+       select x.id, $1, $2, x.kind, x.amount_minor, x.gateway_intent_id
+       from jsonb_to_recordset($3::jsonb) as x(id uuid, kind text, amount_minor bigint, gateway_intent_id uuid)`,
       [
         t.tenantId,
         cmd.id,
         JSON.stringify(
-          cmd.tenders.map((x) => ({ id: x.id, kind: x.kind, amount_minor: x.amountMinor })),
+          cmd.tenders.map((x) => ({
+            id: x.id,
+            kind: x.kind,
+            amount_minor: x.amountMinor,
+            gateway_intent_id: x.gateway?.intentId ?? null,
+          })),
         ),
       ],
     );

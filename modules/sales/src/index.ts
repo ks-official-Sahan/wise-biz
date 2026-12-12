@@ -38,6 +38,7 @@ export type { CashReceipt } from "./application/cash.ts";
 export { DEFAULT_OPTIONS } from "./ports.ts";
 export type {
   BatchFacts,
+  GatewayTenderPort,
   InventoryPort,
   OperatorFacts,
   PricingPort,
