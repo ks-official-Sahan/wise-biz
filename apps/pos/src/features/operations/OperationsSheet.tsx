@@ -292,7 +292,7 @@ export function OperationsSheet(p: OperationsSheetProps) {
                     }
                   />
                 </View>
-                <ReportRows report={closed.report} fmt={fmt} s={s} />
+                <ReportRows report={closed.report} fmt={fmt} locale={p.locale} s={s} />
                 <View style={s.stat}>
                   <Text>Counted</Text>
                   <Text numeric>{fmt(closed.countedMinor)}</Text>
@@ -332,7 +332,7 @@ export function OperationsSheet(p: OperationsSheetProps) {
               <View style={{ gap: 12 }}>
                 <Text variant="heading">Shift open</Text>
                 {report === undefined ? null : (
-                  <ReportRows report={report} fmt={fmt} s={s} hideExpected />
+                  <ReportRows report={report} fmt={fmt} locale={p.locale} s={s} hideExpected />
                 )}
                 <Text variant="label" tone="muted">
                   Cash in and out
@@ -569,11 +569,13 @@ export function OperationsSheet(p: OperationsSheetProps) {
 function ReportRows({
   report,
   fmt,
+  locale,
   s,
   hideExpected = false,
 }: {
   report: ZReport;
   fmt: (n: number) => string;
+  locale: string;
   s: { stat: object };
   hideExpected?: boolean;
 }) {
@@ -582,6 +584,11 @@ function ReportRows({
     [`Returns (${String(report.returnsCount)})`, fmt(report.returnsMinor)],
     [`Voided sales`, String(report.voidedCount)],
     ...Object.entries(report.byTender).map(([k, v]): [string, string] => [`Net ${k}`, fmt(v)]),
+    // Foreign notes stay in the drawer apart from base cash: counted per currency, not in Expected cash.
+    ...report.foreignCash.map((f): [string, string] => [
+      `Foreign cash ${f.currency}`,
+      formatMinor(f.salesMinor - f.voidedMinor, f.currency, locale),
+    ]),
     ["Pay in", fmt(report.payInMinor)],
     ["Pay out", fmt(report.payOutMinor)],
     ["Drops", fmt(report.dropsMinor)],

@@ -80,6 +80,26 @@ test("cash sale: exact amount, change screen, receipt printed, new sale", async 
   await expect(page.getByText("Cart is empty")).toBeVisible();
 });
 
+test("foreign cash: EUR at the synced rate, change in USD", async ({ page }) => {
+  await signIn(page);
+  await scan(page, TEA);
+  await scan(page, RICE);
+  await page.getByTestId("sell-pay").click();
+  await expect(page.getByTestId("tender-due")).toContainText("$14.30");
+  await page.getByTestId("tender-fx-EUR").click();
+  await expect(page.getByTestId("tender-fx-rate")).toContainText("1 EUR = 1.1 USD");
+  for (const k of ["2", "0"])
+    await page
+      .getByRole("button", { name: `Digit ${k}` })
+      .last()
+      .click();
+  // EUR 20.00 x 1.1 = $22.00 against $14.30 owed.
+  await expect(page.getByTestId("tender-fx-worth")).toContainText("Worth USD 22.00");
+  await page.getByTestId("tender-cash").click();
+  await expect(page.getByTestId("tender-change")).toContainText("$7.70");
+  await page.getByTestId("tender-new-sale").click();
+});
+
 test("split: part cash, rest by card; a decline is not possible with the approving mock, so the rest completes", async ({
   page,
 }) => {

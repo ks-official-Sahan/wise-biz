@@ -15,9 +15,10 @@ import { ScrollView, View } from "react-native";
 
 import { PointsPanel } from "../../loyalty/ui/PointsPanel.tsx";
 import { formatMinor } from "../../sell/model/view.ts";
-import { parseMajor, suggestedAmounts } from "../model/tender.ts";
+import { foreignCash, parseMajor, suggestedAmounts } from "../model/tender.ts";
 
 import type { LoyaltyView } from "../../loyalty/model/loyalty.ts";
+import type { FxOption } from "../model/fx.ts";
 import type { TenderState } from "../model/session.ts";
 
 const useStyles = createStyles((t) => ({
@@ -37,6 +38,9 @@ export interface TenderSheetProps {
   /** False hides the card button (no terminal set up, or offline without store and forward). */
   readonly cardAvailable: boolean;
   readonly onCash: (receivedMinor: number) => void;
+  /** Currencies with a current synced rate; empty hides the currency choice. */
+  readonly fx?: readonly FxOption[] | undefined;
+  readonly onForeignCash?: (f: { currency: string; receivedMinor: number; fxRate: string }) => void;
   readonly onCard: () => void;
   readonly onCancelCard: () => void;
   readonly onRemove: (id: string) => void;
@@ -71,16 +75,35 @@ export function TenderSheet(p: TenderSheetProps) {
   const s = useStyles();
   const [entry, setEntry] = useState("");
   const [pointsOpen, setPointsOpen] = useState(false);
+  // The currency the keypad counts in: undefined is the sale currency.
+  const [fxPick, setFxPick] = useState<FxOption>();
   const { state } = p;
   const owed = state.remainingMinor;
   const money_ = (minor: number) => money(minor, p.currency);
-  const typed = entry === "" ? undefined : parseMajor(entry, p.currency);
+  const entryCurrency = fxPick?.currency ?? p.currency;
+  const typed = entry === "" ? undefined : parseMajor(entry, entryCurrency);
+  const fxPreview =
+    fxPick === undefined || typed === undefined
+      ? undefined
+      : foreignCash(owed, p.currency, {
+          currency: fxPick.currency,
+          receivedMinor: typed,
+          fxRate: fxPick.rate,
+        });
+  const fxOptions = p.onForeignCash === undefined ? [] : (p.fx ?? []);
+
+  const pickCurrency = (o: FxOption | undefined) => {
+    setFxPick(o);
+    setEntry("");
+  };
 
   const submitEntry = () => {
-    if (typed !== undefined && typed > 0) {
-      p.onCash(typed);
-      setEntry("");
-    }
+    if (typed === undefined || typed <= 0) return;
+    if (fxPick === undefined) p.onCash(typed);
+    else if (fxPreview !== undefined && fxPreview.amountMinor > 0)
+      p.onForeignCash?.({ currency: fxPick.currency, receivedMinor: typed, fxRate: fxPick.rate });
+    else return;
+    setEntry("");
   };
 
   if (state.phase === "done") {
@@ -206,27 +229,61 @@ export function TenderSheet(p: TenderSheetProps) {
                 ) : null}
               </>
             )}
-            <View style={s.row}>
-              {suggestedAmounts(owed, p.currency).map((a, i) => (
+            {fxOptions.length === 0 ? null : (
+              <View style={s.row} accessibilityRole="radiogroup" accessibilityLabel="Cash currency">
                 <Chip
-                  key={a}
-                  label={
-                    a === owed
-                      ? `Exact ${formatMinor(a, p.currency, p.locale)}`
-                      : formatMinor(a, p.currency, p.locale)
-                  }
-                  selected={false}
+                  label={p.currency}
+                  selected={fxPick === undefined}
                   onPress={() => {
-                    p.onCash(a);
+                    pickCurrency(undefined);
                   }}
-                  testID={`tender-suggest-${String(i)}`}
+                  testID="tender-fx-base"
                 />
-              ))}
-            </View>
+                {fxOptions.map((o) => (
+                  <Chip
+                    key={o.currency}
+                    label={o.currency}
+                    selected={fxPick?.currency === o.currency}
+                    onPress={() => {
+                      pickCurrency(o);
+                    }}
+                    testID={`tender-fx-${o.currency}`}
+                  />
+                ))}
+              </View>
+            )}
+            {fxPick === undefined ? (
+              <View style={s.row}>
+                {suggestedAmounts(owed, p.currency).map((a, i) => (
+                  <Chip
+                    key={a}
+                    label={
+                      a === owed
+                        ? `Exact ${formatMinor(a, p.currency, p.locale)}`
+                        : formatMinor(a, p.currency, p.locale)
+                    }
+                    selected={false}
+                    onPress={() => {
+                      p.onCash(a);
+                    }}
+                    testID={`tender-suggest-${String(i)}`}
+                  />
+                ))}
+              </View>
+            ) : (
+              <Text variant="caption" tone="muted" testID="tender-fx-rate">
+                {`1 ${fxPick.currency} = ${fxPick.rate} ${p.currency}`}
+              </Text>
+            )}
             <View style={s.entry}>
               <Text variant="title" numeric testID="tender-entry">
-                {entry === "" ? "0" : entry}
+                {`${fxPick === undefined ? "" : `${fxPick.currency} `}${entry === "" ? "0" : entry}`}
               </Text>
+              {fxPreview === undefined ? null : (
+                <Text variant="caption" tone="muted" testID="tender-fx-worth">
+                  {`Worth ${p.currency} ${formatMinor(fxPreview.amountMinor + fxPreview.changeMinor, p.currency, p.locale)}`}
+                </Text>
+              )}
             </View>
             <NumberPad
               allowDecimal
@@ -239,9 +296,15 @@ export function TenderSheet(p: TenderSheetProps) {
               testID="tender-pad"
             />
             <Button
-              label="Take cash"
+              label={fxPick === undefined ? "Take cash" : `Take ${fxPick.currency} cash`}
               onPress={submitEntry}
-              disabled={busy || typed === undefined || typed <= 0 || state.needsSave === true}
+              disabled={
+                busy ||
+                typed === undefined ||
+                typed <= 0 ||
+                state.needsSave === true ||
+                (fxPick !== undefined && (fxPreview?.amountMinor ?? 0) <= 0)
+              }
               fullWidth
               testID="tender-cash"
             />
@@ -284,7 +347,11 @@ export function TenderSheet(p: TenderSheetProps) {
               <ListRow
                 key={t.id}
                 title={
-                  t.card?.last4 === undefined ? KIND[t.kind] : `${KIND[t.kind]} ****${t.card.last4}`
+                  t.card?.last4 !== undefined
+                    ? `${KIND[t.kind]} ****${t.card.last4}`
+                    : t.foreign !== undefined
+                      ? `${KIND[t.kind]} ${t.foreign.currency} ${formatMinor(t.foreign.amountMinor, t.foreign.currency, p.locale)}`
+                      : KIND[t.kind]
                 }
                 trailing={<MoneyText value={money_(t.amountMinor)} locale={p.locale} size="sm" />}
                 {...(t.kind === "card"

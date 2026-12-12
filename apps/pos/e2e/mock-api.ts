@@ -49,6 +49,19 @@ const SNAPSHOTS: Record<string, { cursor: string; rows: unknown[] }> = {
     cursor: "p1",
     rows: [
       {
+        entity: "fx_rate",
+        id: "fx1",
+        version: 1,
+        payload: {
+          fxRateId: "fx1",
+          base: "EUR",
+          quote: "USD",
+          rate: "1.1",
+          // An hour old, so it sits inside the POS freshness window whenever the suite runs.
+          validFrom: new Date(Date.now() - 3_600_000).toISOString(),
+        },
+      },
+      {
         entity: "price_list",
         id: "pl1",
         version: 1,
@@ -167,6 +180,8 @@ export async function mockApi(page: Routable): Promise<void> {
         return json(200, {
           sessionId: "s",
           userId: "u1",
+          // A cashier: runs the till, but voids past the window, returns and line edits need a supervisor.
+          permissions: ["sales:cash", "sales:shift"],
           expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
         });
       case "/v1/devices/pin-logout":

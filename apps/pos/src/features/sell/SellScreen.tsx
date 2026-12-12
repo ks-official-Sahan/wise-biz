@@ -22,6 +22,7 @@ import { OverrideSheet } from "../overrides/OverrideSheet.tsx";
 import { unavailableOverridePort } from "../overrides/port.ts";
 import { commitSale, loadLocations } from "../tender/model/commit.ts";
 import { receiptJob } from "../tender/model/drawer.ts";
+import { loadFxRates } from "../tender/model/fx.ts";
 import { buildReceiptDoc } from "../tender/model/receipt-doc.ts";
 import { loadReceiptTemplate } from "../tender/model/receipt-template.ts";
 import { createTenderSession } from "../tender/model/session.ts";
@@ -39,6 +40,7 @@ import type { RecentCustomer } from "../customers/model/attach.ts";
 import type { LoyaltyView } from "../loyalty/model/loyalty.ts";
 import type { OverridePort } from "../overrides/port.ts";
 import type { QuickItem, SellTotals, SellViewProps } from "./ui/types.ts";
+import type { FxOption } from "../tender/model/fx.ts";
 import type { TenderSession, TenderState } from "../tender/model/session.ts";
 
 const useStyles = createStyles((t) => ({
@@ -135,6 +137,7 @@ export function SellScreen({
     session: TenderSession;
     state: TenderState;
     payable: number;
+    fx: readonly FxOption[];
   }>();
 
   const tenderState = tender?.state;
@@ -266,8 +269,13 @@ export function SellScreen({
     const { customerId, approvals, note, quoteId } = st.cart;
     const operator = st.session.operator?.userId ?? "";
     const saleId = uuidv7();
-    Promise.all([loadLocations(deps.db), loadReceiptTemplate(deps.db, deps.branchId)])
-      .then(([locations, layout]) => {
+    Promise.all([
+      loadLocations(deps.db),
+      loadReceiptTemplate(deps.db, deps.branchId),
+      // Foreign cash is optional: a bad rate row must never block taking payment.
+      loadFxRates(deps.db, pricing.totals.currency, Date.now()).catch((): FxOption[] => []),
+    ])
+      .then(([locations, layout, fx]) => {
         if (!locations.ready) {
           say(
             "This branch has no stock location yet. Wait for the first sync to finish.",
@@ -328,7 +336,7 @@ export function SellScreen({
             setTender((t) => (t?.session !== session ? t : { ...t, state }));
           },
         });
-        setTender({ session, state: session.state(), payable: pricing.totals.totalMinor });
+        setTender({ session, state: session.state(), payable: pricing.totals.totalMinor, fx });
       })
       .catch(reportError);
   }, [controller, device, devices, locale, model, say, store]);
@@ -551,6 +559,10 @@ export function SellScreen({
           }
           onCash={(m) => {
             tender.session.addCash(m).catch(reportError);
+          }}
+          fx={tender.fx}
+          onForeignCash={(f) => {
+            tender.session.addForeignCash(f).catch(reportError);
           }}
           onCard={() => {
             tender.session.takeCard().catch(reportError);
