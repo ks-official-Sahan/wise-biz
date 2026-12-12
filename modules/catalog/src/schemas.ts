@@ -88,6 +88,43 @@ export const SetBarcodesSchema = z
   .strict()
   .openapi("SetBarcodes");
 
+/** One in-store label layout: `prefix` + item code + value + EAN check digit. The value takes the digits left over. */
+export const BarcodeRuleInputSchema = z
+  .object({
+    prefix: z.string().regex(/^2\d$/, "prefix must be 20 to 29"),
+    itemDigits: z.number().int().min(1).max(9),
+    kind: z.enum(["weight_g", "price_minor", "qty"]),
+  })
+  .strict();
+export const BARCODE_RULES_MAX = 10;
+export const PutBarcodeRulesSchema = z
+  .object({
+    /** The version read (0 = never configured). */
+    version: z.number().int().min(0),
+    /** An empty list turns in-store labels off; it does not bring back the built-in layout. */
+    rules: z
+      .array(BarcodeRuleInputSchema)
+      .max(BARCODE_RULES_MAX)
+      .refine((r) => new Set(r.map((x) => x.prefix)).size === r.length, "each prefix once"),
+  })
+  .strict()
+  .openapi("PutBarcodeRules");
+export type PutBarcodeRulesInput = z.infer<typeof PutBarcodeRulesSchema>;
+export const BarcodeRuleSchema = z.object({
+  prefix: z.string(),
+  itemDigits: z.number().int(),
+  valueDigits: z.number().int(),
+  kind: z.enum(["weight_g", "price_minor", "qty"]),
+});
+export const BarcodeRulesSchema = z
+  .object({
+    /** null: never configured, so tills use the built-in layout (20 weight, 21 price; 5 + 5 digits). */
+    rules: z.array(BarcodeRuleSchema).nullable(),
+    version: z.number().int(),
+  })
+  .openapi("BarcodeRules");
+export type BarcodeRulesDto = z.infer<typeof BarcodeRulesSchema>;
+
 export const CreateCategorySchema = z
   .object({ id: uuid7.optional(), name: name(120), parentId: uuid7.nullable().optional() })
   .strict()

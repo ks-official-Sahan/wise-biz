@@ -2,6 +2,7 @@ import { createRoute, z } from "@hono/zod-openapi";
 import { withTenantTx } from "@wise-biz/db";
 import { authorize, requireTenant, requireTerminal, runCommand } from "@wise-biz/module-kit";
 
+import { getBarcodeRules, putBarcodeRulesCommand } from "./application/barcode-rules.ts";
 import {
   addVariantCommand,
   createProductCommand,
@@ -29,6 +30,7 @@ import {
 } from "./application/taxonomy.ts";
 import {
   BarcodeLookupSchema,
+  BarcodeRulesSchema,
   BarcodeSchema,
   CategorySchema,
   CreateCategorySchema,
@@ -40,6 +42,7 @@ import {
   LookupVariantsQuerySchema,
   ProductPageSchema,
   ProductSchema,
+  PutBarcodeRulesSchema,
   SetBarcodesSchema,
   TagSchema,
   UnitConversionSchema,
@@ -146,6 +149,24 @@ const routes = {
         ...json(z.object({ variantId: z.string(), barcodes: z.array(BarcodeSchema) })),
       },
     },
+  }),
+  getBarcodeRules: createRoute({
+    method: "get",
+    path: "/v1/catalog/barcode-rules",
+    tags,
+    summary:
+      "In-store label layouts (prefix 20-29); rules null = never set, tills use the built-in layout",
+    middleware: read,
+    responses: { 200: { description: "Layouts", ...json(BarcodeRulesSchema) } },
+  }),
+  putBarcodeRules: createRoute({
+    method: "put",
+    path: "/v1/catalog/barcode-rules",
+    tags,
+    summary: "Replace the label layouts (optimistic lock on version; 0 on first set)",
+    middleware: write,
+    request: body(PutBarcodeRulesSchema),
+    responses: { 200: { description: "Layouts", ...json(BarcodeRulesSchema) } },
   }),
   lookupVariants: createRoute({
     method: "get",
@@ -298,6 +319,14 @@ export function mountRoutes(app: OpenAPIHono<AppEnv>, deps: ModuleDeps): void {
     return command(c, SetBarcodesSchema, (tx, b, ctx) => setBarcodesCommand(tx, ctx, id, b));
   });
 
+  app.openapi(routes.getBarcodeRules, async (c) => {
+    const tenant = requireTenant(c);
+    const r = await withTenantTx(deps.pool, tenant, (tx) => getBarcodeRules(tx, tenant.tenantId));
+    return c.json(r, 200);
+  });
+  app.openapi(routes.putBarcodeRules, (c) =>
+    command(c, PutBarcodeRulesSchema, (tx, b, ctx) => putBarcodeRulesCommand(tx, ctx, b)),
+  );
   app.openapi(routes.lookupVariants, async (c) => {
     const tenant = requireTenant(c);
     const { ids } = c.req.valid("query");

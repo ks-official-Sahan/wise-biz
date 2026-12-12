@@ -342,6 +342,37 @@
         "required": ["code", "format", "variant", "product"],
         "type": "object"
       },
+      "BarcodeRules": {
+        "properties": {
+          "rules": {
+            "items": {
+              "properties": {
+                "itemDigits": {
+                  "type": "integer"
+                },
+                "kind": {
+                  "enum": ["weight_g", "price_minor", "qty"],
+                  "type": "string"
+                },
+                "prefix": {
+                  "type": "string"
+                },
+                "valueDigits": {
+                  "type": "integer"
+                }
+              },
+              "required": ["prefix", "itemDigits", "valueDigits", "kind"],
+              "type": "object"
+            },
+            "type": ["array", "null"]
+          },
+          "version": {
+            "type": "integer"
+          }
+        },
+        "required": ["rules", "version"],
+        "type": "object"
+      },
       "Batch": {
         "properties": {
           "currency": {
@@ -5075,6 +5106,41 @@
           }
         },
         "required": ["receipt", "purchaseOrder"],
+        "type": "object"
+      },
+      "PutBarcodeRules": {
+        "additionalProperties": false,
+        "properties": {
+          "rules": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "itemDigits": {
+                  "maximum": 9,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "kind": {
+                  "enum": ["weight_g", "price_minor", "qty"],
+                  "type": "string"
+                },
+                "prefix": {
+                  "pattern": "^2\\d$",
+                  "type": "string"
+                }
+              },
+              "required": ["prefix", "itemDigits", "kind"],
+              "type": "object"
+            },
+            "maxItems": 10,
+            "type": "array"
+          },
+          "version": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["version", "rules"],
         "type": "object"
       },
       "PutStorefrontSite": {
@@ -11140,6 +11206,50 @@
         },
         "summary": "CSV export of the filtered log (at most 10000 rows; the export is itself audited)",
         "tags": ["audit"]
+      }
+    },
+    "/v1/catalog/barcode-rules": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarcodeRules"
+                }
+              }
+            },
+            "description": "Layouts"
+          }
+        },
+        "summary": "In-store label layouts (prefix 20-29); rules null = never set, tills use the built-in layout",
+        "tags": ["catalog"]
+      },
+      "put": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutBarcodeRules"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarcodeRules"
+                }
+              }
+            },
+            "description": "Layouts"
+          }
+        },
+        "summary": "Replace the label layouts (optimistic lock on version; 0 on first set)",
+        "tags": ["catalog"]
       }
     },
     "/v1/catalog/barcodes/{code}": {

@@ -62,6 +62,23 @@ export const BarcodeChangedV1 = defineEvent(
   }),
 );
 
+/** The whole label layout list after a change; tills decode in-store EAN-13 labels with it (no refetch). */
+export const BarcodeRulesUpdatedV1 = defineEvent(
+  "catalog.barcode_rules.updated",
+  1,
+  z.object({
+    rules: z.array(
+      z.object({
+        prefix: z.string(),
+        itemDigits: z.number().int(),
+        valueDigits: z.number().int(),
+        kind: z.enum(["weight_g", "price_minor", "qty"]),
+      }),
+    ),
+    version: z.number().int().min(1),
+  }),
+);
+
 /** Starts (or resumes) an import job in the workers (ADR 0012). */
 export const ImportRequestedV1 = defineEvent(
   "catalog.import.requested",
@@ -74,5 +91,6 @@ export const CATALOG_EVENTS = [
   VariantUpsertedV1,
   VariantArchivedV1,
   BarcodeChangedV1,
+  BarcodeRulesUpdatedV1,
   ImportRequestedV1,
 ] as const;

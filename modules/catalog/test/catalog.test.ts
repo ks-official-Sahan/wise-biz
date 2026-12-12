@@ -533,6 +533,84 @@ describe("media", () => {
   });
 });
 
+describe("barcode rules", () => {
+  interface Rules {
+    rules: { prefix: string; itemDigits: number; valueDigits: number; kind: string }[] | null;
+    version: number;
+  }
+  const get = async () => json<Rules>(await send("GET", "/v1/catalog/barcode-rules"));
+  const put = (body: unknown) => send("PUT", "/v1/catalog/barcode-rules", body);
+
+  it("reads null (the built-in layout) until a business sets its own, then versions each change", async () => {
+    expect(await get()).toEqual({ rules: null, version: 0 });
+    const res = await put({
+      version: 0,
+      rules: [
+        { prefix: "20", itemDigits: 5, kind: "weight_g" },
+        { prefix: "23", itemDigits: 4, kind: "qty" },
+      ],
+    });
+    expect(res.status).toBe(200);
+    const want = {
+      rules: [
+        { prefix: "20", itemDigits: 5, valueDigits: 5, kind: "weight_g" },
+        { prefix: "23", itemDigits: 4, valueDigits: 6, kind: "qty" },
+      ],
+      version: 1,
+    };
+    expect(await json<Rules>(res)).toEqual(want);
+    expect(await get()).toEqual(want);
+    expect((await outbox("catalog.barcode_rules.updated")).at(-1)).toEqual(want);
+
+    // An empty list is a choice: no in-store labels at all (the built-in layout no longer applies).
+    const off = await put({ version: 1, rules: [] });
+    expect(await json<Rules>(off)).toEqual({ rules: [], version: 2 });
+    expect((await outbox("catalog.barcode_rules.updated")).at(-1)).toEqual({
+      rules: [],
+      version: 2,
+    });
+  });
+
+  it("rejects a stale version, bad layouts and repeated prefixes", async () => {
+    const { version } = await get();
+    expect((await put({ version: version + 5, rules: [] })).status).toBe(409);
+    const bad = [
+      [{ prefix: "19", itemDigits: 5, kind: "weight_g" }],
+      [{ prefix: "2", itemDigits: 5, kind: "weight_g" }],
+      [{ prefix: "20", itemDigits: 0, kind: "weight_g" }],
+      [{ prefix: "20", itemDigits: 10, kind: "weight_g" }],
+      [{ prefix: "20", itemDigits: 5, kind: "volume" }],
+      [
+        { prefix: "20", itemDigits: 5, kind: "weight_g" },
+        { prefix: "20", itemDigits: 4, kind: "price_minor" },
+      ],
+      Array.from({ length: 11 }, (_, i) => ({
+        prefix: `2${String(i % 10)}`,
+        itemDigits: 5,
+        kind: "qty",
+      })),
+    ];
+    for (const rules of bad) expect((await put({ version, rules })).status).toBe(422);
+    expect((await get()).version).toBe(version);
+  });
+
+  it("is per business, and changing it needs catalog:write (404 otherwise)", async () => {
+    tenantId = OTHER;
+    try {
+      expect(await get()).toEqual({ rules: null, version: 0 });
+    } finally {
+      tenantId = T;
+    }
+    role = "cashier";
+    try {
+      expect((await send("GET", "/v1/catalog/barcode-rules")).status).toBe(200);
+      expect((await put({ version: 0, rules: [] })).status).toBe(404);
+    } finally {
+      role = "owner";
+    }
+  });
+});
+
 describe("variantNames", () => {
   it("returns names for known ids only and skips the query for an empty list", async () => {
     const p = await product({
