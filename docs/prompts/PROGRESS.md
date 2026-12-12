@@ -108,10 +108,10 @@ Started 2026-11-08 at the owner's instruction, before the P1-16 gate passed (the
 - [ ] (verification) Four DB-heavy tests fail only when the machine is loaded: api `/ready` with a stopped Postgres, api `sync-burst` and `wiring` hooks (60 s container start), workers `relay` expired-lease. They pass alone. Make them independent of container start time (shared container per package, longer hooks, or fake clocks) — owner: P1-16 Mitigation 2026-11-04: api and workers test and hook timeout raised from 60 s to 120 s (not yet proven under load; keep open until a loaded full run is green).
 
 <!-- - [ ] (P0-04) example: add GS1 exponent edge cases — owner: next step that touches money -->
-- [ ] (P0-01) `prepare: lefthook install` fails without `.git` (Docker/CI): set `LEFTHOOK=0` or guard it — owner: P0-02/P0-03
+- [x] (P0-01) `prepare: lefthook install` fails without `.git` (Docker/CI): set `LEFTHOOK=0` or guard it — owner: P0-02/P0-03 — done 2026-12-13: `prepare` skips `lefthook install` when there is no `.git`.
 - [ ] (P0-01) Lefthook `stage_fixed` with partially staged files: confirm unstaged hunks are not staged — owner: P0-03
-- [ ] (P0-01) `deps:graph` pipe has no pipefail — owner: P0-03
-- [ ] (P0-01) Remove `minimumReleaseAgeExclude` (commitlint 21.2.4) from `pnpm-workspace.yaml` after 2026-10-21 — owner: next step touching deps
+- [x] (P0-01) `deps:graph` pipe has no pipefail — owner: P0-03 — done 2026-12-13: depcruise writes `node_modules/.deps-graph.dot`, then `dot` runs only if it succeeded.
+- [x] (P0-01) Remove `minimumReleaseAgeExclude` (commitlint 21.2.4) from `pnpm-workspace.yaml` after 2026-10-21 — owner: next step touching deps — done 2026-12-13: commitlint entries removed (aged out); the later expo-font and next 16.4.3 entries stay. Offline frozen install passes.
 - [x] (P0-02) `assertProductionEnv` skips everything when NODE_ENV is unset/misspelled — fixed in P0-06b: NODE_ENV required, main.ts calls assertProductionEnv
 - [ ] (P0-02) Length/placeholder checks cover `*_SECRET` (+ placeholder on `*_KEY`/`*_PASSWORD`); list prod-sensitive keys explicitly (API keys, DB passwords) — owner: P0-06
 - [ ] (P0-02) Dev storage creds duplicated in compose.yaml and .env.example; `db:psql` puts dev password in argv (dev-only) — owner: P0-03

@@ -24,15 +24,8 @@ allowBuilds:
   # script downloads a binary and is not needed (docs/adr/0025-sentry-in-the-console.md).
   "@sentry/cli": false
 
-# commitlint 21.2.4 was younger than pnpm's minimumReleaseAge at install (2026-10-19).
-# Remove this list once it ages out (after ~2026-10-21).
+# Versions younger than pnpm's minimumReleaseAge when they were installed. Remove each once it ages out.
 minimumReleaseAgeExclude:
-  - "@commitlint/cli@21.2.4"
-  - "@commitlint/config-conventional@21.2.4"
-  - "@commitlint/ensure@21.2.4"
-  - "@commitlint/lint@21.2.4"
-  - "@commitlint/load@21.2.4"
-  - "@commitlint/rules@21.2.4"
   - expo-font@58.0.10
   - "@next/env@16.4.3"
   - "@next/swc-darwin-arm64@16.4.3"
