@@ -50,6 +50,18 @@ describe("resolveScan", () => {
     expect(resolveScan(withCheck("200123400000"), deps)).toMatchObject({ type: "unknown" });
   });
 
+  it("marks labels that carry a quantity, so counting and receiving use it instead of a typed one", () => {
+    expect(resolveScan(withCheck("200123401250"), deps)).toMatchObject({ measured: true });
+    const qty = {
+      ...deps,
+      rules: [{ prefix: "20", itemDigits: 5, valueDigits: 5, kind: "qty" as const }],
+    };
+    expect(resolveScan(withCheck("200123400003"), qty)).toMatchObject({ measured: true });
+    // A price label fixes the price of one item; a plain barcode is one item.
+    expect(resolveScan(withCheck("210123400995"), deps)).not.toHaveProperty("measured");
+    expect(resolveScan("4006381333931", deps)).not.toHaveProperty("measured");
+  });
+
   it("is unknown for anything it cannot place", () => {
     expect(resolveScan("9780306406157", deps)).toEqual({ type: "unknown", code: "9780306406157" });
     expect(resolveScan("   ", deps)).toEqual({ type: "unknown", code: "" });

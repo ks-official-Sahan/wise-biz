@@ -104,12 +104,13 @@ export function ReceiveSheet(p: ReceiveSheetProps) {
       const base = undoLeak(received, lastEdit.current, burstAt);
       const r = resolveScan(raw, { variantForBarcode: deps.indexes.variantForBarcode });
       const line = r.type === "variant" ? scanLine(current.lines, base, r.variantId) : undefined;
-      if (line === undefined) {
+      if (line === undefined || r.type !== "variant") {
         setReceived(base);
         say(`Barcode ${raw.trim()} is not on this transfer.`, "danger");
         return;
       }
-      const next = fromQty4((toQty4(base[line] ?? "0") ?? 0) + 10_000);
+      // A weight or count label adds what it carries; any other scan is one item.
+      const next = fromQty4((toQty4(base[line] ?? "0") ?? 0) + (toQty4(r.qty) ?? 10_000));
       setReceived({ ...base, [line]: next });
       setCode("");
       say(`Line ${String(line)}: ${next}.`, "success");

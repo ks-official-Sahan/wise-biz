@@ -12,6 +12,8 @@ export type ScanResult =
       readonly variantId: string;
       /** Quantity to add (a weight label carries it). */
       readonly qty: string;
+      /** A weight or count label carries the quantity: counting and receiving take it over a typed one. */
+      readonly measured?: true;
       /** A price label fixes the line price. */
       readonly priceOverrideMinor?: number;
       /** A GS1 code can carry the batch; the cart keeps it for inventory (P1-10). */
@@ -53,7 +55,7 @@ export function resolveScan(raw: string, deps: ScanDeps): ScanResult {
         // grams -> kilograms: 1250 g = 1.25 (value * 10 ten-thousandths).
         return custom.value === 0
           ? unknown
-          : { type: "variant", variantId: id, qty: fromQty4(custom.value * 10) };
+          : { type: "variant", variantId: id, qty: fromQty4(custom.value * 10), measured: true };
       }
       if (custom.kind === "price_minor") {
         return custom.value === 0
@@ -62,7 +64,7 @@ export function resolveScan(raw: string, deps: ScanDeps): ScanResult {
       }
       return custom.value === 0
         ? unknown
-        : { type: "variant", variantId: id, qty: String(custom.value) };
+        : { type: "variant", variantId: id, qty: String(custom.value), measured: true };
     }
     case "gs1": {
       const { gtin, batch } = d.fields;

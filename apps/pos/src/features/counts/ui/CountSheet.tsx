@@ -90,13 +90,14 @@ export function CountSheet(p: CountSheetProps) {
   const count = useCallback(
     (raw: string, burstAt?: number): Promise<void> => {
       if (deps === undefined || countId === undefined) return Promise.resolve();
-      const n = qtyForScan(qty, qtyEdit.current, burstAt);
-      if (n !== qty) setQty(n);
+      const typed = qtyForScan(qty, qtyEdit.current, burstAt);
+      if (typed !== qty) setQty(typed);
       const r = resolveScan(raw, { variantForBarcode: deps.indexes.variantForBarcode });
       if (r.type !== "variant") {
         say(`Barcode ${raw.trim()} is not on this till.`, "danger");
         return Promise.resolve();
       }
+      const n = r.measured ? r.qty : typed;
       return recordScan(
         {
           transaction: deps.transaction,
