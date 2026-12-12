@@ -129,10 +129,17 @@ describe("pay link chain (payments links facet + shortlinks page)", () => {
     expect(opened.rows).toEqual([{ amount_minor: "5000", order_id: orderId }]);
   });
 
-  it("a part-payment link asks only for its amount", async () => {
-    const path = await createLink({ orderId: uuidv7(), amountMinor: 2000 });
+  it("a part-payment link shows and opens an intent for only its amount", async () => {
+    const orderId = uuidv7();
+    const path = await createLink({ orderId, amountMinor: 2000 });
     const page = await app.request(path);
     expect(page.status).toBe(200);
     expect(await page.text()).toContain("20.00");
+    expect((await app.request(path, { method: "POST" })).status).toBe(303);
+    const opened = await admin.query<{ amount_minor: string }>(
+      "select amount_minor from payments.intents where tenant_id = $1 and order_id = $2",
+      [T, orderId],
+    );
+    expect(opened.rows).toEqual([{ amount_minor: "2000" }]);
   });
 });
