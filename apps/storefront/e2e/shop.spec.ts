@@ -332,3 +332,50 @@ test("a price change reaches the product page within 10 seconds", async ({ page 
   );
   expect(Date.now() - t0).toBeLessThanOrEqual(PRICE_TIMEOUT_MS);
 });
+
+const MAILPIT = (process.env.MAILPIT_URL ?? "http://localhost:8025").replace(/\/+$/, "");
+
+/** The shopper's newest sign-in code from the dev mail catcher (the code leads the subject). */
+async function signInCode(to: string): Promise<string> {
+  const deadline = Date.now() + PROJECTION_TIMEOUT_MS;
+  while (Date.now() < deadline) {
+    const res = await fetch(`${MAILPIT}/api/v1/search?query=${encodeURIComponent(`to:"${to}"`)}`);
+    const found = (await res.json()) as { messages?: readonly { Subject: string }[] };
+    const code = /^(\d{6}) /.exec(found.messages?.[0]?.Subject ?? "")?.[1];
+    if (code !== undefined) return code;
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  throw new Error("no sign-in code arrived");
+}
+
+// Needs the API started with PAYMENTS_SIMULATOR_SECRET and PAYMENTS_SIMULATOR_API_URL (the dev gateway).
+test("shopper places a pickup order and pays it online on the gateway's page", async ({ page }) => {
+  const s = requireSeed();
+  const email = `shopper-${tag}@example.com`;
+
+  await page.goto(`/p/${s.productId}`);
+  const addButton = page.getByRole("button", { name: "Add to cart" });
+  await reloadUntil(page, async () => (await addButton.count()) === 1, PROJECTION_TIMEOUT_MS);
+  await addButton.click();
+  await expect(page.getByRole("status")).toContainText("Added to cart");
+
+  await page.goto("/checkout");
+  await page.getByLabel("Email").fill(email);
+  await page.getByRole("button", { name: "Send code" }).click();
+  await page.getByLabel(/^Code sent to/).fill(await signInCode(email));
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByRole("button", { name: "Place pickup order" }).click();
+  await expect(page).toHaveURL(/\/o\/[0-9a-f-]{36}$/);
+  const orderUrl = page.url();
+  await expect(page.locator("dt.order-due")).toHaveText("Pay at pickup");
+
+  await page.getByRole("button", { name: "Pay online" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("Pay");
+  await page.getByRole("button", { name: "Approve payment" }).click();
+
+  // The simulator tells the shop before it sends the shopper back, so the order is paid on arrival.
+  await expect(page).toHaveURL(orderUrl);
+  await expect(page.locator("dt.order-due")).toHaveText("Paid");
+  await expect(page.getByRole("button", { name: "Pay online" })).toHaveCount(0);
+  await noAxeViolations(page);
+});
