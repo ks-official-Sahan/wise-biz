@@ -194,7 +194,7 @@ Started 2026-11-08 at the owner's instruction, before the P1-16 gate passed (the
 - [ ] (P1-02a) `updatedSince` pages sort matches by id; switch to an `(updated_at, id)` keyset if change feeds get large — owner: P1-06
 - [ ] (P1-02b) FTS leg of a no-match prefix query ("coka:* & cola:*") plans a parallel seq scan (~18 ms at 100k); force the GIN path or skip FTS when the trigram leg suffices — owner: P1-16 perf pass
 - [ ] (P1-02c) XLSX import: pick a maintained streaming reader (not the stale npm `xlsx`) — owner: P1-13a console
-- [ ] (P1-02c) A worker crash leaves an import `running` until someone POSTs /start again: add a sweeper that re-queues stale running imports — owner: P1-14
+- [x] (P1-02c) A worker crash leaves an import `running` until someone POSTs /start again: the `catalog-import-sweep` worker job re-runs imports queued or running with no progress for 10 min, found through `catalog.stale_imports` (ADR 0033) on `imports_open_idx`; a live run keeps its advisory lock and is skipped (7e47ecb) — owner: P1-14
 - [ ] (P1-02d) Storage lifecycle rule for objects of deleted or never-confirmed media, and a public CDN base URL for POS image caching — owner: P1-15 deploy
 - [ ] (P1-02d) Console: resize to 128/512/1024 webp in the browser before upload — owner: P1-13a
 - [ ] (P1-06) k6 HTTP scenario `load/k6/sync-burst.js` (1,000 devices x 500 commands) with pre-signed RFC 9421 request fixtures; run against the compose stack and report p95 and throughput — owner: P1-15
