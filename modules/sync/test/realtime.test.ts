@@ -53,10 +53,12 @@ describe("channels", () => {
   });
 
   it("a branch hears every shared dataset and only its own locations' stock, capped", () => {
-    expect(channelsForBranch(["catalog", "stock_branch"], ["L1", "L2"])).toEqual([
+    expect(channelsForBranch(["catalog", "stock_branch", "counts"], ["L1", "L2"])).toEqual([
       "all:catalog",
       "l:L1:stock_branch",
       "l:L2:stock_branch",
+      "l:L1:counts",
+      "l:L2:counts",
     ]);
     const many = Array.from({ length: 200 }, (_, i) => `L${String(i)}`);
     expect(channelsForBranch(["stock_branch"], many)).toHaveLength(MAX_TICKET_CHANNELS);

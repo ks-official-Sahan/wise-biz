@@ -18,7 +18,8 @@ export type Dataset =
   | "policy_snapshot"
   | "entitlements"
   | "theme"
-  | "receipt_template";
+  | "receipt_template"
+  | "counts";
 
 export interface PullChange {
   readonly entity: string;

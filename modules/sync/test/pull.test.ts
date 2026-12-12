@@ -117,7 +117,7 @@ async function settled(tenantId: string): Promise<void> {
 const read = <R>(fn: Parameters<typeof withTenantTx<R>>[2], tenantId = T) =>
   withTenantTx(pool, { tenantId, requestId: "req-12345678" }, fn);
 const pull = (
-  dataset: "catalog" | "prices" | "tax" | "promotions" | "stock_branch" | "loyalty",
+  dataset: "catalog" | "prices" | "tax" | "promotions" | "stock_branch" | "loyalty" | "counts",
   cursor?: string,
   limit = 500,
   branch = BRANCH,
@@ -249,6 +249,41 @@ describe("changesOf", () => {
           version: 7,
           payload: { customerId: cust, balance: 40, accountVersion: 7 },
         },
+      ]);
+    // Open counts: scoped to the location, allowlisted (no quantities), dropped when counting ends.
+    const count = uuidv7();
+    expect(
+      changesOf(
+        event("inventory.count.started", {
+          countId: count,
+          locationId: LOC,
+          kind: "cycle",
+          blind: true,
+          variantIds: [v],
+          expectedQty: "9",
+        }),
+      ).rows,
+    ).toEqual([
+      {
+        dataset: "counts",
+        scopeKey: LOC,
+        entity: "count",
+        entityId: count,
+        op: "upsert",
+        version: 0,
+        payload: { countId: count, locationId: LOC, kind: "cycle", blind: true, variantIds: [v] },
+      },
+    ]);
+    // An event from before the till fields rode along: nothing to scan with.
+    expect(
+      changesOf(event("inventory.count.started", { countId: count, locationId: LOC })).rows,
+    ).toEqual([]);
+    for (const type of ["inventory.count.closed", "inventory.count.cancelled"])
+      expect(
+        changesOf(event(type, { countId: count, locationId: LOC, lineCount: 1, uncountedLines: 0 }))
+          .rows,
+      ).toMatchObject([
+        { dataset: "counts", scopeKey: LOC, entityId: count, op: "delete", payload: null },
       ]);
     // One published theme per tenant: the device keeps the newest under a fixed id.
     const input = { brand: "#0f766e" };
@@ -478,6 +513,22 @@ describe("pull", () => {
     branchLocations = [];
     expect((await pull("stock_branch", undefined, 500, OTHER_BRANCH)).changes).toEqual([]);
     branchLocations = [LOC];
+    // Open counts follow the same location scope.
+    const mineCount = uuidv7();
+    const otherCount = uuidv7();
+    for (const [countId, locationId] of [
+      [mineCount, LOC],
+      [otherCount, OTHER_LOC],
+    ] as const)
+      await consume(
+        event("inventory.count.started", { countId, locationId, kind: "full", blind: false }),
+      );
+    let counts = await pull("counts");
+    for (let i = 0; i < 50 && counts.changes.length === 0; i++) {
+      await new Promise((r) => setTimeout(r, 100));
+      counts = await pull("counts");
+    }
+    expect(counts.changes.map((c) => c.entityId)).toEqual([mineCount]);
     expect((await pull("catalog", undefined, 500, BRANCH, OTHER)).changes).toEqual([]);
   });
 
@@ -698,6 +749,7 @@ describe("realtime hints", () => {
       "all:loyalty",
       "all:theme",
       "all:receipt_template",
+      `l:${LOC}:counts`,
     ]);
     expect(verifyTicket(SECRET, body.token, 1_000_000)).toMatchObject({
       tid: T,

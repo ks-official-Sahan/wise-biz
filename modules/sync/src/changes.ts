@@ -66,9 +66,15 @@ const upsert = (
   version = 0,
   scopeKey = "all",
 ): ChangeRow => ({ dataset, scopeKey, entity, entityId, op: "upsert", version, payload: data });
-const remove = (dataset: Dataset, entity: string, entityId: string, version = 0): ChangeRow => ({
+const remove = (
+  dataset: Dataset,
+  entity: string,
+  entityId: string,
+  version = 0,
+  scopeKey = "all",
+): ChangeRow => ({
   dataset,
-  scopeKey: "all",
+  scopeKey,
   entity,
   entityId,
   op: "delete",
@@ -139,6 +145,41 @@ export function changesOf(payload: unknown): { tenantId: string; rows: ChangeRow
           ),
         );
       }
+      case "inventory.count.started":
+      case "inventory.count.recount_requested": {
+        // An open count a till may scan into, scoped to its location. Allowlist: never expected quantities or values
+        // (a count can be blind). Events from before the till fields rode along carry no kind: skipped.
+        const x = z
+          .object({
+            countId: str,
+            locationId: str,
+            kind: z.enum(["full", "cycle"]).optional(),
+            blind: z.boolean().optional(),
+            variantIds: z.array(str).nullable().optional(),
+          })
+          .parse(d);
+        if (x.kind === undefined || x.blind === undefined) return [];
+        return [
+          upsert(
+            "counts",
+            "count",
+            x.countId,
+            {
+              countId: x.countId,
+              locationId: x.locationId,
+              kind: x.kind,
+              blind: x.blind,
+              variantIds: x.variantIds ?? null,
+            },
+            0,
+            x.locationId,
+          ),
+        ];
+      }
+      case "inventory.count.closed":
+      case "inventory.count.cancelled":
+        // Counting is over: the till drops the count (a recount reopens it with a new upsert).
+        return [remove("counts", "count", need(d, "countId"), 0, need(d, "locationId"))];
       case "loyalty.settings.updated": {
         const x = Settings.parse(d);
         return [upsert("loyalty", "settings", "settings", x, x.version)];
@@ -320,6 +361,10 @@ const EVENTS = [
   "pricing.promotion.published@v1",
   "pricing.promotion.archived@v1",
   "inventory.movement.recorded@v1",
+  "inventory.count.started@v1",
+  "inventory.count.recount_requested@v1",
+  "inventory.count.closed@v1",
+  "inventory.count.cancelled@v1",
   "loyalty.settings.updated@v1",
   "loyalty.points.earned@v1",
   "loyalty.points.redeemed@v1",

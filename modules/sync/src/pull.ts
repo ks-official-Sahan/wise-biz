@@ -3,6 +3,7 @@ import { gzipSync } from "node:zlib";
 import { tenantKey } from "@wise-biz/storage";
 
 import { isDataset } from "./changes.ts";
+import { isLocationScoped } from "./datasets.ts";
 
 import type { Dataset } from "./changes.ts";
 import type { TxHandle } from "@wise-biz/db";
@@ -33,9 +34,9 @@ export function decodeCursor(cursor: string): { txid: string; id: string } | und
   return /^\d{1,20}$/.test(txid) && UUID.test(id) ? { txid, id } : undefined;
 }
 
-/** Scopes a terminal reads: tenant-wide rows, its branch, and (stock) the locations of its branch. */
+/** Scopes a terminal reads: tenant-wide rows, its branch, and (stock, counts) the locations of its branch. */
 const scopesFor = (dataset: Dataset, branchId: string, locations: readonly string[]) =>
-  dataset === "stock_branch" ? [branchId, ...locations] : ["all", branchId];
+  isLocationScoped(dataset) ? [branchId, ...locations] : ["all", branchId];
 
 export interface Change {
   readonly entity: string;
@@ -60,7 +61,7 @@ interface ChangeRow {
 /**
  * One page of a dataset after a cursor, in (txid, id) order. A row is visible only below the oldest transaction still
  * in flight, so a late commit can never land behind a cursor a device already holds. One query per page (plus the
- * branch's locations for stock): the cost does not depend on the page size or the number of entity types.
+ * branch's locations for stock and counts): the cost does not depend on the page size or the number of entity types.
  */
 export async function pullChanges(
   tx: TxHandle,
@@ -70,8 +71,9 @@ export async function pullChanges(
   q: { dataset: Dataset; cursor?: string | undefined; limit: number },
 ): Promise<{ changes: Change[]; nextCursor: string | null; hasMore: boolean }> {
   const after = q.cursor === undefined ? undefined : decodeCursor(q.cursor);
-  const locations =
-    q.dataset === "stock_branch" ? await ports.branchLocations(tx, tenantId, branchId) : [];
+  const locations = isLocationScoped(q.dataset)
+    ? await ports.branchLocations(tx, tenantId, branchId)
+    : [];
   const params: unknown[] = [tenantId, q.dataset, scopesFor(q.dataset, branchId, locations)];
   let cursorSql = "";
   if (after !== undefined) {
@@ -199,8 +201,9 @@ export async function bootstrap(
   });
   if (row !== undefined && now.getTime() - row.built_at.getTime() < maxAge) return reply(row);
 
-  const locations =
-    dataset === "stock_branch" ? await ports.branchLocations(tx, tenantId, branchId) : [];
+  const locations = isLocationScoped(dataset)
+    ? await ports.branchLocations(tx, tenantId, branchId)
+    : [];
   const state = await readState(tx, tenantId, dataset, scopesFor(dataset, branchId, locations));
   const lines = [
     JSON.stringify({ dataset, scope: scopeKey, cursor: state.cursor, builtAt: now.toISOString() }),

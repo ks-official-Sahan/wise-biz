@@ -8,13 +8,15 @@ import {
 } from "@wise-biz/crypto";
 import { z } from "zod";
 
+import { isLocationScoped } from "./datasets.ts";
+
 import type { Dataset } from "./datasets.ts";
 
 /**
  * Realtime hints (ADR 0015). A notice only says "this dataset moved"; the terminal then pulls with its cursor, so a
  * lost, early or duplicated notice costs one poll and never data. Channels:
  *   t:{tenant}:all:{dataset}         branch-independent datasets
- *   t:{tenant}:l:{location}:stock_branch   stock of one location (the ticket lists the branch's locations)
+ *   t:{tenant}:l:{location}:{dataset}      stock or counts of one location (the ticket lists the branch's locations)
  * Redis pub/sub key: `rt:{tenantId}:{channel after the tenant}`.
  */
 export const MAX_TICKET_CHANNELS = 64;
@@ -46,14 +48,14 @@ export function noticesOf(
 export const redisChannel = (tenantId: string, channel: string): string =>
   `rt:${tenantId}:${channel}`;
 
-/** What a terminal may listen to: every branch-independent dataset plus the stock of its branch's locations. */
+/** What a terminal may listen to: every branch-independent dataset plus the location datasets of its branch. */
 export function channelsForBranch(
   datasets: readonly Dataset[],
   locationIds: readonly string[],
 ): string[] {
   const out: string[] = [];
   for (const d of datasets) {
-    if (d === "stock_branch") for (const l of locationIds) out.push(channelFor(d, l));
+    if (isLocationScoped(d)) for (const l of locationIds) out.push(channelFor(d, l));
     else out.push(channelFor(d, "all"));
   }
   return out.slice(0, MAX_TICKET_CHANNELS);

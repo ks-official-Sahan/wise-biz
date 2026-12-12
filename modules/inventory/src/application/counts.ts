@@ -176,6 +176,17 @@ async function loadLines(tx: TxHandle, tenantId: string, countId: string): Promi
 
 const conflict = (message: string): DomainError => new DomainError("CONFLICT", message);
 
+/** The till's view of an open count (rides on the started and recount events): no quantities, no values. */
+async function tillView(tx: TxHandle, tenantId: string, row: CountRow) {
+  if (row.kind === "full") return { kind: row.kind, blind: row.blind, variantIds: null };
+  const r = await tx.query<{ variant_id: string }>(
+    `select distinct variant_id from inventory.count_lines where tenant_id = $1 and count_id = $2
+      order by variant_id`,
+    [tenantId, row.id],
+  );
+  return { kind: row.kind, blind: row.blind, variantIds: r.rows.map((x) => x.variant_id) };
+}
+
 function requireVersion(current: number, sent: number): void {
   if (current !== sent) stale();
 }
@@ -326,7 +337,13 @@ export async function openCountCommand(
     status: 200,
     body: after,
     audit: [audit("inventory.count.started", id, { status: row.status }, { status: "open" })],
-    events: [countEvent(CountStartedV1, ctx, id, { countId: id, locationId: row.location_id })],
+    events: [
+      countEvent(CountStartedV1, ctx, id, {
+        countId: id,
+        locationId: row.location_id,
+        ...(await tillView(tx, tenantId, row)),
+      }),
+    ],
   };
 }
 
@@ -560,6 +577,7 @@ export async function requestRecountCommand(
         countId: id,
         locationId: row.location_id,
         lines,
+        ...(await tillView(tx, tenantId, row)),
       }),
     ],
   };

@@ -432,6 +432,15 @@ describe("count flow over HTTP", () => {
     );
     expect(created.lineCount).toBe(1);
     await call("counter", "POST", `/counts/${created.id}/open`, { version: 1 });
+    // The started event carries what a till needs to scan: the sheet of a cycle count, never quantities.
+    const started = await admin.query<{ data: Record<string, unknown> }>(
+      `select payload->'data' as data from infra.outbox
+        where tenant_id = $1 and type = 'inventory.count.started' and payload->'data'->>'countId' = $2`,
+      [T, created.id],
+    );
+    expect(started.rows.map((r) => r.data)).toEqual([
+      { countId: created.id, locationId: loc, kind: "cycle", blind: false, variantIds: [inScope] },
+    ]);
     expect(
       (
         await call("counter", "POST", `/counts/${created.id}/scans`, {

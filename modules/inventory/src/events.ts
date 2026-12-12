@@ -130,17 +130,32 @@ export const CountCreatedV1 = defineEvent(
   }),
 );
 
+/**
+ * What a till needs to scan into an open count (sync "counts" dataset). Optional: events written before these fields
+ * existed lack them. variantIds lists the sheet of a cycle count (scans outside it are refused); null for a full count.
+ */
+const tillCount = {
+  kind: z.enum(["full", "cycle"]).optional(),
+  blind: z.boolean().optional(),
+  variantIds: z.array(z.string()).nullable().optional(),
+};
+
 export const CountStartedV1 = defineEvent(
   "inventory.count.started",
   1,
-  z.object({ countId: z.string(), locationId: z.string() }),
+  z.object({ countId: z.string(), locationId: z.string(), ...tillCount }),
 );
 
 /** Lines sent back for another count (review -> open, or a recount request while counting). */
 export const CountRecountRequestedV1 = defineEvent(
   "inventory.count.recount_requested",
   1,
-  z.object({ countId: z.string(), locationId: z.string(), lines: z.array(countLine) }),
+  z.object({
+    countId: z.string(),
+    locationId: z.string(),
+    lines: z.array(countLine),
+    ...tillCount,
+  }),
 );
 
 /** Counting closed: the expectation is frozen at the close cut and the count awaits review. */
