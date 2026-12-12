@@ -88,6 +88,7 @@ export const CONSUMER_ENV = {
 };
 const POOL_MAX = 10;
 const CHAINER_POOL_MAX = 4;
+const JOB_SLOTS = 3;
 const HOUR_MS = 3_600_000;
 const PRUNE_BATCH = 1000;
 const DELIVERY_INTERVAL_MS = 10_000;
@@ -228,6 +229,21 @@ export function startWorker(
   });
   // Inventory jobs (ADR 0013): one replica at a time via a session advisory lock; each is idempotent.
   const inventoryDeps = { pool, ids: { uuidv7 }, now: () => new Date() };
+  // Each job pins a lock connection, then queries on a second one. All 17 starting at once starved the pool
+  // (POOL_MAX 10) until its connect timeout, so at most JOB_SLOTS run together; the rest leave room for the relay.
+  let busySlots = 0;
+  const slotWaiters: (() => void)[] = [];
+  const withJobSlot = async <T>(fn: () => Promise<T>): Promise<T> => {
+    if (busySlots < JOB_SLOTS) busySlots++;
+    else await new Promise<void>((resolve) => slotWaiters.push(resolve));
+    try {
+      return await fn();
+    } finally {
+      const next = slotWaiters.shift(); // hand the slot straight to the next waiter
+      if (next === undefined) busySlots--;
+      else next();
+    }
+  };
   const inventoryJob = (name: string, intervalMs: number, run: () => Promise<unknown>) =>
     createPeriodic({
       name,
@@ -235,7 +251,7 @@ export function startWorker(
       logger,
       onMetric: onAuditMetric,
       run: async () => {
-        const result = await exclusive(pool, name, run);
+        const result = await withJobSlot(() => exclusive(pool, name, run));
         if (result !== undefined && result !== 0)
           logger.info({ job: name, result }, "inventory job done");
       },
