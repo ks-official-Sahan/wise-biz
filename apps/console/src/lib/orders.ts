@@ -277,6 +277,8 @@ export interface OrderActions {
   readonly complete: boolean;
   readonly cancel: boolean;
   readonly pay: boolean;
+  /** Send the customer a link to pay what is still owed online. */
+  readonly payLink: boolean;
 }
 
 const NEXT_STEP: Partial<Record<OrderStatus, AdvanceTarget>> = {
@@ -294,6 +296,7 @@ export function orderActions(o: Pick<Order, "status" | "paidMinor" | "totalMinor
     complete: o.status === "ready",
     cancel: open,
     pay: open && o.paidMinor < o.totalMinor,
+    payLink: open && o.paidMinor < o.totalMinor,
   };
 }
 
@@ -313,6 +316,7 @@ export function orderActionsFor(
     complete: a.complete && mayShow(held, "orders:fulfil"),
     cancel: a.cancel && write && (o.cancelRefundMinor === 0 || mayShow(held, "orders:refund")),
     pay: a.pay && write,
+    payLink: a.payLink && mayShow(held, "payments:write"),
   };
 }
 
@@ -407,6 +411,29 @@ export function buildAmount(
       message: `The most still owed is ${formatPrice(maxMinor, currency)}.`,
     };
   return { ok: true, minor };
+}
+
+/**
+ * A pay link body. The full balance leaves the amount out, so the link follows the balance; a smaller amount is a
+ * part payment. The API refuses an amount above the balance too.
+ */
+export function buildPayLink(
+  orderId: string,
+  input: string,
+  currency: string,
+  owedMinor: number,
+):
+  | {
+      readonly ok: true;
+      readonly body: { readonly orderId: string; readonly amountMinor?: number };
+    }
+  | { readonly ok: false; readonly message: string } {
+  const amount = buildAmount(input, currency, owedMinor);
+  if (!amount.ok) return amount;
+  return {
+    ok: true,
+    body: amount.minor < owedMinor ? { orderId, amountMinor: amount.minor } : { orderId },
+  };
 }
 
 export interface PaymentForm {

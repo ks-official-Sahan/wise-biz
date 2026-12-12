@@ -44,12 +44,13 @@ import { useTenant } from "@/lib/tenant.tsx";
 import { MessageHistory } from "../message-history.tsx";
 import s from "../orders.module.css";
 
+import { PayLinkDialog } from "./pay-link-dialog.tsx";
 import { PaymentDialog } from "./payment-dialog.tsx";
 
 import type { AdvanceTarget, OrderStatus } from "@/lib/orders.ts";
 import type { MouseEvent } from "react";
 
-type ActionDialog = "pay" | "complete" | "cancel";
+type ActionDialog = "pay" | "link" | "complete" | "cancel";
 
 const ADVANCE_LABEL: Readonly<Record<AdvanceTarget, string>> = {
   picking: "Start picking",
@@ -172,6 +173,16 @@ export default function OrderPage() {
               }}
             >
               Record payment
+            </Button>
+          ) : null}
+          {actions.payLink ? (
+            <Button
+              variant="secondary"
+              onClick={(e) => {
+                open("link", e);
+              }}
+            >
+              Send pay link
             </Button>
           ) : null}
           {actions.complete ? (
@@ -356,6 +367,7 @@ export default function OrderPage() {
       <MessageHistory t={t} doc="order" id={x.id} docRef={x.orderRef} />
 
       {dialog === "pay" ? <PaymentDialog order={x} onClose={close} /> : null}
+      {dialog === "link" ? <PayLinkDialog order={x} onClose={close} /> : null}
       {dialog === "complete" ? (
         <ConfirmAction
           title={`Complete ${x.orderRef}?`}

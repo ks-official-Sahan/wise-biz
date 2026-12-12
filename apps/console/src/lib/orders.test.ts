@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { ApiError, isRefusal } from "./api.ts";
 import {
   buildAmount,
+  buildPayLink,
   buildConvert,
   buildOrder,
   buildPayment,
@@ -59,6 +60,7 @@ describe("order actions by status", () => {
       complete: false,
       cancel: false,
       pay: false,
+      payLink: false,
     });
     expect(orderActions(order("cancelled")).cancel).toBe(false);
   });
@@ -104,7 +106,18 @@ describe("order actions by permission", () => {
       complete: false,
       cancel: false,
       pay: false,
+      payLink: false,
     });
+  });
+
+  it("shows a pay link only to a caller who may write payments", () => {
+    expect(orderActionsFor(order("confirmed"), WRITE_ONLY)).toMatchObject({
+      pay: true,
+      payLink: false,
+    });
+    const cashier = new Set([...WRITE_ONLY, "payments:write"]);
+    expect(orderActionsFor(order("confirmed"), cashier).payLink).toBe(true);
+    expect(orderActionsFor(order("confirmed", 1000, 1000), cashier).payLink).toBe(false);
   });
 });
 
@@ -172,6 +185,16 @@ describe("payment amounts", () => {
       message: "The most still owed is $10.00.",
     });
     expect(buildAmount("10.00", "USD", 1000)).toEqual({ ok: true, minor: 1000 });
+  });
+
+  it("leaves the pay link amount out for the full balance and keeps a part payment", () => {
+    const id = "0190f0aa-0000-7000-8000-000000000001";
+    expect(buildPayLink(id, "10.00", "USD", 1000)).toEqual({ ok: true, body: { orderId: id } });
+    expect(buildPayLink(id, "4.00", "USD", 1000)).toEqual({
+      ok: true,
+      body: { orderId: id, amountMinor: 400 },
+    });
+    expect(buildPayLink(id, "10.01", "USD", 1000).ok).toBe(false);
   });
 
   it("builds a payment body and keeps it within what is owed", () => {
