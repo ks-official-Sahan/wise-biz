@@ -125,7 +125,7 @@ Started 2026-11-08 at the owner's instruction, before the P1-16 gate passed (the
 - [x] (P0-05) Audit verification passes the daily anchor and asserts `anchored: true` — done in P0-07b (anchors unsigned: see P0-07b follow-up)
 - [ ] (P0-05) Devices persist the highest policy snapshot version per tenant and pass it as `minVersion` — owner: P1-01
 - [ ] (P0-05) Tenant-wide permissions (no branch) for branch-scoped users currently deny; add an explicit tenant-wide marker when reports need it — owner: P1-14
-- [ ] (P0-06a) Append-only tables (audit, outbox history, movements) must REVOKE UPDATE/DELETE from wb_app in their migration (default privileges grant DML) — owner: P0-07, P1-04
+- [x] (P0-06a) Append-only tables (audit, outbox history, movements) must REVOKE UPDATE/DELETE from wb_app in their migration: audit 0001 and infra 0001 revoke ALL then grant INSERT; inventory 0001 revokes schema-wide and 0003/0005/0007 revoke on each new table (verified 2026-12-13) — owner: P0-07, P1-04
 - [ ] (P0-06a) rls-check matches `app.tenant_id` in policy text; a hand-written `true OR …` would pass — review migrations for policy shape — owner: every module PR
 - [ ] (P0-06a) Pool startup `-c` options break behind pgbouncer transaction mode; move timeouts to role settings only if pgbouncer is introduced — owner: P1-15
 - [x] (P0-06b) Create endpoint goes through runCommand (idempotency + audit + outbox in one tx) — done in P0-07b
@@ -223,7 +223,7 @@ Started 2026-11-08 at the owner's instruction, before the P1-16 gate passed (the
 - [ ] (P1-06) `apps/workers` branch coverage is 75.25% against the 80% threshold (already so before 06c: `startWorker` env fallbacks) — owner: P1-15
 - [ ] (P1-06) Compact `sync.sync_changes` below a floor cursor (stock changes grow with every sale) and prune `sync.sync_log` by age — owner: P1-15
 - [ ] (P1-06) Datasets without producers yet: customers_recent, policy_snapshot, entitlements, theme, receipt_template — owner: P1-09..P1-12
-- [ ] (P1-06) Owner alert on `devices.device.quarantined` (notifications module) — owner: P1-12
+- [x] (P1-06) Owner alert on `devices.device.quarantined`: `device_quarantined` notification to `devices:manage` holders of the branch, linking to Terminals (16624af) — owner: P1-12
 - [ ] (P1-06) Terminal-side `@wise-biz/sync` must use `commandHash` from `@wise-biz/module-sync` rules (type + seq + body) — owner: P1-08
 - [ ] (P1-05) Re-price compares `payableMinor` only; extend `QuoteResult` and compare subtotal, discount, fee, tax and rounding — owner: P1-08
 - [ ] (P1-05) `businessDate` is not checked against the shift's business date; expired-batch flag uses the device date — owner: P1-08
