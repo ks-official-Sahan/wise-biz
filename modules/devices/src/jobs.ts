@@ -111,3 +111,17 @@ export async function runMissedHeartbeats(
     if (raised === 0 || due.rows.length < BATCH) return total;
   }
 }
+
+/**
+ * Deletes heartbeats older than 90 days (the retention lives in the SQL function, not here), `batch` rows per short
+ * transaction, until none are left. Returns how many were deleted.
+ */
+export async function pruneHeartbeats(pool: pg.Pool, batch = 10_000): Promise<number> {
+  let total = 0;
+  for (;;) {
+    const r = await pool.query<{ n: number }>("select devices.prune_heartbeats($1) as n", [batch]);
+    const n = r.rows[0]?.n ?? 0;
+    total += n;
+    if (n < batch) return total;
+  }
+}

@@ -35,7 +35,7 @@ import {
   envKeyWrapper,
   runCampaignSends,
 } from "@wise-biz/module-customers";
-import { runMissedHeartbeats } from "@wise-biz/module-devices";
+import { pruneHeartbeats, runMissedHeartbeats } from "@wise-biz/module-devices";
 import {
   ensureInventoryPartitions,
   exclusive,
@@ -294,6 +294,8 @@ export function startWorker(
         docs: { letterhead },
       }),
     ),
+    // Heartbeats older than 90 days are deleted (P1-01a follow-up); the age is fixed in the SQL function.
+    inventoryJob("devices-heartbeat-prune", 24 * HOUR_MS, () => pruneHeartbeats(pool)),
     inventoryJob("devices-missed-heartbeats", 5 * 60_000, () =>
       runMissedHeartbeats(inventoryDeps, env.DEVICE_SILENT_MINUTES),
     ),

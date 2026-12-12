@@ -6,7 +6,7 @@ import { uuidv7 } from "@wise-biz/ids";
 import { testDatabase } from "@wise-biz/testing/containers";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { runMissedHeartbeats } from "../src/index.ts";
+import { pruneHeartbeats, runMissedHeartbeats } from "../src/index.ts";
 
 import type pg from "pg";
 
@@ -112,5 +112,36 @@ describe("missed heartbeats", () => {
       NOW,
     ]);
     expect(await runMissedHeartbeats(deps(), 10)).toBe(0);
+  });
+});
+
+describe("heartbeat retention", () => {
+  it("deletes heartbeats older than 90 days across businesses, in batches, and keeps the rest", async () => {
+    const beat = (tenant: string, deviceId: string, daysAgo: number) =>
+      admin.query(
+        `insert into devices.device_heartbeats (tenant_id, device_id, at, app_version)
+         values ($1, $2, now() - make_interval(days => $3), '1.0.0')`,
+        [tenant, deviceId, daysAgo],
+      );
+    const kept: string[] = [];
+    for (const tenant of [uuidv7(), uuidv7()]) {
+      const d = await device(tenant, NOW);
+      for (const days of [200, 120, 91]) await beat(tenant, d, days);
+      await beat(tenant, d, 89);
+      kept.push(tenant);
+    }
+    expect(await pruneHeartbeats(worker, 4)).toBe(6); // two full batches of 4 and 2
+    const left = await admin.query<{ tenant_id: string; days: number }>(
+      `select tenant_id, extract(day from now() - at)::int as days from devices.device_heartbeats
+       where tenant_id = any($1)`,
+      [kept],
+    );
+    expect(left.rows.map((r) => r.days)).toEqual([89, 89]);
+  });
+
+  it("the worker role cannot delete heartbeats directly", async () => {
+    await expect(worker.query("delete from devices.device_heartbeats")).rejects.toThrow(
+      /permission denied/,
+    );
   });
 });
