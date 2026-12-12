@@ -98,6 +98,16 @@ export function changesOf(payload: unknown): { tenantId: string; rows: ChangeRow
         return [upsert("catalog", "barcodes", need(d, "variantId"), d)];
       case "catalog.variant.archived":
         return [remove("catalog", "variant", need(d, "variantId"))];
+      case "catalog.barcode_rules.updated": {
+        // The whole in-store label layout list; the device skips a layout it cannot use (validateRule).
+        const x = z
+          .object({
+            rules: z.array(z.record(z.string(), z.unknown())).max(10),
+            version: z.number().int().min(1),
+          })
+          .parse(d);
+        return [upsert("catalog", "barcode_rules", "tenant", { rules: x.rules }, x.version)];
+      }
       case "pricing.price_list.upserted":
         return [upsert("prices", "price_list", need(d, "priceListId"), d, versionOf(d))];
       case "pricing.price.changed": {
@@ -394,6 +404,7 @@ const EVENTS = [
   "catalog.variant.upserted@v1",
   "catalog.variant.archived@v1",
   "catalog.barcode.changed@v1",
+  "catalog.barcode_rules.updated@v1",
   "pricing.price_list.upserted@v1",
   "pricing.price.changed@v1",
   "pricing.fx_rate.recorded@v1",

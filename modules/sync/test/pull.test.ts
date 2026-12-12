@@ -404,6 +404,23 @@ describe("changesOf", () => {
         }),
       ).rows,
     ).toEqual([]);
+    // In-store label layouts: the whole list under catalog/barcode_rules (an empty list is kept: it turns labels off).
+    const rules = [{ prefix: "23", itemDigits: 4, valueDigits: 6, kind: "qty" }];
+    expect(changesOf(event("catalog.barcode_rules.updated", { rules, version: 3 })).rows).toEqual([
+      {
+        dataset: "catalog",
+        scopeKey: "all",
+        entity: "barcode_rules",
+        entityId: "tenant",
+        op: "upsert",
+        version: 3,
+        payload: { rules },
+      },
+    ]);
+    expect(
+      changesOf(event("catalog.barcode_rules.updated", { rules: [], version: 4 })).rows[0],
+    ).toMatchObject({ op: "upsert", version: 4, payload: { rules: [] } });
+    expect(createSyncChangesConsumer().events).toContain("catalog.barcode_rules.updated@v1");
     // The receipt logo: the packed raster under theme/receipt_logo; a cleared logo deletes it on the till.
     const receipt = { width: 16, height: 2, bits: "/wAP8A==" };
     expect(
