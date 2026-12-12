@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { pickReceiptTemplate } from "../src/features/tender/model/receipt-template.ts";
+import {
+  pickReceiptLogo,
+  pickReceiptTemplate,
+} from "../src/features/tender/model/receipt-template.ts";
 
 const row = (branchId: string | null, over: Record<string, unknown> = {}) =>
   JSON.stringify({
@@ -52,5 +55,34 @@ describe("receipt template on the terminal", () => {
       { type: "text", text: "Wifi: guest", align: "center" },
       { type: "totals" },
     ]);
+  });
+});
+
+describe("receipt logo on the terminal", () => {
+  const logo = (over: Record<string, unknown> = {}) =>
+    JSON.stringify({ width: 16, height: 2, bits: "/wAP8A==", ...over });
+
+  it("prints the synced raster behind a GS v 0 header", () => {
+    expect(Array.from(pickReceiptLogo(logo(), 58) ?? [])).toEqual([
+      0x1d, 0x76, 0x30, 0, 2, 0, 2, 0, 0xff, 0x00, 0x0f, 0xf0,
+    ]);
+  });
+
+  it("prints nothing when no logo has synced", () => {
+    expect(pickReceiptLogo(undefined, 80)).toBeUndefined();
+  });
+
+  it("skips a logo wider than the paper rather than garbling the receipt", () => {
+    const wide = logo({ width: 392, height: 1, bits: btoa("\0".repeat(49)) });
+    expect(pickReceiptLogo(wide, 58)).toBeUndefined();
+    expect(pickReceiptLogo(wide, 80)).toHaveLength(8 + 49);
+  });
+
+  it("skips malformed rows", () => {
+    expect(pickReceiptLogo("not json", 80)).toBeUndefined();
+    expect(pickReceiptLogo(logo({ width: 12 }), 80)).toBeUndefined();
+    expect(pickReceiptLogo(logo({ height: 241 }), 80)).toBeUndefined();
+    expect(pickReceiptLogo(logo({ height: 3 }), 80)).toBeUndefined();
+    expect(pickReceiptLogo(logo({ bits: "%%%%" }), 80)).toBeUndefined();
   });
 });

@@ -1,3 +1,5 @@
+import { fromBase64 } from "@wise-biz/sync";
+
 import type { ReceiptBlock } from "@wise-biz/receipt";
 import type { Queryable } from "@wise-biz/sync";
 
@@ -94,4 +96,47 @@ export async function loadReceiptTemplate(db: Queryable, branchId: string): Prom
     rows.map((r) => r.payload),
     branchId,
   );
+}
+
+/** Print width in dots: 384 on 58 mm paper, 576 on 80 mm. */
+const DOTS = { 58: 384, 80: 576 } as const;
+const MAX_ROWS = 240;
+
+/**
+ * The synced receipt logo as GS v 0 bytes (header + rows), or undefined when absent, malformed or wider than the
+ * paper: a bad logo prints a receipt without it, never a garbled one.
+ */
+export function pickReceiptLogo(
+  payload: string | undefined,
+  paper: 58 | 80,
+): Uint8Array | undefined {
+  if (payload === undefined) return undefined;
+  try {
+    const { width, height, bits } = JSON.parse(payload) as Record<string, unknown>;
+    if (typeof width !== "number" || typeof height !== "number" || typeof bits !== "string")
+      return undefined;
+    if (!Number.isInteger(width) || width < 8 || width % 8 !== 0 || width > DOTS[paper])
+      return undefined;
+    if (!Number.isInteger(height) || height < 1 || height > MAX_ROWS) return undefined;
+    const rows = fromBase64(bits);
+    const perRow = width / 8;
+    if (rows.length !== perRow * height) return undefined;
+    const out = new Uint8Array(8 + rows.length);
+    out.set([0x1d, 0x76, 0x30, 0, perRow & 0xff, perRow >> 8, height & 0xff, height >> 8]);
+    out.set(rows, 8);
+    return out;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Reads the one synced receipt logo row for the tenant. */
+export async function loadReceiptLogo(
+  db: Queryable,
+  paper: 58 | 80,
+): Promise<Uint8Array | undefined> {
+  const rows = await db.all<{ payload: string }>(
+    "SELECT payload FROM entities WHERE dataset = 'theme' AND entity = 'receipt_logo' AND entity_id = 'tenant'",
+  );
+  return pickReceiptLogo(rows[0]?.payload, paper);
 }

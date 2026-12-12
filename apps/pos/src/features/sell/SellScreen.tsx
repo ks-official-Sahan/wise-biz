@@ -24,7 +24,7 @@ import { commitSale, loadLocations } from "../tender/model/commit.ts";
 import { receiptJob } from "../tender/model/drawer.ts";
 import { loadFxRates } from "../tender/model/fx.ts";
 import { buildReceiptDoc } from "../tender/model/receipt-doc.ts";
-import { loadReceiptTemplate } from "../tender/model/receipt-template.ts";
+import { loadReceiptLogo, loadReceiptTemplate } from "../tender/model/receipt-template.ts";
 import { createTenderSession } from "../tender/model/session.ts";
 import { TenderSheet } from "../tender/ui/TenderSheet.tsx";
 
@@ -271,7 +271,11 @@ export function SellScreen({
     const saleId = uuidv7();
     Promise.all([
       loadLocations(deps.db),
-      loadReceiptTemplate(deps.db, deps.branchId),
+      loadReceiptTemplate(deps.db, deps.branchId).then(async (layout) => ({
+        ...layout,
+        // The logo is decoration: a bad row prints the receipt without it.
+        logo: await loadReceiptLogo(deps.db, layout.width).catch(() => undefined),
+      })),
       // Foreign cash is optional: a bad rate row must never block taking payment.
       loadFxRates(deps.db, pricing.totals.currency, Date.now()).catch((): FxOption[] => []),
     ])
@@ -327,7 +331,10 @@ export function SellScreen({
                           locale,
                           note,
                         }),
-                        { width: layout.width },
+                        {
+                          width: layout.width,
+                          ...(layout.logo === undefined ? {} : { logo: layout.logo }),
+                        },
                       ),
                       tenders,
                     ),
