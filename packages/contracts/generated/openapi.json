@@ -2269,6 +2269,51 @@
         "required": ["from", "to", "items", "nextCursor"],
         "type": "object"
       },
+      "Font": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "key": {
+            "type": ["string", "null"]
+          },
+          "licenceConfirmedAt": {
+            "type": ["string", "null"]
+          },
+          "name": {
+            "type": ["string", "null"]
+          },
+          "updatedAt": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          }
+        },
+        "required": ["id", "version", "key", "name", "licenceConfirmedAt", "updatedAt"],
+        "type": ["object", "null"]
+      },
+      "FontState": {
+        "properties": {
+          "font": {
+            "$ref": "#/components/schemas/Font"
+          }
+        },
+        "required": ["font"],
+        "type": "object"
+      },
+      "FontUpload": {
+        "additionalProperties": false,
+        "properties": {
+          "bytes": {
+            "maximum": 2097152,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": ["bytes"],
+        "type": "object"
+      },
       "FxRate": {
         "properties": {
           "base": {
@@ -6223,6 +6268,29 @@
           }
         },
         "required": ["code", "front", "back"],
+        "type": "object"
+      },
+      "SaveFont": {
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "maxLength": 200,
+            "type": ["string", "null"]
+          },
+          "licenceConfirmed": {
+            "type": "boolean"
+          },
+          "name": {
+            "maxLength": 60,
+            "minLength": 1,
+            "type": ["string", "null"]
+          },
+          "version": {
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": ["key", "name"],
         "type": "object"
       },
       "SaveLogo": {
@@ -21233,6 +21301,99 @@
           }
         },
         "summary": "Create or replace the loyalty card design (optimistic version)",
+        "tags": ["theming"]
+      }
+    },
+    "/v1/theming/font": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FontState"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "The business body font that overrides the theme's curated one, or null",
+        "tags": ["theming"]
+      },
+      "put": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveFont"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Font"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Set (licence confirmed, uploaded WOFF2) or clear (key null) the body font; optimistic version",
+        "tags": ["theming"]
+      }
+    },
+    "/v1/theming/font/file": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "font/woff2": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Font"
+          },
+          "404": {
+            "description": "No font saved"
+          }
+        },
+        "summary": "The saved body font file (font/woff2)",
+        "tags": ["theming"]
+      }
+    },
+    "/v1/theming/font/uploads": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FontUpload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LogoUploaded"
+                }
+              }
+            },
+            "description": "Created"
+          }
+        },
+        "summary": "A presigned PUT for one WOFF2 font; save its key with PUT /v1/theming/font",
         "tags": ["theming"]
       }
     },

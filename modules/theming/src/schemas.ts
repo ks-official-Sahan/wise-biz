@@ -203,3 +203,39 @@ export const LogoSchema = z
   .meta({ id: "Logo" });
 
 export const LogoStateSchema = z.object({ logo: LogoSchema.nullable() }).meta({ id: "LogoState" });
+
+export const MAX_FONT_BYTES = 2 * 1024 * 1024;
+
+/** WOFF2 only: compressed, and the one format every target (browsers, React Native) loads. */
+export const FontUploadSchema = z
+  .strictObject({ bytes: z.number().int().min(1).max(MAX_FONT_BYTES) })
+  .meta({ id: "FontUpload" });
+
+/** A key saves only with a display name and the owner's licence confirmation; a null key clears the font. */
+export const SaveFontSchema = z
+  .strictObject({
+    /** The version the designer loaded; absent for the first save. */
+    version: z.number().int().min(1).optional(),
+    key: z.string().max(200).nullable(),
+    /** Shown in the console only; emitted CSS always uses a fixed family name. */
+    name: z.string().trim().min(1).max(60).nullable(),
+    licenceConfirmed: z.boolean().optional(),
+  })
+  .refine(
+    (f) => f.key === null || (f.name !== null && f.licenceConfirmed === true),
+    "Name the font and confirm you hold a licence to use it.",
+  )
+  .meta({ id: "SaveFont" });
+
+export const FontSchema = z
+  .object({
+    id: z.string(),
+    version: z.number().int(),
+    key: z.string().nullable(),
+    name: z.string().nullable(),
+    licenceConfirmedAt: z.string().nullable(),
+    updatedAt: z.string(),
+  })
+  .meta({ id: "Font" });
+
+export const FontStateSchema = z.object({ font: FontSchema.nullable() }).meta({ id: "FontState" });

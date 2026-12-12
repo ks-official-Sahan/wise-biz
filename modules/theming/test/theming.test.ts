@@ -556,3 +556,101 @@ describe("logos", () => {
     expect((await other.request("/v1/theming/logo/light")).status).toBe(404);
   });
 });
+
+describe("fonts", () => {
+  interface Font {
+    id: string;
+    version: number;
+    key: string | null;
+    name: string | null;
+    licenceConfirmedAt: string | null;
+  }
+  /** The WOFF2 signature, then filler: the server reads only the first four bytes. */
+  const WOFF2 = new Uint8Array([0x77, 0x4f, 0x46, 0x32, 1, 2, 3, 4]);
+  const upload = async (app: ReturnType<typeof appFor>, bytes = WOFF2) => {
+    const res = await send(app, "POST", "/v1/theming/font/uploads", { bytes: bytes.length });
+    expect(res.status).toBe(201);
+    const u = await body<{ key: string; headers: Record<string, string> }>(res);
+    store.objects.set(u.key, bytes);
+    return u;
+  };
+
+  it("signs a WOFF2 upload, saves it once the owner confirms the licence, and serves it", async () => {
+    const app = appFor(T1, "writer");
+    expect(
+      (await body<{ font: Font | null }>(await app.request("/v1/theming/font"))).font,
+    ).toBeNull();
+    const u = await upload(app);
+    expect(u.key).toMatch(new RegExp(`^tenants/${T1}/font/[0-9a-f-]{36}\\.woff2$`));
+    expect(u.headers).toEqual({ "content-type": "font/woff2", "content-length": "8" });
+    const saved = await body<Font>(
+      await send(app, "PUT", "/v1/theming/font", {
+        key: u.key,
+        name: "Brand Sans",
+        licenceConfirmed: true,
+      }),
+    );
+    expect(saved).toMatchObject({ version: 1, key: u.key, name: "Brand Sans" });
+    expect(saved.licenceConfirmedAt).not.toBeNull();
+    const file = await app.request("/v1/theming/font/file");
+    expect(file.status).toBe(200);
+    expect(file.headers.get("content-type")).toBe("font/woff2");
+    expect(file.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(new Uint8Array(await file.arrayBuffer())).toEqual(WOFF2);
+    const cleared = await body<Font>(
+      await send(app, "PUT", "/v1/theming/font", { version: 1, key: null, name: null }),
+    );
+    expect(cleared).toMatchObject({
+      id: saved.id,
+      version: 2,
+      key: null,
+      licenceConfirmedAt: null,
+    });
+    expect((await app.request("/v1/theming/font/file")).status).toBe(404);
+    const audit = await inTenant(
+      T1,
+      "select count(*)::int as n from audit.audit_log where action = 'theming.font.saved'",
+    );
+    expect(audit).toEqual([{ n: 2 }]);
+    const events = await asOwner(
+      T1,
+      "select payload->'data'->>'key' as k from infra.outbox where type = 'theming.font.changed' order by created_at, id",
+    );
+    expect(events).toEqual([{ k: u.key }, { k: null }]);
+  });
+
+  it("refuses no licence, a stale version, a foreign key, a missing upload and a file that is not WOFF2", async () => {
+    const app = appFor(T1, "writer");
+    const put = (b: Record<string, unknown>) =>
+      send(app, "PUT", "/v1/theming/font", { version: 2, name: "Brand Sans", ...b });
+    const good = await upload(app);
+    expect((await put({ key: good.key })).status).toBe(422);
+    expect((await put({ key: good.key, licenceConfirmed: false })).status).toBe(422);
+    expect((await put({ key: good.key, licenceConfirmed: true, name: "" })).status).toBe(422);
+    expect((await put({ version: 1, key: good.key, licenceConfirmed: true })).status).toBe(409);
+    for (const key of [
+      `tenants/${T2}/font/${uuidv7()}.woff2`,
+      `tenants/${T1}/font/${uuidv7()}.woff2`,
+      `tenants/${T1}/font/${uuidv7()}.ttf`,
+    ])
+      expect((await put({ key, licenceConfirmed: true })).status).toBe(422);
+    const ttf = await upload(app, new Uint8Array([0, 1, 0, 0, 9, 9]));
+    expect((await put({ key: ttf.key, licenceConfirmed: true })).status).toBe(422);
+    expect(
+      (await send(app, "POST", "/v1/theming/font/uploads", { bytes: 3 * 1024 * 1024 })).status,
+    ).toBe(422);
+  });
+
+  it("hides from a reader's writes and from another business", async () => {
+    const reader = appFor(T1, "reader");
+    expect(
+      (await send(reader, "PUT", "/v1/theming/font", { version: 2, key: null, name: null })).status,
+    ).toBe(404);
+    expect((await send(reader, "POST", "/v1/theming/font/uploads", { bytes: 8 })).status).toBe(404);
+    const other = appFor(uuidv7(), "writer");
+    expect(
+      (await body<{ font: unknown }>(await other.request("/v1/theming/font"))).font,
+    ).toBeNull();
+    expect((await other.request("/v1/theming/font/file")).status).toBe(404);
+  });
+});

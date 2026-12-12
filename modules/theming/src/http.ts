@@ -7,6 +7,7 @@ import { tenantKey } from "@wise-biz/storage";
 import {
   listVersions,
   loadCardTemplate,
+  loadFont,
   loadLogo,
   loadTemplates,
   loadTheme,
@@ -15,12 +16,16 @@ import {
   restoreCommand,
   saveCardTemplateCommand,
   saveDraftCommand,
+  saveFontCommand,
   saveLogoCommand,
   saveTemplateCommand,
 } from "./application.ts";
 import {
   CardTemplateSchema,
   CardTemplateStateSchema,
+  FontSchema,
+  FontStateSchema,
+  FontUploadSchema,
   LogoSchema,
   LogoStateSchema,
   LogoUploadedSchema,
@@ -32,6 +37,7 @@ import {
   RestoreSchema,
   SaveCardTemplateSchema,
   SaveDraftSchema,
+  SaveFontSchema,
   SaveLogoSchema,
   SaveReceiptTemplateSchema,
   ThemeStateSchema,
@@ -176,6 +182,44 @@ const routes = {
       404: { description: "No logo saved for this variant" },
     },
   }),
+  font: createRoute({
+    method: "get",
+    path: "/v1/theming/font",
+    tags,
+    summary: "The business body font that overrides the theme's curated one, or null",
+    middleware: read,
+    responses: ok(FontStateSchema),
+  }),
+  saveFont: createRoute({
+    method: "put",
+    path: "/v1/theming/font",
+    tags,
+    summary:
+      "Set (licence confirmed, uploaded WOFF2) or clear (key null) the body font; optimistic version",
+    middleware: write,
+    request: body(SaveFontSchema),
+    responses: ok(FontSchema),
+  }),
+  fontUpload: createRoute({
+    method: "post",
+    path: "/v1/theming/font/uploads",
+    tags,
+    summary: "A presigned PUT for one WOFF2 font; save its key with PUT /v1/theming/font",
+    middleware: write,
+    request: body(FontUploadSchema),
+    responses: { 201: { description: "Created", ...json(LogoUploadedSchema) } },
+  }),
+  fontFile: createRoute({
+    method: "get",
+    path: "/v1/theming/font/file",
+    tags,
+    summary: "The saved body font file (font/woff2)",
+    middleware: read,
+    responses: {
+      200: { description: "Font", content: { "font/woff2": { schema: z.string() } } },
+      404: { description: "No font saved" },
+    },
+  }),
 };
 
 const UPLOAD_TTL_SECONDS = 15 * 60;
@@ -277,6 +321,41 @@ export function mountRoutes(app: OpenAPIHono<AppEnv>, deps: ModuleDeps, store: O
     return asRouteResponse(
       c.body(stream, 200, {
         "content-type": TYPE_OF[key.slice(key.lastIndexOf(".") + 1)] ?? "application/octet-stream",
+        "cache-control": "private, no-cache",
+        "x-content-type-options": "nosniff",
+      }),
+    );
+  });
+
+  app.openapi(routes.font, async (c) => c.json(await reading(c, loadFont), 200));
+  app.openapi(
+    routes.saveFont,
+    (c) =>
+      runCommand(c, deps, {
+        permission: "theming:write",
+        input: SaveFontSchema,
+        handler: (tx, b, ctx) => raced(() => saveFontCommand(tx, ctx, b, store)),
+      }) as never,
+  );
+  app.openapi(routes.fontUpload, (c) => {
+    const tenant = requireTenant(c);
+    const b = c.req.valid("json");
+    const key = tenantKey(tenant.tenantId, "font", `${deps.ids.uuidv7()}.woff2`);
+    const url = store.presignPut(key, {
+      contentType: "font/woff2",
+      contentLength: b.bytes,
+      expiresSeconds: UPLOAD_TTL_SECONDS,
+    });
+    const headers = { "content-type": "font/woff2", "content-length": String(b.bytes) };
+    return c.json({ key, method: "PUT" as const, url, headers }, 201);
+  });
+  app.openapi(routes.fontFile, async (c) => {
+    const { font } = await reading(c, loadFont);
+    const stream = font?.key == null ? null : await store.get(font.key);
+    if (stream === null) throw new DomainError("NOT_FOUND", "No font saved.");
+    return asRouteResponse(
+      c.body(stream, 200, {
+        "content-type": "font/woff2",
         "cache-control": "private, no-cache",
         "x-content-type-options": "nosniff",
       }),

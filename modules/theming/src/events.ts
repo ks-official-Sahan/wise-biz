@@ -56,9 +56,17 @@ export const LogoChangedV1 = defineEvent(
   }),
 );
 
+/** The body font override; null key means back to the curated theme font. */
+export const FontChangedV1 = defineEvent(
+  "theming.font.changed",
+  1,
+  z.object({ fontId: z.string(), version: z.number().int().min(1), key: z.string().nullable() }),
+);
+
 export const THEMING_EVENTS = [
   ThemePublishedV1,
   ReceiptTemplateChangedV1,
   CardTemplateChangedV1,
   LogoChangedV1,
+  FontChangedV1,
 ] as const;

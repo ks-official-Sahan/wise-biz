@@ -3,6 +3,7 @@ import { PLATFORM_THEME, resolveTheme, validateTheme } from "@wise-biz/theme";
 
 import {
   CardTemplateChangedV1,
+  FontChangedV1,
   LogoChangedV1,
   ReceiptTemplateChangedV1,
   THEMING_TOPIC,
@@ -11,6 +12,7 @@ import {
 
 import type {
   SaveCardTemplateSchema,
+  SaveFontSchema,
   SaveLogoSchema,
   SaveReceiptTemplateSchema,
 } from "./schemas.ts";
@@ -528,6 +530,122 @@ export async function saveLogoCommand(
         light: after.light,
         dark: after.dark,
         receipt: after.receipt,
+      }),
+    ],
+  };
+}
+
+interface FontRow {
+  id: string;
+  version: number;
+  body_key: string | null;
+  name: string | null;
+  licence_confirmed_at: Date | null;
+  updated_at: Date;
+}
+const FCOLUMNS = "id, version, body_key, name, licence_confirmed_at, updated_at";
+const toFont = (r: FontRow) => ({
+  id: r.id,
+  version: r.version,
+  key: r.body_key,
+  name: r.name,
+  licenceConfirmedAt: r.licence_confirmed_at?.toISOString() ?? null,
+  updatedAt: r.updated_at.toISOString(),
+});
+
+export async function loadFont(tx: TxHandle, tenantId: string) {
+  const r = await tx.query<FontRow>(`select ${FCOLUMNS} from theming.fonts where tenant_id = $1`, [
+    tenantId,
+  ]);
+  const row = r.rows[0];
+  return { font: row === undefined ? null : toFont(row) };
+}
+
+/** The only shape a font key may have: one the upload route signed for this business. */
+export const isFontKey = (tenantId: string, key: string): boolean =>
+  key.startsWith(`tenants/${tenantId}/font/`) &&
+  /^[0-9a-f-]{36}\.woff2$/.test(key.slice(`tenants/${tenantId}/font/`.length));
+
+/** True when the stream opens with the WOFF2 signature "wOF2". Reads at most a few bytes, then lets go. */
+async function isWoff2(stream: ReadableStream<Uint8Array>): Promise<boolean> {
+  const reader = stream.getReader();
+  const head: number[] = [];
+  try {
+    while (head.length < 4) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      head.push(...value.subarray(0, 4 - head.length));
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined);
+  }
+  return head.length === 4 && String.fromCharCode(...head) === "wOF2";
+}
+
+/** Set or clear the business body font, with an optimistic version. A new key must name an uploaded WOFF2. */
+export async function saveFontCommand(
+  tx: TxHandle,
+  ctx: CommandContext,
+  body: z.infer<typeof SaveFontSchema>,
+  store: ObjectStore,
+): Promise<CommandResult> {
+  const tenantId = ctx.tenant.tenantId;
+  // Checked before the row lock, so the object-store read never holds it.
+  if (body.key !== null) {
+    if (!isFontKey(tenantId, body.key))
+      throw new DomainError("VALIDATION_FAILED", "That font was not uploaded here.");
+    const obj = await store.get(body.key);
+    if (obj === null)
+      throw new DomainError("VALIDATION_FAILED", "Upload the font before saving it.");
+    // A signature check only, against a renamed TTF or image: renderers sanitise the font tables themselves.
+    if (!(await isWoff2(obj)))
+      throw new DomainError("VALIDATION_FAILED", "The font must be a WOFF2 file.");
+  }
+  const cur = await tx.query<FontRow>(
+    `select ${FCOLUMNS} from theming.fonts where tenant_id = $1 for update`,
+    [tenantId],
+  );
+  const existing = cur.rows[0];
+  if (existing !== undefined && body.version !== existing.version)
+    throw new DomainError("CONFLICT", "Someone else changed the font. Reload and try again.");
+  const key = body.key;
+  const name = key === null ? null : body.name;
+  // Each save of a font re-confirms the licence: the row records who said so last, and when.
+  const by = key === null ? null : ctx.userId;
+  const at = key === null ? null : ctx.now;
+  const r =
+    existing === undefined
+      ? await tx.query<FontRow>(
+          `insert into theming.fonts
+             (id, tenant_id, body_key, name, licence_confirmed_by, licence_confirmed_at, updated_by, updated_at)
+           values ($1, $2, $3, $4, $5, $6, $7, $8) returning ${FCOLUMNS}`,
+          [ctx.ids.uuidv7(), tenantId, key, name, by, at, ctx.userId, ctx.now],
+        )
+      : await tx.query<FontRow>(
+          `update theming.fonts
+              set version = version + 1, body_key = $3, name = $4, licence_confirmed_by = $5,
+                  licence_confirmed_at = $6, updated_by = $7, updated_at = $8
+            where tenant_id = $1 and id = $2 returning ${FCOLUMNS}`,
+          [tenantId, existing.id, key, name, by, at, ctx.userId, ctx.now],
+        );
+  const after = toFont(one(r.rows));
+  return {
+    status: 200,
+    body: after,
+    audit: [
+      {
+        action: "theming.font.saved",
+        entity: "theming.font",
+        entityId: after.id,
+        ...(existing === undefined ? {} : { before: toFont(existing) }),
+        after: { ...after, licenceConfirmedBy: by },
+      },
+    ],
+    events: [
+      themingEvent(FontChangedV1, ctx, `font/${after.id}`, {
+        fontId: after.id,
+        version: after.version,
+        key: after.key,
       }),
     ],
   };
