@@ -68,7 +68,8 @@ const deps = (): ModuleDeps => ({
   idempotencyCache,
 });
 
-function appFor(tenantId: string, role: string) {
+/** A signed till of `tenantId` instead of a user, when `device` is given. */
+function appFor(tenantId: string, role: string, device?: "active" | "suspended") {
   const app = new OpenAPIHono<AppEnv>({
     defaultHook: (r) => {
       if (!r.success) throw new DomainError("VALIDATION_FAILED", "invalid request");
@@ -76,15 +77,23 @@ function appFor(tenantId: string, role: string) {
   });
   app.use("*", async (c, next) => {
     c.set("requestId", "req-12345678");
-    c.set("auth", {
-      kind: "user",
-      userId: ACTOR,
-      sessionId: "01900000-0000-7000-8000-0000000000aa",
-      tenantId,
-      roles: [role],
-      branchScope: "all",
-      permissionsVersion: 1,
-    });
+    c.set(
+      "auth",
+      device === undefined
+        ? {
+            kind: "user",
+            userId: ACTOR,
+            sessionId: "01900000-0000-7000-8000-0000000000aa",
+            tenantId,
+            roles: [role],
+            branchScope: "all",
+            permissionsVersion: 1,
+          }
+        : { kind: "anonymous" },
+    );
+    if (device !== undefined) {
+      c.set("device", { deviceId: uuidv7(), tenantId, branchId: uuidv7(), status: device });
+    }
     await next();
   });
   app.use("*", policyMiddleware(matrix));
@@ -643,6 +652,14 @@ describe("fonts", () => {
     const file = await app.request("/v1/theming/font/file");
     expect(file.headers.get("content-type")).toBe("font/ttf");
     expect(new Uint8Array(await file.arrayBuffer())).toEqual(TTF);
+    // The till fetches it with its device signature; a suspended till, or a till of another business, does not.
+    const till = await appFor(T1, "none", "active").request("/v1/theming/font/file");
+    expect(till.status).toBe(200);
+    expect(new Uint8Array(await till.arrayBuffer())).toEqual(TTF);
+    expect((await appFor(T1, "none", "suspended").request("/v1/theming/font/file")).status).toBe(
+      401,
+    );
+    expect((await appFor(T2, "none", "active").request("/v1/theming/font/file")).status).toBe(404);
     // The signature must match the key: WOFF2 bytes under an .otf key, or a renamed image, never save.
     const otf = await upload(app, WOFF2, "otf");
     const { version } = await body<Font>(saved);

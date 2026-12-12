@@ -1,7 +1,13 @@
 import { createRoute, z } from "@hono/zod-openapi";
 import { withTenantTx } from "@wise-biz/db";
 import { DomainError } from "@wise-biz/errors";
-import { asRouteResponse, authorize, requireTenant, runCommand } from "@wise-biz/module-kit";
+import {
+  asRouteResponse,
+  authorize,
+  requireTenant,
+  requireTerminal,
+  runCommand,
+} from "@wise-biz/module-kit";
 import { tenantKey } from "@wise-biz/storage";
 
 import {
@@ -62,6 +68,12 @@ const needs =
   };
 const read = needs("theming:read");
 const write = needs("theming:write");
+/** Tills cache the body font offline: an active terminal of the tenant may fetch it too. */
+const terminalOrRead: MiddlewareHandler<AppEnv> = async (c, next) => {
+  if (c.get("device") === undefined) authorize(c, "theming:read");
+  else requireTerminal(c);
+  await next();
+};
 const json = <T>(schema: T) => ({ content: { "application/json": { schema } } });
 const body = <T>(schema: T) => ({ body: { required: true, ...json(schema) } });
 const ok = <T>(schema: T) => ({ 200: { description: "OK", ...json(schema) } });
@@ -218,7 +230,7 @@ const routes = {
     path: "/v1/theming/font/file",
     tags,
     summary: "The saved body font file (font/woff2, font/ttf or font/otf, by its key)",
-    middleware: read,
+    middleware: terminalOrRead,
     responses: {
       200: {
         description: "Font",
@@ -362,8 +374,14 @@ export function mountRoutes(app: OpenAPIHono<AppEnv>, deps: ModuleDeps, store: O
     return c.json({ key, method: "PUT" as const, url, headers }, 201);
   });
   app.openapi(routes.fontFile, async (c) => {
-    const { font } = await reading(c, loadFont);
-    const format = font?.key == null ? null : fontKeyFormat(requireTenant(c).tenantId, font.key);
+    const device = c.get("device");
+    // A till has no user session: its tenant comes from the verified device signature.
+    const scope =
+      device === undefined
+        ? requireTenant(c)
+        : { tenantId: device.tenantId, requestId: c.get("requestId") };
+    const { font } = await withTenantTx(deps.pool, scope, (tx) => loadFont(tx, scope.tenantId));
+    const format = font?.key == null ? null : fontKeyFormat(scope.tenantId, font.key);
     const stored = font?.key == null || format === null ? null : await store.get(font.key);
     // The upload URL outlives the save, so the bytes are checked again: only the key's own format is served.
     const stream = stored === null || format === null ? null : await fontStream(stored, format);
