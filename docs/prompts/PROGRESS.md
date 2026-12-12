@@ -188,7 +188,7 @@ Started 2026-11-08 at the owner's instruction, before the P1-16 gate passed (the
 - [ ] (P0-08b) Sign-up timing differs for new vs existing email (extra writes); add a timing assertion or constant-time padding — owner: P1-15
 - [x] (P0-08b) `scripts/*.mts` are type-checked: `scripts/tsconfig.json`, run by `pnpm check` as `//#typecheck:scripts` (bc9d416) — owner: P0-12 gate
 - [ ] (P0-08b) Flakes under full parallel `pnpm check`: e2e sign-up 503 `RATE_LIMIT_UNAVAILABLE` (200 ms Redis timeout), tenancy container "Health check not healthy after 120000ms" — owner: P0-12 gate
-- [ ] (P1-01a) Heartbeat retention (90 days): monthly partitions or a per-tenant prune; missed-heartbeat job emits `devices.heartbeat.missed` — owner: P1-14
+- [x] (P1-01a) Heartbeat retention (90 days): monthly partitions or a per-tenant prune; missed-heartbeat job emits `devices.heartbeat.missed` — owner: P1-14 — done 2026-12-13 (2fcaf8d): worker job `devices-heartbeat-prune` (daily) through `devices.prune_heartbeats` (migration devices 0004); the missed-heartbeat job already existed (devices 0003).
 - [ ] (P1-01b) Ship each operator's offline PIN verifier in the signed policy snapshot; rotate on PIN change — owner: P1-06
 - [ ] (P1-02a) Categories have no `version` (rename is last-writer-wins; tree writes are serialised per tenant) — owner: P1-13a console
 - [ ] (P1-02a) `updatedSince` pages sort matches by id; switch to an `(updated_at, id)` keyset if change feeds get large — owner: P1-06
