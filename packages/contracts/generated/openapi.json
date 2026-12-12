@@ -4202,6 +4202,48 @@
             "maximum": 10080,
             "minimum": 1,
             "type": "integer"
+          },
+          "version": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "quoteValidDays",
+          "reservationTtlMinutes",
+          "layawayMinDepositBps",
+          "layawayCancelFeeBps",
+          "layawayMaxDays",
+          "version"
+        ],
+        "type": "object"
+      },
+      "OrdersSettingsInput": {
+        "properties": {
+          "layawayCancelFeeBps": {
+            "maximum": 10000,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "layawayMaxDays": {
+            "maximum": 365,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "layawayMinDepositBps": {
+            "maximum": 10000,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "quoteValidDays": {
+            "maximum": 365,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "reservationTtlMinutes": {
+            "maximum": 10080,
+            "minimum": 1,
+            "type": "integer"
           }
         },
         "required": [
@@ -15699,7 +15741,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/OrdersSettings"
+                "$ref": "#/components/schemas/OrdersSettingsInput"
               }
             }
           },
@@ -15717,7 +15759,7 @@
             "description": "OK"
           }
         },
-        "summary": "Replace order settings",
+        "summary": "Replace order settings. If-Match: current version (0 before the first save)",
         "tags": ["orders"]
       }
     },

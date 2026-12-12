@@ -55,19 +55,36 @@ const none = {};
 describe("settings", () => {
   it("serves defaults until saved, then the saved values", async () => {
     const app = owner(T2);
-    const d = await call(app, "GET", "/settings");
-    expect(d.body).toEqual({
+    const defaults = {
       quoteValidDays: 14,
       reservationTtlMinutes: 60,
       layawayMinDepositBps: 2000,
       layawayCancelFeeBps: 1000,
       layawayMaxDays: 90,
-    });
-    const next = { ...d.body, quoteValidDays: 7, layawayMaxDays: 30 };
-    expect((await call(app, "PUT", "/settings", next)).status).toBe(200);
-    expect((await call(app, "GET", "/settings")).body).toEqual(next);
+    };
+    expect((await call(app, "GET", "/settings")).body).toEqual({ ...defaults, version: 0 });
+    const next = { ...defaults, quoteValidDays: 7, layawayMaxDays: 30 };
+    const v0 = { "if-match": "0" };
+    expect((await call(app, "PUT", "/settings", next)).status).toBe(422);
+    const saved = await call(app, "PUT", "/settings", next, v0);
+    expect(saved.status).toBe(200);
+    expect(saved.body).toEqual({ ...next, version: 1 });
+    expect((await call(app, "GET", "/settings")).body).toEqual({ ...next, version: 1 });
+    // A second editor still on the defaults loses; nothing is overwritten.
+    expect((await call(app, "PUT", "/settings", defaults, v0)).status).toBe(412);
+    const again = await call(
+      app,
+      "PUT",
+      "/settings",
+      { ...next, quoteValidDays: 9 },
+      {
+        "if-match": '"1"',
+      },
+    );
+    expect(again.body).toMatchObject({ quoteValidDays: 9, version: 2 });
+    expect((await call(app, "PUT", "/settings", next, { "if-match": "1" })).status).toBe(412);
     expect(
-      (await call(app, "PUT", "/settings", { ...next, layawayMinDepositBps: 10_001 })).status,
+      (await call(app, "PUT", "/settings", { ...next, layawayMinDepositBps: 10_001 }, v0)).status,
     ).toBe(422);
   });
 });

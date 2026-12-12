@@ -136,7 +136,7 @@ export const OrderListQuery = z.object({
 
 // --- Settings ---
 
-export const SettingsSchema = z
+export const SettingsInputSchema = z
   .object({
     quoteValidDays: z.number().int().min(1).max(365),
     reservationTtlMinutes: z.number().int().min(1).max(10080),
@@ -144,7 +144,12 @@ export const SettingsSchema = z
     layawayCancelFeeBps: z.number().int().min(0).max(10_000),
     layawayMaxDays: z.number().int().min(1).max(365),
   })
-  .meta({ id: "OrdersSettings" });
+  .meta({ id: "OrdersSettingsInput" });
+
+/** version 0 = never saved (defaults); send it back as If-Match on PUT. */
+export const SettingsSchema = SettingsInputSchema.extend({
+  version: z.number().int().min(0),
+}).meta({ id: "OrdersSettings" });
 
 // --- Responses ---
 

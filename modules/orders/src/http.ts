@@ -50,6 +50,7 @@ import {
   QuoteNoParam,
   QuotePageSchema,
   QuoteSchema,
+  SettingsInputSchema,
   SettingsSchema,
   TerminalQueueSchema,
   TerminalQuoteSchema,
@@ -293,9 +294,9 @@ const routes = {
     method: "put",
     path: `${base}/settings`,
     tags,
-    summary: "Replace order settings",
+    summary: "Replace order settings. If-Match: current version (0 before the first save)",
     middleware: write,
-    request: body(SettingsSchema),
+    request: body(SettingsInputSchema),
     responses: ok(SettingsSchema),
   }),
 };
@@ -488,11 +489,12 @@ export function mountRoutes(app: OpenAPIHono<AppEnv>, deps: ModuleDeps, ports: O
       handler: (tx, b, ctx) => recordPaymentCommand(tx, ctx, id, b),
     }).then(asRouteResponse);
   });
-  app.openapi(routes.putSettings, (c) =>
-    runCommand(c, deps, {
+  app.openapi(routes.putSettings, (c) => {
+    const ifMatch = c.req.header("if-match");
+    return runCommand(c, deps, {
       permission: "orders:write",
-      input: SettingsSchema,
-      handler: (tx, b, ctx) => putSettingsCommand(tx, ctx, b),
-    }).then(asRouteResponse),
-  );
+      input: SettingsInputSchema,
+      handler: (tx, b, ctx) => putSettingsCommand(tx, ctx, parseIfMatch(ifMatch), b),
+    }).then(asRouteResponse);
+  });
 }
