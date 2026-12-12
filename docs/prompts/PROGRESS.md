@@ -116,7 +116,7 @@ Started 2026-11-08 at the owner's instruction, before the P1-16 gate passed (the
 - [ ] (P0-02) Length/placeholder checks cover `*_SECRET` (+ placeholder on `*_KEY`/`*_PASSWORD`); list prod-sensitive keys explicitly (API keys, DB passwords) — owner: P0-06
 - [ ] (P0-02) Dev storage creds duplicated in compose.yaml and .env.example; `db:psql` puts dev password in argv (dev-only) — owner: P0-03
 - [x] (P0-03) Repo settings: enable Dependency graph + Private vulnerability reporting (owner action) — done 2026-10-21
-- [ ] (P0-03) CI guard: fail if any shipped app/package lists `@wise-biz/config` under `dependencies` (keeps the braces GHSA ignore valid) — owner: P0-06
+- [x] (P0-03) CI guard: fail if any shipped app/package lists `@wise-biz/config` under `dependencies`: `scripts/check-config-dep.mts`, run by `pnpm check` as `//#deps:config-check` (bc9d416) — owner: P0-06
 - [ ] (P0-03) Remove `GHSA-vfj7-8cjw-p6xm` ignore once braces ships a fix — owner: Renovate eslint group PR
 - [ ] (P0-04) `pageOf()` needs a `.meta` id when OpenAPI generation lands; registry `defineEvent` throws on double module evaluation (HMR) — owner: P0-06
 - [ ] (P0-04) `Timestamp` accepts year 0000 / 9-digit fractions; `format()` output with symbol does not round-trip through `parse()` (by design, documented) — owner: next step touching contracts/money
@@ -173,7 +173,7 @@ Started 2026-11-08 at the owner's instruction, before the P1-16 gate passed (the
 - [ ] (P0-08a) Cluster default privileges grant wb_app DML on every new table, so each new global-schema table relies on its migration's REVOKE (caught by rls-check); scope defaults per schema — owner: P1-15
 - [ ] (P0-08a) Passkey RP ID is one domain; per-tenant custom domains need a passkey strategy — owner: P2 storefront domains
 - [ ] (P0-08a) Per request: session lookup + loadMembership tx (BEGIN, set_config, SELECT, COMMIT); collapse to one round trip or a 2–5 s (user, tenant) cache if p95 budget needs it — owner: P0-12 gate
-- [ ] (P0-08a) `@wise-biz/env` "defaults to process.env" test fails when the shell has REDIS_URL; make it hermetic — owner: P0-12 gate
+- [x] (P0-08a) `@wise-biz/env` "defaults to process.env" test is hermetic: it stubs REDIS_URL (91c879c) — owner: P0-12 gate
 - [x] (P0-08a) `pnpm db:rls-check` verified against the dev DB after `pnpm infra:reset` (2026-10-22); `db:seed` verified too
 - [ ] (P0-08b) OTP attempts reset per challenge; add a per-user failed-OTP counter or rate-limit `two-factor/*` by user — owner: P1-15
 - [ ] (P0-08b) Sign-up limited per IP only (verification-mail flooding of one mailbox); add a per-email-digest limit; cap invites per tenant/user and limit `tenantName` length/charset in invite subjects — owner: P1-15
@@ -186,7 +186,7 @@ Started 2026-11-08 at the owner's instruction, before the P1-16 gate passed (the
 - [ ] (P0-08b) Last-owner rule is enforced only under the advisory lock; any future suspend/remove path must take it (or add a constraint trigger) — owner: P1 member lifecycle
 - [ ] (P0-08b) Missing DB tests: invite cursor page 2, concurrent accept/revoke, concurrent last-owner demotions; `replaceRoleGrants` bumps the version twice (DELETE+INSERT) — owner: P0-12 gate
 - [ ] (P0-08b) Sign-up timing differs for new vs existing email (extra writes); add a timing assertion or constant-time padding — owner: P1-15
-- [ ] (P0-08b) `scripts/seed-demo.mts` is linted but not type-checked (no root tsconfig); add `scripts/tsconfig.json` — owner: P0-12 gate
+- [x] (P0-08b) `scripts/*.mts` are type-checked: `scripts/tsconfig.json`, run by `pnpm check` as `//#typecheck:scripts` (bc9d416) — owner: P0-12 gate
 - [ ] (P0-08b) Flakes under full parallel `pnpm check`: e2e sign-up 503 `RATE_LIMIT_UNAVAILABLE` (200 ms Redis timeout), tenancy container "Health check not healthy after 120000ms" — owner: P0-12 gate
 - [ ] (P1-01a) Heartbeat retention (90 days): monthly partitions or a per-tenant prune; missed-heartbeat job emits `devices.heartbeat.missed` — owner: P1-14
 - [ ] (P1-01b) Ship each operator's offline PIN verifier in the signed policy snapshot; rotate on PIN change — owner: P1-06
