@@ -136,7 +136,7 @@ Started 2026-11-08 at the owner's instruction, before the P1-16 gate passed (the
 - [ ] (P0-07b) Sign daily audit anchors (Ed25519) and export to WORM storage; wb_chainer can currently insert future anchors — owner: P1-15
 - [ ] (P0-07b) Audit retention: verify-chained-and-anchored → export → DETACH PARTITION CONCURRENTLY → drop; PII redaction/crypto-shredding policy for before/after — owner: P1-14
 - [ ] (P0-07b) HMAC Redis idempotency cache values; partition idempotency_keys by expires_at if volume requires — owner: P1-15
-- [ ] (P0-07b) API metrics sink (startServer hooks.onMetric) not wired; workers log metrics every 60 s pending OTel export — owner: P0-12 gate
+- [ ] (P0-07b) API metrics sink (startServer hooks.onMetric) not wired; workers log metrics every 60 s pending OTel export. PARTLY: idempotency cache errors and forged values now reach the API log, rate-limited (5b0b922), and sync apply metrics log every 60 s. Remaining: OTel metric export for API and workers — owner: P1-15
 - [ ] (P0-07b) module-audit tests failed twice under full parallel load right after heavy Docker activity, then passed 5 cold runs; capture output if it recurs — owner: P0-12 gate
 - [ ] (P0-01) Add jsx-a11y / RN a11y lint once a plugin supports ESLint 10 — owner: P0-09
 - [ ] (P0-09a) Contrast pairs cover semantic tokens only; add component-state pairs (chip selected/unselected, keypad, button pressed and disabled) — owner: P0-12 gate
