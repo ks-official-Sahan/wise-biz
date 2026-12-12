@@ -295,6 +295,38 @@ describe("create and reply flow", () => {
     expect(bodies).toContain("hi");
   });
 
+  it("returns the newest 200 messages in order; internal notes do not count; the 201st sets messagesTruncated", async () => {
+    const app = clerk();
+    const t = await openTicket(app);
+    /** Inserts tenant messages "m<from>".."m<to>" one second apart, after the opening message. */
+    const seed = (from: number, to: number, internal = false) => {
+      const n = to - from + 1;
+      return admin.query(
+        `insert into support.ticket_messages
+           (tenant_id, id, ticket_id, author_kind, author_id, body, internal, created_at)
+         select $1, x.id, $2, case when $5 then 'platform' else 'tenant' end, $3, 'm' || (x.n + $6 - 1), $5, now() + (x.n + $6 - 1) * interval '1 second'
+           from unnest($4::uuid[]) with ordinality as x(id, n)`,
+        [T1, t.id, USER, Array.from({ length: n }, () => uuidv7()), internal, from],
+      );
+    };
+    await seed(1, 199); // opening message + 199 = exactly the limit
+    await seed(1000, 1000, true); // an internal note the tenant never sees
+    const full = await call(app, "GET", `/tickets/${t.id}`);
+    expect(full.status).toBe(200);
+    expect(full.body.messages).toHaveLength(200);
+    expect(full.body.messagesTruncated).toBe(false);
+    expect(full.body.messages[0].body).toBe("Printer offline since this morning");
+
+    await seed(200, 200);
+    const cut = await call(app, "GET", `/tickets/${t.id}`);
+    expect(cut.body.messages).toHaveLength(200);
+    expect(cut.body.messagesTruncated).toBe(true);
+    const bodies = cut.body.messages.map((m: any) => m.body);
+    expect(bodies[0]).toBe("m1"); // the oldest (opening) message fell off
+    expect(bodies.at(-1)).toBe("m200");
+    expect(bodies).not.toContain("m1000");
+  });
+
   it("closed is terminal: replies and further status changes are a 409", async () => {
     const app = clerk();
     const t = await openTicket(app);
