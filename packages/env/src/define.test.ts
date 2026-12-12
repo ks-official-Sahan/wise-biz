@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   ALL_ENV_FRAGMENTS,
@@ -109,7 +109,15 @@ describe("defineEnv", () => {
   });
 
   it("defaults to process.env", () => {
-    expect(() => defineEnv({ ...redisEnv })).toThrow(EnvError);
+    // Stubbed, so the shell's own REDIS_URL cannot decide the outcome.
+    vi.stubEnv("REDIS_URL", "not a url");
+    try {
+      expect(() => defineEnv({ ...redisEnv })).toThrow(EnvError);
+      vi.stubEnv("REDIS_URL", "redis://localhost:6379");
+      expect(defineEnv({ ...redisEnv }).REDIS_URL).toBe("redis://localhost:6379");
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
 
