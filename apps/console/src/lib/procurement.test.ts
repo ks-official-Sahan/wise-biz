@@ -5,9 +5,11 @@ import {
   actionErrorText,
   buildLineQty,
   buildPo,
+  buildPrices,
   buildSupplier,
   buildTransfer,
   checkQty,
+  currentPrice,
   inTransitText,
   lineTotalMinor,
   openQty,
@@ -293,6 +295,55 @@ describe("forms", () => {
       ok: true,
       body: [{ line: 1, qty: "0" }],
     });
+  });
+});
+
+describe("supplier prices", () => {
+  const p = (validFrom: string, unitCostMinor: number) => ({
+    id: validFrom,
+    variantId: ID,
+    unitCostMinor,
+    currency: "USD",
+    minOrderQty: "1",
+    validFrom,
+  });
+
+  it("picks the latest price already in force", () => {
+    const list = [p("2026-01-01", 100), p("2026-12-01", 120), p("2027-01-01", 999)];
+    expect(currentPrice(list, "2026-12-12")?.unitCostMinor).toBe(120);
+    expect(currentPrice(list, "2026-12-01")?.unitCostMinor).toBe(120);
+    expect(currentPrice([p("2027-01-01", 999)], "2026-12-12")).toBeNull();
+  });
+
+  it("builds an upsert in the supplier's currency and flags bad rows beside their inputs", () => {
+    const row = {
+      key: "a",
+      variantId: ID,
+      cost: "2.50",
+      minOrderQty: "6",
+      validFrom: "2026-12-12",
+    };
+    expect(buildPrices([row], "USD")).toEqual({
+      ok: true,
+      body: {
+        items: [
+          {
+            variantId: ID,
+            unitCostMinor: 250,
+            currency: "USD",
+            minOrderQty: "6",
+            validFrom: "2026-12-12",
+          },
+        ],
+      },
+    });
+    const bad = buildPrices(
+      [row, { ...row, key: "b", cost: "", minOrderQty: "0", validFrom: "2026-12-12" }],
+      "USD",
+    );
+    if (bad.ok) throw new Error("expected errors");
+    expect([...bad.errors.keys()].sort()).toEqual(["b.cost", "b.minOrderQty", "b.validFrom"]);
+    expect(buildPrices([], "USD").ok).toBe(false);
   });
 });
 

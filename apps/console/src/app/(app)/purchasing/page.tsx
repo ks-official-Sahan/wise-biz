@@ -32,6 +32,7 @@ import { useTenant } from "@/lib/tenant.tsx";
 import { PoDialog } from "./po-dialog.tsx";
 import s from "./procurement.module.css";
 import { SupplierDialog } from "./supplier-dialog.tsx";
+import { SupplierPricesDialog } from "./supplier-prices-dialog.tsx";
 
 import type { PoStatus, Supplier } from "@/lib/procurement.ts";
 
@@ -217,6 +218,7 @@ function SuppliersPanel() {
   const [archivedToo, setArchivedToo] = useState(false);
   const [editing, setEditing] = useState<Supplier | "new" | null>(null);
   const [archiving, setArchiving] = useState<Supplier | null>(null);
+  const [pricing, setPricing] = useState<Supplier | null>(null);
   const focus = useReturnFocus();
   const suppliers = useSuppliers(t, archivedToo);
   const rows = useMemo(() => suppliers.data?.pages.flatMap((p) => p.items) ?? [], [suppliers.data]);
@@ -293,6 +295,16 @@ function SuppliersPanel() {
                         <>
                           <Button
                             variant="ghost"
+                            aria-label={`Prices from ${x.name}`}
+                            onClick={(e) => {
+                              focus.remember(e.currentTarget);
+                              setPricing(x);
+                            }}
+                          >
+                            Prices
+                          </Button>
+                          <Button
+                            variant="ghost"
                             aria-label={`Edit ${x.name}`}
                             onClick={(e) => {
                               focus.remember(e.currentTarget);
@@ -333,6 +345,15 @@ function SuppliersPanel() {
         </Button>
       ) : null}
 
+      {pricing === null ? null : (
+        <SupplierPricesDialog
+          supplier={pricing}
+          onClose={() => {
+            setPricing(null);
+            focus.restore();
+          }}
+        />
+      )}
       {editing === null ? null : (
         <SupplierDialog
           supplier={editing === "new" ? undefined : editing}

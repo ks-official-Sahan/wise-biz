@@ -31,6 +31,16 @@ export interface Supplier {
   readonly updatedAt: string;
 }
 
+/** One supplier price, in force from `validFrom` until a later one for the same product. */
+export interface SupplierPrice {
+  readonly id: string;
+  readonly variantId: string;
+  readonly unitCostMinor: number;
+  readonly currency: string;
+  readonly minOrderQty: string;
+  readonly validFrom: string;
+}
+
 export interface PoLine {
   readonly line: number;
   readonly variantId: string;
@@ -97,6 +107,8 @@ export const procurementKeys = {
   all: (t: string) => [t, "procurement"] as const,
   suppliers: (t: string, archived: boolean) => [t, "procurement", "suppliers", archived] as const,
   supplierNames: (t: string) => [t, "procurement", "supplier-names"] as const,
+  prices: (t: string, supplierId: string, variantId = "") =>
+    [t, "procurement", "prices", supplierId, variantId] as const,
   pos: (t: string, status: PoStatus | "") => [t, "procurement", "pos", status] as const,
   po: (t: string, id: string) => [t, "procurement", "po", id] as const,
   transfers: (t: string, status: TransferStatus | "") =>
@@ -132,6 +144,44 @@ export const useSuppliers = (t: string, includeArchived: boolean) =>
     getNextPageParam: (last) => last.nextCursor,
     staleTime: STALE.list,
   });
+
+export const pricesPath = (
+  supplierId: string,
+  variantId: string,
+  after: string | null,
+): `/v1/${string}` =>
+  `/v1/procurement/suppliers/${encodeURIComponent(supplierId)}/prices?${pageQuery(
+    variantId === "" ? {} : { variantId },
+    after,
+  )}`;
+
+export const useSupplierPrices = (t: string, supplierId: string) =>
+  useInfiniteQuery({
+    queryKey: procurementKeys.prices(t, supplierId),
+    queryFn: ({ signal, pageParam }) =>
+      api<{ items: SupplierPrice[]; nextCursor: string | null }>(
+        "GET",
+        pricesPath(supplierId, "", pageParam),
+        { signal },
+      ),
+    initialPageParam: null as string | null,
+    getNextPageParam: (last) => last.nextCursor,
+    staleTime: STALE.list,
+  });
+
+/** Today in the browser's time zone as YYYY-MM-DD, the form a supplier price's `validFrom` takes. */
+export const localToday = (): string => new Date().toLocaleDateString("en-CA");
+
+/** The price in force on `today` (YYYY-MM-DD): the latest `validFrom` not after it. Null when none has started. */
+export function currentPrice<P extends Pick<SupplierPrice, "validFrom">>(
+  prices: readonly P[],
+  today: string,
+): P | null {
+  let best: P | null = null;
+  for (const p of prices)
+    if (p.validFrom <= today && (best === null || p.validFrom > best.validFrom)) best = p;
+  return best;
+}
 
 export const usePos = (t: string, status: PoStatus | "") =>
   useInfiniteQuery({
@@ -526,6 +576,56 @@ export function buildPo(f: PoForm, currency: string): Built<PoBody> {
       lines,
     },
   };
+}
+
+export interface PriceRow {
+  readonly key: string;
+  readonly variantId: string;
+  readonly cost: string;
+  readonly minOrderQty: string;
+  readonly validFrom: string;
+}
+
+export interface PricesBody {
+  readonly items: readonly {
+    variantId: string;
+    unitCostMinor: number;
+    currency: string;
+    minOrderQty: string;
+    validFrom: string;
+  }[];
+}
+
+/** Rows to the upsert body. Always in the supplier's currency: the server refuses any other. */
+export function buildPrices(rows: readonly PriceRow[], currency: string): Built<PricesBody> {
+  const errors = new Map<string, string>();
+  if (rows.length === 0) errors.set("rows", "Add at least one product.");
+  const seen = new Set<string>();
+  const items: PricesBody["items"][number][] = [];
+  for (const r of rows) {
+    const cost =
+      r.cost.trim() === ""
+        ? "Enter the unit cost (0 if it is free)."
+        : parsePrice(r.cost, currency);
+    if (typeof cost === "string") errors.set(`${r.key}.cost`, cost);
+    const moq = checkQty(r.minOrderQty.trim() === "" ? "1" : r.minOrderQty);
+    if (!moq.ok) errors.set(`${r.key}.minOrderQty`, moq.message);
+    const from = r.validFrom.trim();
+    if (!DATE_RE.test(from)) errors.set(`${r.key}.validFrom`, "Pick the date the price starts.");
+    else if (seen.has(`${r.variantId}|${from}`))
+      errors.set(`${r.key}.validFrom`, "This product already has a price from this date.");
+    seen.add(`${r.variantId}|${from}`);
+    if (typeof cost === "number" && moq.ok && DATE_RE.test(from))
+      items.push({
+        variantId: r.variantId,
+        unitCostMinor: cost,
+        currency,
+        minOrderQty: moq.qty,
+        validFrom: from,
+      });
+  }
+  if (errors.size > 0) return { ok: false, errors };
+  return { ok: true, body: { items } };
 }
 
 export interface TransferForm {

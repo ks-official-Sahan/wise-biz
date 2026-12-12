@@ -7,11 +7,14 @@ import { useMemo, useState } from "react";
 import { Alert, Button, Dialog, Row, SelectField, TextField } from "@/components/ui.tsx";
 import { VariantPicker } from "@/components/variant-picker.tsx";
 import { api } from "@/lib/api.ts";
-import { newId } from "@/lib/pricing.ts";
+import { newId, priceText } from "@/lib/pricing.ts";
 import {
   actionErrorText,
   buildPo,
+  currentPrice,
+  localToday,
   poForm,
+  pricesPath,
   procurementKeys,
   useAttemptKey,
   useSupplierNames,
@@ -22,7 +25,7 @@ import { useTenant } from "@/lib/tenant.tsx";
 import s from "./procurement.module.css";
 
 import type { Hit } from "@/components/variant-picker.tsx";
-import type { DraftLine, PoForm, PurchaseOrder } from "@/lib/procurement.ts";
+import type { DraftLine, PoForm, PurchaseOrder, SupplierPrice } from "@/lib/procurement.ts";
 import type { SubmitEvent } from "react";
 
 const EMPTY: PoForm = {
@@ -61,6 +64,8 @@ export function PoDialog({
   const [baseVersion] = useState(po?.version);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Costs filled from the supplier's price list and not typed over since, by line key: a new supplier replaces them.
+  const [prefilled, setPrefilled] = useState<ReadonlyMap<string, string>>(new Map());
 
   const activeSuppliers = useMemo(
     () =>
@@ -93,12 +98,52 @@ export function PoDialog({
   const patchLine = (key: string, p: Partial<DraftLine>) => {
     setForm((f) => ({ ...f, lines: f.lines.map((l) => (l.key === key ? { ...l, ...p } : l)) }));
   };
+  /** Fills empty costs from the supplier's price in force today. A miss or a failed lookup leaves the field empty. */
+  const prefill = (supplierId: string, lines: readonly Pick<DraftLine, "key" | "variantId">[]) => {
+    const sup = suppliers.get(supplierId);
+    if (sup === undefined) return;
+    const today = localToday();
+    // shortcut: one request per line, fine for a hand-built order; batch by variant ids if lines get bulk-added.
+    for (const l of lines)
+      void qc
+        .query({
+          queryKey: procurementKeys.prices(t, supplierId, l.variantId),
+          queryFn: ({ signal }) =>
+            api<{ items: SupplierPrice[] }>("GET", pricesPath(supplierId, l.variantId, null), {
+              signal,
+            }),
+          staleTime: 60_000,
+        })
+        .then((res) => {
+          const p = currentPrice(res.items, today);
+          if (p?.currency !== sup.currency) return;
+          const cost = priceText(p.unitCostMinor, p.currency);
+          setForm((f) => {
+            if (f.supplierId !== supplierId) return f;
+            return {
+              ...f,
+              lines: f.lines.map((x) => (x.key === l.key && x.cost === "" ? { ...x, cost } : x)),
+            };
+          });
+          setPrefilled((cur) => new Map(cur).set(l.key, cost));
+        })
+        .catch(() => undefined);
+  };
   const addLine = (h: Hit) => {
+    const line = { key: newId(), variantId: h.variantId, qty: "", cost: "" };
     setTitles((cur) => new Map(cur).set(h.variantId, h.title));
-    setForm((f) => ({
-      ...f,
-      lines: [...f.lines, { key: newId(), variantId: h.variantId, qty: "", cost: "" }],
-    }));
+    setForm((f) => ({ ...f, lines: [...f.lines, line] }));
+    prefill(form.supplierId, [line]);
+  };
+  const pickSupplier = (supplierId: string) => {
+    // Costs typed by hand stay; costs taken from the old supplier's list are refilled from the new one's.
+    const lines = form.lines.map((l) => (prefilled.get(l.key) === l.cost ? { ...l, cost: "" } : l));
+    setPrefilled(new Map());
+    setForm((f) => ({ ...f, supplierId, lines }));
+    prefill(
+      supplierId,
+      lines.filter((l) => l.cost === ""),
+    );
   };
 
   async function submit(e: SubmitEvent<HTMLFormElement>): Promise<void> {
@@ -175,7 +220,7 @@ export function PoDialog({
             ...activeSuppliers.map((x) => ({ value: x.id, label: `${x.name} (${x.currency})` })),
           ]}
           onChange={(e) => {
-            patch({ supplierId: e.target.value });
+            pickSupplier(e.target.value);
           }}
         />
         <div className={s.grid}>
