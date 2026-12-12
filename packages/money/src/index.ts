@@ -24,6 +24,7 @@ export type { Money } from "./money.ts";
 export type { Currency } from "./currency.ts";
 export { divRound, roundToIncrement } from "./rounding.ts";
 export type { RoundingMode } from "./rounding.ts";
+export { convert } from "./fx.ts";
 export { allocate, multiply, percent, splitEvenly } from "./allocate.ts";
 export type { Ratio } from "./allocate.ts";
 export { taxForLines, taxFromExclusive, taxFromInclusive } from "./tax.ts";
