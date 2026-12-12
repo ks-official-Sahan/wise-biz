@@ -19,6 +19,7 @@ import {
   saveFontCommand,
   saveLogoCommand,
   saveTemplateCommand,
+  woff2Stream,
 } from "./application.ts";
 import {
   CardTemplateSchema,
@@ -351,7 +352,9 @@ export function mountRoutes(app: OpenAPIHono<AppEnv>, deps: ModuleDeps, store: O
   });
   app.openapi(routes.fontFile, async (c) => {
     const { font } = await reading(c, loadFont);
-    const stream = font?.key == null ? null : await store.get(font.key);
+    const stored = font?.key == null ? null : await store.get(font.key);
+    // The upload URL outlives the save, so the bytes are checked again: anything but WOFF2 is never served.
+    const stream = stored === null ? null : await woff2Stream(stored);
     if (stream === null) throw new DomainError("NOT_FOUND", "No font saved.");
     return asRouteResponse(
       c.body(stream, 200, {

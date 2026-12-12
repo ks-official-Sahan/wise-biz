@@ -597,6 +597,10 @@ describe("fonts", () => {
     expect(file.headers.get("content-type")).toBe("font/woff2");
     expect(file.headers.get("x-content-type-options")).toBe("nosniff");
     expect(new Uint8Array(await file.arrayBuffer())).toEqual(WOFF2);
+    // The upload URL outlives the save: bytes put over the key afterwards are not served unless still WOFF2.
+    store.objects.set(u.key, new TextEncoder().encode("<html>"));
+    expect((await app.request("/v1/theming/font/file")).status).toBe(404);
+    store.objects.set(u.key, WOFF2);
     const cleared = await body<Font>(
       await send(app, "PUT", "/v1/theming/font", { version: 1, key: null, name: null }),
     );

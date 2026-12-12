@@ -566,20 +566,42 @@ export const isFontKey = (tenantId: string, key: string): boolean =>
   key.startsWith(`tenants/${tenantId}/font/`) &&
   /^[0-9a-f-]{36}\.woff2$/.test(key.slice(`tenants/${tenantId}/font/`.length));
 
-/** True when the stream opens with the WOFF2 signature "wOF2". Reads at most a few bytes, then lets go. */
-async function isWoff2(stream: ReadableStream<Uint8Array>): Promise<boolean> {
+/**
+ * The same bytes again when the stream opens with the WOFF2 signature "wOF2", else null (the stream is let go).
+ * Reads only the first chunks, so a caller may serve the result as it streams.
+ */
+export async function woff2Stream(
+  stream: ReadableStream<Uint8Array>,
+): Promise<ReadableStream<Uint8Array> | null> {
   const reader = stream.getReader();
-  const head: number[] = [];
+  const head: Uint8Array[] = [];
+  const sig: number[] = [];
   try {
-    while (head.length < 4) {
+    while (sig.length < 4) {
       const { done, value } = await reader.read();
       if (done) break;
-      head.push(...value.subarray(0, 4 - head.length));
+      head.push(value);
+      sig.push(...value.subarray(0, 4 - sig.length));
     }
-  } finally {
+  } catch (err) {
     await reader.cancel().catch(() => undefined);
+    throw err;
   }
-  return head.length === 4 && String.fromCharCode(...head) === "wOF2";
+  if (sig.length < 4 || String.fromCharCode(...sig) !== "wOF2") {
+    await reader.cancel().catch(() => undefined);
+    return null;
+  }
+  return new ReadableStream<Uint8Array>({
+    start(c) {
+      for (const h of head) c.enqueue(h);
+    },
+    async pull(c) {
+      const { done, value } = await reader.read();
+      if (done) c.close();
+      else c.enqueue(value);
+    },
+    cancel: (reason) => reader.cancel(reason),
+  });
 }
 
 /** Set or clear the business body font, with an optimistic version. A new key must name an uploaded WOFF2. */
@@ -598,8 +620,9 @@ export async function saveFontCommand(
     if (obj === null)
       throw new DomainError("VALIDATION_FAILED", "Upload the font before saving it.");
     // A signature check only, against a renamed TTF or image: renderers sanitise the font tables themselves.
-    if (!(await isWoff2(obj)))
-      throw new DomainError("VALIDATION_FAILED", "The font must be a WOFF2 file.");
+    const font = await woff2Stream(obj);
+    if (font === null) throw new DomainError("VALIDATION_FAILED", "The font must be a WOFF2 file.");
+    await font.cancel();
   }
   const cur = await tx.query<FontRow>(
     `select ${FCOLUMNS} from theming.fonts where tenant_id = $1 for update`,
