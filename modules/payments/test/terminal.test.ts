@@ -295,6 +295,53 @@ describe("unclaimed captures", () => {
     ]);
   });
 
+  it("a claim racing the job wins: the job waits on the intent and opens nothing", async () => {
+    const w = world();
+    const id = uuidv7();
+    await w.open(w.app, { id, amountMinor: 1500, currency: "USD" });
+    await w.capture(id);
+    await f.admin.query(
+      "update payments.intents set captured_at = now() - interval '73 hours' where id = $1",
+      [id],
+    );
+    let release!: () => void;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    // The sale's tx claims the intent and stays open while the job runs.
+    const claim = w.inTx(async (tx) => {
+      const ok = await claimSaleTender(tx, w.t, {
+        intentId: id,
+        saleId: uuidv7(),
+        amountMinor: 1500,
+        currency: "USD",
+      });
+      await gate;
+      return ok;
+    });
+    const jobs = { pool: f.worker, gateway: w.gateway, ids, now: () => new Date() };
+    const job$ = { done: false };
+    const job = runUnclaimed(jobs).finally(() => (job$.done = true));
+    // Wait until the job blocks on the claimed row (without the lock it would finish and open an issue).
+    // A row-lock waiter shows as an ungranted transactionid lock; its tuple lock is granted.
+    const waited = { seen: false };
+    for (let i = 0; i < 200 && !job$.done && !waited.seen; i++) {
+      const waiting = await f.admin.query(
+        "select 1 from pg_locks where not granted and locktype = 'transactionid'",
+      );
+      waited.seen = waiting.rowCount !== 0;
+      if (!waited.seen) await new Promise((r) => setTimeout(r, 50));
+    }
+    release();
+    expect(waited.seen).toBe(true);
+    expect(await claim).toBe(true);
+    expect(await job).toBe(0);
+    const issues = await f.admin.query("select 1 from payments.recon_issues where tenant_id = $1", [
+      w.T,
+    ]);
+    expect(issues.rowCount).toBe(0);
+  });
+
   it("discovery: worker only, window capped at two days, partial index", async () => {
     const T = uuidv7();
     await f.admin.query(
