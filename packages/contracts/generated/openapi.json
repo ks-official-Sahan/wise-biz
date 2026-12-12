@@ -5022,6 +5022,9 @@
           "lines": {
             "items": {
               "properties": {
+                "batchId": {
+                  "type": ["string", "null"]
+                },
                 "line": {
                   "type": "integer"
                 },
@@ -5035,7 +5038,7 @@
                   "type": "string"
                 }
               },
-              "required": ["line", "variantId", "qty", "unitCostMinor"],
+              "required": ["line", "variantId", "qty", "unitCostMinor", "batchId"],
               "type": "object"
             },
             "type": "array"
@@ -5619,9 +5622,18 @@
           "lines": {
             "items": {
               "properties": {
+                "expiresOn": {
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                  "type": "string"
+                },
                 "line": {
                   "minimum": 1,
                   "type": "integer"
+                },
+                "lotCode": {
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "type": "string"
                 },
                 "qty": {
                   "pattern": "^(?!0+(\\.0+)?$)\\d{1,9}(\\.\\d{1,4})?$",

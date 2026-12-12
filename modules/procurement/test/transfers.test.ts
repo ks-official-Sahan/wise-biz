@@ -9,6 +9,7 @@ import { uuidv7 } from "@wise-biz/ids";
 import {
   ensureInventoryPartitions,
   lockStock,
+  openBatches,
   recordMovements,
   selectBatchesFefo,
 } from "@wise-biz/module-inventory";
@@ -48,7 +49,7 @@ const refs: RefsPort = {
 };
 
 const procurement = createProcurementModule({
-  stock: { recordMovements, lockStock, selectBatchesFefo },
+  stock: { recordMovements, lockStock, selectBatchesFefo, openBatches },
   refs,
 });
 const matrix = matrixFromRows(createCatalog(procurement.permissions), [

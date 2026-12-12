@@ -6,7 +6,7 @@ import { inventoryEvent, invalid, iso, notFound, one } from "./shared.ts";
 
 import type { MovementReason } from "../port.ts";
 import type { AdjustSchema, ReceiveSchema, UpdateBatchSchema } from "../schemas.ts";
-import type { TxHandle } from "@wise-biz/db";
+import type { OutboxEvent, TxHandle } from "@wise-biz/db";
 import type { CommandContext, CommandResult } from "@wise-biz/module-kit";
 import type { z } from "zod";
 
@@ -47,18 +47,34 @@ async function facts(
 
 // --- Receive ---
 
-export async function receiveCommand(
+/** One received line that may open a batch: lot, expiry and batch price apply only to a variant that tracks batches. */
+export interface BatchLine {
+  readonly variantId: string;
+  readonly unitCostMinor: number;
+  readonly lotCode?: string | undefined;
+  readonly expiresOn?: string | undefined;
+  readonly salePriceMinor?: number | undefined;
+}
+
+/**
+ * Opens one batch per line whose variant tracks batches (with or without a lot), in the caller's transaction, and
+ * returns each line's batch id (null for an untracked variant) plus the `inventory.batch.received` events for the
+ * caller's outbox. Unknown or archived variants, and batch fields on an untracked variant, are 422 on `lines.<i>`.
+ * Both stock receipts and purchase-order receipts call this, so a tracked variant never lands on unbatched stock.
+ */
+export async function openBatches(
   tx: TxHandle,
   ctx: CommandContext,
-  input: z.output<typeof ReceiveSchema>,
-  locationExists: LocationExists,
-): Promise<CommandResult> {
-  const tenantId = ctx.tenant.tenantId;
-  await requireLocation(tx, tenantId, input.locationId, locationExists);
-  const f = await facts(tx, tenantId, input.lines);
-  const id = input.id ?? ctx.ids.uuidv7();
-  const receivedAt = input.receivedAt === undefined ? ctx.now : new Date(input.receivedAt);
-  const lines = input.lines.map((l, i) => {
+  source: {
+    readonly receiptId: string;
+    readonly currency: string;
+    readonly supplierId: string | null;
+    readonly receivedAt: Date;
+  },
+  lines: readonly BatchLine[],
+): Promise<{ batchIds: (string | null)[]; events: OutboxEvent[] }> {
+  const f = await facts(tx, ctx.tenant.tenantId, lines);
+  const batchIds = lines.map((l, i) => {
     const tracked = f.get(l.variantId)?.tracksBatches === true;
     const batchFields =
       l.lotCode !== undefined || l.expiresOn !== undefined || l.salePriceMinor !== undefined;
@@ -68,8 +84,76 @@ export async function receiveCommand(
         "This variant does not track batches: lot, expiry and batch price do not apply.",
       );
     }
-    return { ...l, line: i, batchId: tracked ? ctx.ids.uuidv7() : null };
+    return tracked ? ctx.ids.uuidv7() : null;
   });
+  const opened = lines.flatMap((l, i) => {
+    const id = batchIds[i];
+    return id == null ? [] : [{ ...l, id }];
+  });
+  if (opened.length === 0) return { batchIds, events: [] };
+  await tx.query(
+    `insert into inventory.batches (tenant_id, id, variant_id, lot_code, expires_on, currency, unit_cost_minor,
+       sale_price_minor, receipt_id, supplier_id, received_at, created_at)
+     select $1, b.id, b.variant_id, b.lot_code, b.expires_on, $2, b.unit_cost_minor, b.sale_price_minor, $3, $4, $5, $6
+     from jsonb_to_recordset($7::jsonb) as b(id uuid, variant_id uuid, lot_code text, expires_on date,
+       unit_cost_minor bigint, sale_price_minor bigint)`,
+    [
+      ctx.tenant.tenantId,
+      source.currency,
+      source.receiptId,
+      source.supplierId,
+      source.receivedAt,
+      ctx.now,
+      JSON.stringify(
+        opened.map((b) => ({
+          id: b.id,
+          variant_id: b.variantId,
+          lot_code: b.lotCode ?? null,
+          expires_on: b.expiresOn ?? null,
+          unit_cost_minor: b.unitCostMinor,
+          sale_price_minor: b.salePriceMinor ?? null,
+        })),
+      ),
+    ],
+  );
+  const events = opened.map((b) =>
+    inventoryEvent(
+      BatchReceivedV1,
+      ctx,
+      `batch/${b.id}`,
+      {
+        batchId: b.id,
+        variantId: b.variantId,
+        lotCode: b.lotCode ?? null,
+        expiresOn: b.expiresOn ?? null,
+        currency: source.currency,
+        unitCostMinor: b.unitCostMinor,
+        salePriceMinor: b.salePriceMinor ?? null,
+        receivedAt: source.receivedAt.toISOString(),
+      },
+      b.variantId,
+    ),
+  );
+  return { batchIds, events };
+}
+
+export async function receiveCommand(
+  tx: TxHandle,
+  ctx: CommandContext,
+  input: z.output<typeof ReceiveSchema>,
+  locationExists: LocationExists,
+): Promise<CommandResult> {
+  const tenantId = ctx.tenant.tenantId;
+  await requireLocation(tx, tenantId, input.locationId, locationExists);
+  const id = input.id ?? ctx.ids.uuidv7();
+  const receivedAt = input.receivedAt === undefined ? ctx.now : new Date(input.receivedAt);
+  const opened = await openBatches(
+    tx,
+    ctx,
+    { receiptId: id, currency: input.currency, supplierId: input.supplierId ?? null, receivedAt },
+    input.lines,
+  );
+  const lines = input.lines.map((l, i) => ({ ...l, line: i, batchId: opened.batchIds[i] ?? null }));
   await tx.query(
     `insert into inventory.receipts (tenant_id, id, location_id, supplier_id, purchase_order_id, reference, currency,
        received_at, created_by, created_at)
@@ -87,34 +171,6 @@ export async function receiveCommand(
       ctx.now,
     ],
   );
-  const batches = lines.filter((l) => l.batchId !== null);
-  if (batches.length > 0) {
-    await tx.query(
-      `insert into inventory.batches (tenant_id, id, variant_id, lot_code, expires_on, currency, unit_cost_minor,
-         sale_price_minor, receipt_id, supplier_id, received_at, created_at)
-       select $1, b.id, b.variant_id, b.lot_code, b.expires_on, $2, b.unit_cost_minor, b.sale_price_minor, $3, $4, $5, $6
-       from jsonb_to_recordset($7::jsonb) as b(id uuid, variant_id uuid, lot_code text, expires_on date,
-         unit_cost_minor bigint, sale_price_minor bigint)`,
-      [
-        tenantId,
-        input.currency,
-        id,
-        input.supplierId ?? null,
-        receivedAt,
-        ctx.now,
-        JSON.stringify(
-          batches.map((b) => ({
-            id: b.batchId,
-            variant_id: b.variantId,
-            lot_code: b.lotCode ?? null,
-            expires_on: b.expiresOn ?? null,
-            unit_cost_minor: b.unitCostMinor,
-            sale_price_minor: b.salePriceMinor ?? null,
-          })),
-        ),
-      ],
-    );
-  }
   await tx.query(
     `insert into inventory.receipt_lines (tenant_id, receipt_id, line, variant_id, batch_id, qty, unit_cost_minor)
      select $1, $2, l.line, l.variant_id, l.batch_id, l.qty, l.unit_cost_minor
@@ -172,27 +228,7 @@ export async function receiveCommand(
         after: body,
       },
     ],
-    events: [
-      ...batches.map((b) =>
-        inventoryEvent(
-          BatchReceivedV1,
-          ctx,
-          `batch/${String(b.batchId)}`,
-          {
-            batchId: b.batchId,
-            variantId: b.variantId,
-            lotCode: b.lotCode ?? null,
-            expiresOn: b.expiresOn ?? null,
-            currency: input.currency,
-            unitCostMinor: b.unitCostMinor,
-            salePriceMinor: b.salePriceMinor ?? null,
-            receivedAt: receivedAt.toISOString(),
-          },
-          b.variantId,
-        ),
-      ),
-      ...recorded.events,
-    ],
+    events: [...opened.events, ...recorded.events],
   };
 }
 

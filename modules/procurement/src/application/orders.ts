@@ -542,8 +542,18 @@ export async function receivePoCommand(
       variantId: src.variant_id,
       qty: normQty(l.qty),
       unitCostMinor: Number(src.unit_cost_minor),
+      lotCode: l.lotCode,
+      expiresOn: l.expiresOn,
     };
   });
+  // Before any write: a lot on an untracked variant is 422 and leaves the PO untouched.
+  const opened = await deps.stock.openBatches(
+    tx,
+    ctx,
+    { receiptId, currency: po.currency, supplierId: po.supplier_id, receivedAt: ctx.now },
+    incoming,
+  );
+  const batchOf = (i: number) => opened.batchIds[i] ?? null;
   await tx.query(
     `insert into procurement.po_receipts (tenant_id, id, purchase_order_id, reference, received_at, received_by, created_at)
      values ($1, $2, $3, $4, $5, $6, $5)`,
@@ -587,9 +597,10 @@ export async function receivePoCommand(
     tx,
     ctx,
     { type: "purchase_order_receipt", id: receiptId, occurredAt: ctx.now, currency: po.currency },
-    incoming.map((l) => ({
+    incoming.map((l, i) => ({
       locationId: po.location_id,
       variantId: l.variantId,
+      batchId: batchOf(i),
       qty: l.qty,
       reason: "receive" as const,
       sourceLine: l.line,
@@ -602,11 +613,12 @@ export async function receivePoCommand(
     id: receiptId,
     reference: b.reference,
     receivedAt: ctx.now.toISOString(),
-    lines: incoming.map((l) => ({
+    lines: incoming.map((l, i) => ({
       line: l.line,
       variantId: l.variantId,
       qty: l.qty,
       unitCostMinor: l.unitCostMinor,
+      batchId: batchOf(i),
     })),
   };
   return {
@@ -641,6 +653,7 @@ export async function receivePoCommand(
           };
         }),
       }),
+      ...opened.events,
       ...stock.events,
     ],
   };

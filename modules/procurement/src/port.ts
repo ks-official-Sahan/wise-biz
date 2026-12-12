@@ -47,6 +47,29 @@ export interface StockPort {
       readonly includeExpired?: boolean;
     },
   ): Promise<{ readonly allocations: readonly StockBatchPick[]; readonly shortfall: string }>;
+  /**
+   * Opens a batch per line whose variant tracks batches (lot and expiry optional) and returns each line's batch id,
+   * null when untracked; batch fields on an untracked variant are 422 on `lines.<i>`. Events go to the caller's outbox.
+   */
+  openBatches(
+    tx: TxHandle,
+    ctx: CommandContext,
+    source: {
+      readonly receiptId: string;
+      readonly currency: string;
+      readonly supplierId: string | null;
+      readonly receivedAt: Date;
+    },
+    lines: readonly {
+      readonly variantId: string;
+      readonly unitCostMinor: number;
+      readonly lotCode?: string | undefined;
+      readonly expiresOn?: string | undefined;
+    }[],
+  ): Promise<{
+    readonly batchIds: readonly (string | null)[];
+    readonly events: readonly OutboxEvent[];
+  }>;
   /** Inventory writes the ledger movements and balances; the returned events are committed with the caller's outbox. */
   recordMovements(
     tx: TxHandle,

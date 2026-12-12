@@ -97,7 +97,15 @@ export const ReceiveSchema = z
   .object({
     reference: z.string().max(80).default(""),
     lines: z
-      .array(z.object({ line: z.number().int().min(1), qty: posQty }))
+      .array(
+        z.object({
+          line: z.number().int().min(1),
+          qty: posQty,
+          /** Only for a variant that tracks batches; such a variant gets a batch even without them. */
+          lotCode: z.string().trim().min(1).max(64).optional(),
+          expiresOn: date.optional(),
+        }),
+      )
       .min(1)
       .max(500)
       .refine((ls) => new Set(ls.map((l) => l.line)).size === ls.length, {
@@ -259,6 +267,8 @@ export const ReceiptSchema = z
         variantId: z.string(),
         qty: z.string(),
         unitCostMinor: z.number().int(),
+        /** The inventory batch the stock landed on; null when the variant does not track batches. */
+        batchId: z.string().nullable(),
       }),
     ),
   })

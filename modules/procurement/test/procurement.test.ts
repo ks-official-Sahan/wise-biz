@@ -8,6 +8,7 @@ import { uuidv7 } from "@wise-biz/ids";
 import {
   ensureInventoryPartitions,
   lockStock,
+  openBatches,
   recordMovements,
   selectBatchesFefo,
 } from "@wise-biz/module-inventory";
@@ -34,6 +35,7 @@ const LOC = uuidv7();
 const VARIANT_A = uuidv7();
 const VARIANT_B = uuidv7();
 const VARIANT_OLD = uuidv7();
+const VARIANT_LOT = uuidv7();
 
 const refs: RefsPort = {
   branchExists: (_tx, _t, id) => Promise.resolve(id === BRANCH),
@@ -49,7 +51,7 @@ const refs: RefsPort = {
 };
 
 const procurement = createProcurementModule({
-  stock: { recordMovements, lockStock, selectBatchesFefo },
+  stock: { recordMovements, lockStock, selectBatchesFefo, openBatches },
   refs,
 });
 const matrix = matrixFromRows(createCatalog(procurement.permissions), [
@@ -80,8 +82,9 @@ beforeAll(async () => {
   for (const t of [T1, T2]) {
     await admin.query(
       `insert into inventory.variant_facts (tenant_id, variant_id, tracks_batches, archived, source_time)
-       values ($1, $2, false, false, now()), ($1, $3, false, false, now()), ($1, $4, false, true, now())`,
-      [t, VARIANT_A, VARIANT_B, VARIANT_OLD],
+       values ($1, $2, false, false, now()), ($1, $3, false, false, now()), ($1, $4, false, true, now()),
+              ($1, $5, true, false, now())`,
+      [t, VARIANT_A, VARIANT_B, VARIANT_OLD, VARIANT_LOT],
     );
   }
 });
@@ -519,6 +522,72 @@ describe("receiving", () => {
     );
     expect(now.rows[0]?.received_qty).toBe("6.0000");
     expect(await stockOf(VARIANT_B)).toBe(before + 6);
+  });
+
+  it("puts a tracked variant's receipt on its own batch, with lot and expiry, so FEFO can pick it", async () => {
+    const app = owner();
+    const s = await newSupplier(app, "Batch Co");
+    const po = await newPo(app, s.id, [
+      { variantId: VARIANT_LOT, orderedQty: "10", unitCostMinor: 300 },
+      { variantId: VARIANT_A, orderedQty: "2", unitCostMinor: 250 },
+    ]);
+    await call(app, "POST", `/purchase-orders/${po.id}/send`, { version: po.version });
+
+    // A lot on an untracked variant is refused, and nothing is received.
+    const refused = await call(app, "POST", `/purchase-orders/${po.id}/receive`, {
+      lines: [{ line: 2, qty: "2", lotCode: "X-1" }],
+    });
+    expect(refused.status).toBe(422);
+
+    const r1 = await call(app, "POST", `/purchase-orders/${po.id}/receive`, {
+      lines: [
+        { line: 1, qty: "6", lotCode: "L-7", expiresOn: "2027-03-01" },
+        { line: 2, qty: "2" },
+      ],
+    });
+    expect(r1.status).toBe(201);
+    const [lot, plain] = r1.body.receipt.lines as { batchId: string | null }[];
+    expect(lot?.batchId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(plain?.batchId).toBeNull();
+
+    // A tracked variant still gets a batch with no lot or expiry given.
+    const r2 = await call(app, "POST", `/purchase-orders/${po.id}/receive`, {
+      lines: [{ line: 1, qty: "4" }],
+    });
+    expect(r2.status).toBe(201);
+    const second = (r2.body.receipt.lines as { batchId: string | null }[])[0]?.batchId;
+    expect(second).toMatch(/^[0-9a-f-]{36}$/);
+
+    const fefo = await withTenantTx(pool, ctx(tenantId), (tx) =>
+      selectBatchesFefo(tx, tenantId, {
+        locationId: LOC,
+        variantId: VARIANT_LOT,
+        qty: "10",
+        today: "2026-12-12",
+      }),
+    );
+    expect(fefo.shortfall).toBe("0");
+    expect(fefo.allocations).toEqual([
+      {
+        batchId: lot?.batchId,
+        qty: "6",
+        expiresOn: "2027-03-01",
+        unitCostMinor: 300,
+        currency: "USD",
+      },
+      { batchId: second, qty: "4", expiresOn: null, unitCostMinor: 300, currency: "USD" },
+    ]);
+    const batches = await admin.query<{ lot_code: string | null; supplier_id: string }>(
+      "select lot_code, supplier_id from inventory.batches where tenant_id = $1 and id = $2",
+      [tenantId, lot?.batchId],
+    );
+    expect(batches.rows).toEqual([{ lot_code: "L-7", supplier_id: s.id }]);
+    const received = await admin.query(
+      `select 1 from infra.outbox where tenant_id = $1 and type = 'inventory.batch.received'
+          and payload->'data'->>'batchId' = any($2::text[])`,
+      [tenantId, [lot?.batchId, second]],
+    );
+    expect(received.rowCount).toBe(2);
   });
 
   it("only a principal with procurement:receive can receive; others get 404", async () => {
