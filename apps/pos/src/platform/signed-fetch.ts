@@ -8,6 +8,7 @@ export type FetchLike = (
   status: number;
   headers: { get: (name: string) => string | null };
   text: () => Promise<string>;
+  arrayBuffer?: () => Promise<ArrayBuffer>;
 }>;
 
 export interface SignedFetchOptions {
@@ -28,10 +29,18 @@ export interface Reply<T> {
   readonly etag: string | null;
 }
 
+export interface SignedFetchRequest {
+  body?: unknown;
+  headers?: Record<string, string>;
+  accept304?: boolean;
+  /** A 2xx reply's body comes back as raw bytes (a `Uint8Array`), not parsed JSON. */
+  binary?: boolean;
+}
+
 export type SignedFetch = <T = unknown>(
   method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
   path: string,
-  options?: { body?: unknown; headers?: Record<string, string>; accept304?: boolean },
+  options?: SignedFetchRequest,
 ) => Promise<Reply<T>>;
 
 const retryAfter = (value: string | null): number | undefined => {
@@ -51,7 +60,7 @@ export function createSignedFetch(opts: SignedFetchOptions): SignedFetch {
   return async <T>(
     method: string,
     path: string,
-    options: { body?: unknown; headers?: Record<string, string>; accept304?: boolean } = {},
+    options: SignedFetchRequest = {},
   ): Promise<Reply<T>> => {
     const cut = path.indexOf("?");
     const pathOnly = cut < 0 ? path : path.slice(0, cut);
@@ -89,12 +98,17 @@ export function createSignedFetch(opts: SignedFetchOptions): SignedFetch {
     } catch (cause) {
       throw new TransportError("network error", { status: 0, details: cause });
     }
+    const okStatus = res.status >= 200 && res.status < 300;
+    if (okStatus && options.binary === true && res.arrayBuffer !== undefined) {
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      return { status: res.status, body: bytes as T, etag: res.headers.get("etag") };
+    }
     const text = await res.text();
     const parsed: unknown = text === "" ? undefined : safeJson(text);
     if (res.status === 304 && options.accept304 === true) {
       return { status: 304, body: undefined as T, etag: res.headers.get("etag") };
     }
-    if (res.status >= 200 && res.status < 300) {
+    if (okStatus) {
       return { status: res.status, body: parsed as T, etag: res.headers.get("etag") };
     }
     const problem = (parsed ?? {}) as { code?: unknown; detail?: unknown; details?: unknown };

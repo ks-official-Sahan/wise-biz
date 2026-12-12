@@ -3,6 +3,7 @@ import { Platform as RnPlatform } from "react-native";
 
 import { createPosStore, loadPersisted } from "../state/store.ts";
 
+import { bodyFontPort } from "./body-font-port.ts";
 import { createController } from "./controller.ts";
 import {
   createDesktopPrinter,
@@ -69,6 +70,7 @@ export function getApp(): Promise<App> {
       appVersion: Constants.expoConfig?.version ?? "0.0.0",
       lowTrust: desktop === undefined && isLowTrustPlatform,
       onError: reportError,
+      bodyFontPort: bodyFontPort(),
       // Web has a streaming fetch; React Native polls (the hint stream is an optimisation).
       ...(RnPlatform.OS === "web" ? { streamingFetch: fetch.bind(globalThis) } : {}),
     });

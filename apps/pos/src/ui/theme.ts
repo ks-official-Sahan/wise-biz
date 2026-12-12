@@ -4,6 +4,14 @@ import type { ResolvedTheme } from "@wise-biz/theme";
 
 let platform: ResolvedTheme | undefined;
 let tenant: ResolvedTheme | undefined;
+let bodyFont: string | undefined;
+
+/** The tenant's uploaded body font once it is registered on this till, else undefined (the curated font). */
+export const bodyFontFor = (): string | undefined => bodyFont;
+
+export function setBodyFont(family: string | undefined): void {
+  bodyFont = family;
+}
 
 /**
  * The theme for this terminal: the tenant's published theme once the synced theme dataset holds one, else the

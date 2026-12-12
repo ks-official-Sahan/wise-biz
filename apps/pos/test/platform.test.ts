@@ -180,6 +180,24 @@ describe("signed fetch", () => {
     expect(await f("GET", "/x", { accept304: true })).toMatchObject({ status: 304, etag: 'W/"a"' });
     await expect(f("GET", "/x")).rejects.toMatchObject({ status: 304 });
   });
+
+  it("returns the raw bytes of a binary reply, and still maps a binary request's error", async () => {
+    const bytes = new Uint8Array([0, 1, 0, 0, 7]);
+    const ok = fakeApi(() => ({ status: 200 }));
+    const f = signedFetchFor(identity, plainSigner, BASE, (u, i) =>
+      ok.fetchFn(u, i).then((r) => ({ ...r, arrayBuffer: () => Promise.resolve(bytes.buffer) })),
+    );
+    const res = await f<Uint8Array>("GET", "/v1/theming/font/file", {
+      binary: true,
+      headers: { accept: "font/*" },
+    });
+    expect(res.body).toEqual(bytes);
+    expect(first(ok.seen).headers.accept).toBe("font/*");
+    const missing = fakeApi(() => ({ status: 404, body: { code: "NOT_FOUND" } }));
+    await expect(
+      signedFetchFor(identity, plainSigner, BASE, missing.fetchFn)("GET", "/x", { binary: true }),
+    ).rejects.toMatchObject({ status: 404, code: "NOT_FOUND" });
+  });
 });
 
 describe("transports", () => {

@@ -30,7 +30,8 @@ import {
   signedFetchFor,
 } from "../platform/index.ts";
 import { sessionSlice, uiSlice } from "../state/slices.ts";
-import { applyTenantTheme } from "../ui/theme.ts";
+import { bodyFontLoader } from "../ui/body-font.ts";
+import { applyTenantTheme, setBodyFont } from "../ui/theme.ts";
 
 import type { QrIntent, QrPort } from "../features/tender/model/session.ts";
 import type {
@@ -42,6 +43,7 @@ import type {
   SignedFetch,
 } from "../platform/index.ts";
 import type { PosStore } from "../state/store.ts";
+import type { BodyFontPort } from "../ui/body-font.ts";
 import type { Dataset, StorageAdapter, SyncClient, SyncHealth } from "@wise-biz/sync";
 
 /** Datasets with a producer today; the rest are added as their modules ship. */
@@ -71,6 +73,8 @@ export interface ControllerDeps {
   /** Realtime hints need a streaming fetch: web and Electron have one, React Native does not (poll only there). */
   streamingFetch?: typeof fetch;
   onError?: (err: unknown) => void;
+  /** Keeps and registers the tenant's uploaded body font; without it the till shows the curated font. */
+  bodyFontPort?: BodyFontPort;
 }
 
 export interface Operator {
@@ -118,6 +122,34 @@ export function createController(deps: ControllerDeps) {
   let client: SyncClient | undefined;
   let heartbeatTimer: ReturnType<typeof setInterval> | undefined;
   let started = false;
+  let themeKey = "platform";
+  let bodyFamily: string | undefined;
+  // themeId carries the font family too, so the layout re-renders when the font finishes loading.
+  const showTheme = () =>
+    dispatch(
+      uiSlice.actions.setThemeId(bodyFamily === undefined ? themeKey : `${themeKey}+${bodyFamily}`),
+    );
+  const applyFont =
+    deps.bodyFontPort === undefined
+      ? undefined
+      : bodyFontLoader({
+          port: deps.bodyFontPort,
+          download: async () => {
+            if (signed === undefined) throw new Error("the till is not enrolled");
+            const res = await signed("GET", "/v1/theming/font/file", {
+              binary: true,
+              headers: { accept: "font/*" },
+            });
+            if (!(res.body instanceof Uint8Array)) throw new Error("the font reply had no bytes");
+            return res.body;
+          },
+          onChange: (family) => {
+            bodyFamily = family;
+            setBodyFont(family);
+            showTheme();
+          },
+          onError: report,
+        });
 
   const download = async (url: string): Promise<Uint8Array> => {
     const res = await fetch(url);
@@ -187,13 +219,16 @@ export function createController(deps: ControllerDeps) {
     watchFirstSync().catch(report);
   }
 
-  /** Applies the tenant's synced theme (or the platform one) and bumps ui.themeId so the layout re-renders. */
+  /** Applies the tenant's synced theme (or the platform one) and font, and bumps ui.themeId so the layout re-renders. */
   async function loadTheme(): Promise<void> {
     if (client === undefined) return;
-    const rows = await client.db.all<{ payload: string }>(
-      "SELECT payload FROM entities WHERE dataset = 'theme' AND entity = 'theme' AND entity_id = 'tenant'",
+    const rows = await client.db.all<{ entity: string; payload: string }>(
+      "SELECT entity, payload FROM entities WHERE dataset = 'theme' AND entity IN ('theme', 'font') AND entity_id = 'tenant'",
     );
-    dispatch(uiSlice.actions.setThemeId(applyTenantTheme(rows[0]?.payload)));
+    themeKey = applyTenantTheme(rows.find((r) => r.entity === "theme")?.payload);
+    showTheme();
+    // Never awaited: the download runs in the background and the curated font shows until it lands.
+    applyFont?.(rows.find((r) => r.entity === "font")?.payload);
   }
 
   /** Moves enrolled -> locked once every dataset has its first snapshot. */

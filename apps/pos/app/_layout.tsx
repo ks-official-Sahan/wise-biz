@@ -10,7 +10,7 @@ import { uiSlice } from "../src/state/slices.ts";
 import { ErrorBoundary } from "../src/ui/chrome.tsx";
 import { ControllerProvider } from "../src/ui/context.tsx";
 import { useAppDispatch, useAppSelector } from "../src/ui/hooks.ts";
-import { themeFor } from "../src/ui/theme.ts";
+import { bodyFontFor, themeFor } from "../src/ui/theme.ts";
 
 import type { App } from "../src/runtime/app.ts";
 import type { ReactNode } from "react";
@@ -18,11 +18,12 @@ import type { ReactNode } from "react";
 function Themed({ children }: { children: ReactNode }) {
   const dispatch = useAppDispatch();
   const mode = useAppSelector((s) => s.ui.modePreference);
-  // themeFor() reads the applied tenant theme; subscribing to themeId re-renders when the controller swaps it.
+  // themeFor() and bodyFontFor() read the applied tenant theme and font; subscribing to themeId re-renders when the controller swaps it.
   useAppSelector((s) => s.ui.themeId);
   return (
     <ThemeProvider
       theme={themeFor()}
+      bodyFont={bodyFontFor()}
       mode={mode}
       onModeChange={(m) => dispatch(uiSlice.actions.setModePreference(m))}
     >
