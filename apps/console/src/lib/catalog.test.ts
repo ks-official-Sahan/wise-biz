@@ -3,9 +3,11 @@ import { describe, expect, it } from "vitest";
 import {
   applyMapping,
   autoMap,
+  barcodeRulesProblem,
   changeSummary,
   csvField,
   inStoreBarcode,
+  labelPattern,
   mappingProblems,
   parseCsv,
   parseSavedViews,
@@ -194,5 +196,29 @@ describe("list windowing", () => {
     expect(windowRange({ ...base, count: 0, offset: 0 })).toEqual({ start: 0, end: 0 });
     expect(windowRange({ ...base, count: 10, offset: 10_000 })).toEqual({ start: 10, end: 10 });
     expect(windowRange({ ...base, count: 10, offset: 0 })).toEqual({ start: 0, end: 10 });
+  });
+});
+
+describe("in-store label layouts", () => {
+  it("spells out the digits a label printer must print", () => {
+    expect(labelPattern({ prefix: "20", itemDigits: 5, valueDigits: 5, kind: "weight_g" })).toBe(
+      "20 IIIII WWWWW C",
+    );
+    expect(labelPattern({ prefix: "24", itemDigits: 4, valueDigits: 6, kind: "price_minor" })).toBe(
+      "24 IIII PPPPPP C",
+    );
+    expect(labelPattern({ prefix: "29", itemDigits: 7, valueDigits: 3, kind: "qty" })).toBe(
+      "29 IIIIIII QQQ C",
+    );
+  });
+
+  it("refuses a prefix used twice and more than ten layouts", () => {
+    const r = (prefix: string) => ({ prefix, itemDigits: 5, valueDigits: 5, kind: "qty" as const });
+    expect(barcodeRulesProblem([r("20"), r("21")])).toBeNull();
+    expect(barcodeRulesProblem([])).toBeNull();
+    expect(barcodeRulesProblem([r("20"), r("21"), r("20")])).toBe("Prefix 20 is used twice.");
+    expect(
+      barcodeRulesProblem(Array.from({ length: 11 }, (_, i) => r(String(20 + (i % 10))))),
+    ).toBe("Use at most 10 layouts.");
   });
 });

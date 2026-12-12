@@ -6,6 +6,8 @@ import { checkDigit } from "@wise-biz/barcode";
 import { api } from "./api.ts";
 import { STALE } from "./queries.ts";
 
+import type { CustomRule } from "@wise-biz/barcode";
+
 // ---- shapes (mirror modules/catalog/src/schemas.ts) ----
 
 export interface Barcode {
@@ -69,6 +71,7 @@ export const catalogKeys = {
   tags: (t: string) => [t, "catalog", "tags"] as const,
   units: (t: string) => [t, "catalog", "units"] as const,
   imports: (t: string) => [t, "catalog", "imports"] as const,
+  barcodeRules: (t: string) => [t, "catalog", "barcode-rules"] as const,
 };
 
 export function productsQueryString(filter: ProductFilter, after: string | null): string {
@@ -128,6 +131,43 @@ export const useUnits = (t: string) =>
     staleTime: STALE.reference,
     select: (d) => d.units,
   });
+
+// ---- in-store label layouts (prefix 20-29 EAN-13) ----
+
+/** `rules: null` means the business never set any: tills read 20 as weight and 21 as price. */
+export interface BarcodeRules {
+  readonly rules: readonly CustomRule[] | null;
+  readonly version: number;
+}
+
+export const BARCODE_RULES_MAX = 10;
+
+export const useBarcodeRules = (t: string) =>
+  useQuery({
+    queryKey: catalogKeys.barcodeRules(t),
+    queryFn: ({ signal }) => api<BarcodeRules>("GET", "/v1/catalog/barcode-rules", { signal }),
+    staleTime: STALE.reference,
+  });
+
+const KIND_LETTER: Readonly<Record<CustomRule["kind"], string>> = {
+  weight_g: "W",
+  price_minor: "P",
+  qty: "Q",
+};
+
+/** The digits a label printer must print, e.g. "20 IIIII WWWWW C" (item, value, check digit). */
+export const labelPattern = (r: CustomRule): string =>
+  `${r.prefix} ${"I".repeat(r.itemDigits)} ${KIND_LETTER[r.kind].repeat(r.valueDigits)} C`;
+
+export function barcodeRulesProblem(rules: readonly CustomRule[]): string | null {
+  if (rules.length > BARCODE_RULES_MAX) return `Use at most ${String(BARCODE_RULES_MAX)} layouts.`;
+  const seen = new Set<string>();
+  for (const r of rules) {
+    if (seen.has(r.prefix)) return `Prefix ${r.prefix} is used twice.`;
+    seen.add(r.prefix);
+  }
+  return null;
+}
 
 // ---- CSV ----
 

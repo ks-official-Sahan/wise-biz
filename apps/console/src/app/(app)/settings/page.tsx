@@ -1,5 +1,6 @@
 "use client";
 
+import { DEFAULT_RULES } from "@wise-biz/barcode";
 import { uuidv7 } from "@wise-biz/ids";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useMemo, useRef, useState } from "react";
@@ -20,18 +21,29 @@ import {
   styles,
 } from "@/components/ui.tsx";
 import { ApiError, api } from "@/lib/api.ts";
+import {
+  BARCODE_RULES_MAX,
+  barcodeRulesProblem,
+  catalogKeys,
+  labelPattern,
+  useBarcodeRules,
+} from "@/lib/catalog.ts";
 import { COUNTRIES, CURRENCIES, timezones } from "@/lib/locale-data.ts";
 import { keys, useApiMutation, useBranches, useLocations, useProfile } from "@/lib/queries.ts";
 import { useTenant } from "@/lib/tenant.tsx";
 
 import s from "./settings.module.css";
 
+import type { BarcodeRules } from "@/lib/catalog.ts";
 import type { Branch, BranchKind, LocationKind, Profile } from "@/lib/types.ts";
+import type { CustomRule } from "@wise-biz/barcode";
 
 const TABS = [
   { key: "business", label: "Business" },
   { key: "branches", label: "Branches" },
+  { key: "labels", label: "Barcode labels" },
 ] as const;
+type TabKey = (typeof TABS)[number]["key"];
 
 const errorText = (err: unknown, fallback: string): string =>
   err instanceof ApiError
@@ -438,12 +450,162 @@ function Branches() {
   );
 }
 
+const PREFIXES = Array.from({ length: 10 }, (_, i) => {
+  const v = String(20 + i);
+  return { value: v, label: v };
+});
+const ITEM_DIGITS = Array.from({ length: 9 }, (_, i) => {
+  const v = String(i + 1);
+  return { value: v, label: v };
+});
+const KINDS: readonly { value: CustomRule["kind"]; label: string }[] = [
+  { value: "weight_g", label: "Weight in grams" },
+  { value: "price_minor", label: "Price in cents" },
+  { value: "qty", label: "Count" },
+];
+
+function LabelsForm({ data }: { data: BarcodeRules }) {
+  const { tenant } = useTenant();
+  const t = tenant.tenantId;
+  const [rules, setRules] = useState<CustomRule[]>(() => [...(data.rules ?? DEFAULT_RULES)]);
+  const [msg, setMsg] = useState<{ tone: "success" | "danger"; text: string } | null>(null);
+  const problem = barcodeRulesProblem(rules);
+  const save = useApiMutation(
+    () =>
+      api("PUT", "/v1/catalog/barcode-rules", {
+        body: {
+          version: data.version,
+          // valueDigits is derived on the server: 12 digits less the prefix and the item code.
+          rules: rules.map(({ prefix, itemDigits, kind }) => ({ prefix, itemDigits, kind })),
+        },
+      }),
+    [catalogKeys.barcodeRules(t)],
+  );
+  const change = (i: number, next: Partial<CustomRule>) => {
+    setMsg(null);
+    setRules(rules.map((r, j) => (j === i ? { ...r, ...next } : r)));
+  };
+  const unused = PREFIXES.find((p) => !rules.some((r) => r.prefix === p.value));
+  return (
+    <Card>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (problem !== null) return;
+          save.mutate(undefined, {
+            onSuccess: () => {
+              setMsg({ tone: "success", text: "Saved. Tills pick it up on their next sync." });
+            },
+            onError: (err) => {
+              setMsg({
+                tone: "danger",
+                text:
+                  err instanceof ApiError && err.status === 409
+                    ? "Someone else changed the layouts. Reload the page and try again."
+                    : errorText(err, "Could not save."),
+              });
+            },
+          });
+        }}
+      >
+        <Stack>
+          <h2>In-store barcode labels</h2>
+          <p className={s.help}>
+            Scale and shelf labels start with 20 to 29. A layout says how a till reads the digits
+            after that: I is the item code, W, P or Q is the weight, price or count, and C is the
+            check digit. A product sold by label needs the prefix and item code as one of its
+            barcodes, for example 2012345, so changing the item code digits changes every label
+            code.
+          </p>
+          {data.rules === null ? (
+            <Alert tone="info">Tills use the built-in layouts below until you save your own.</Alert>
+          ) : null}
+          {msg === null ? null : <Alert tone={msg.tone}>{msg.text}</Alert>}
+          {problem === null ? null : <Alert tone="danger">{problem}</Alert>}
+          {rules.length === 0 ? (
+            <Alert tone="info">No layouts: tills read 20 to 29 labels as ordinary barcodes.</Alert>
+          ) : null}
+          {rules.map((r, i) => (
+            <fieldset key={i} className={s.labelRow}>
+              <legend className="sr-only">Layout {i + 1}</legend>
+              <SelectField
+                label="Prefix"
+                value={r.prefix}
+                options={PREFIXES}
+                onChange={(e) => {
+                  change(i, { prefix: e.target.value });
+                }}
+              />
+              <SelectField
+                label="Item code digits"
+                value={String(r.itemDigits)}
+                options={ITEM_DIGITS}
+                onChange={(e) => {
+                  const n = Number(e.target.value);
+                  change(i, { itemDigits: n, valueDigits: 10 - n });
+                }}
+              />
+              <SelectField
+                label="Value"
+                value={r.kind}
+                options={KINDS}
+                onChange={(e) => {
+                  change(i, { kind: e.target.value as CustomRule["kind"] });
+                }}
+              />
+              <code className={s.pattern} aria-label={`Label pattern ${labelPattern(r)}`}>
+                {labelPattern(r)}
+              </code>
+              <Button
+                variant="ghost"
+                onClick={() => {
+                  setMsg(null);
+                  setRules(rules.filter((_, j) => j !== i));
+                }}
+              >
+                Remove
+              </Button>
+            </fieldset>
+          ))}
+          <Row>
+            <Button
+              variant="secondary"
+              disabled={rules.length >= BARCODE_RULES_MAX || unused === undefined}
+              onClick={() => {
+                if (unused === undefined) return;
+                setMsg(null);
+                setRules([
+                  ...rules,
+                  { prefix: unused.value, itemDigits: 5, valueDigits: 5, kind: "weight_g" },
+                ]);
+              }}
+            >
+              Add layout
+            </Button>
+            <Button type="submit" busy={save.isPending} disabled={problem !== null}>
+              Save layouts
+            </Button>
+          </Row>
+        </Stack>
+      </form>
+    </Card>
+  );
+}
+
+function BarcodeLabels() {
+  const { tenant } = useTenant();
+  const q = useBarcodeRules(tenant.tenantId);
+  if (q.isPending) return <SkeletonRows label="Loading label layouts" />;
+  if (q.isError) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
+  return <LabelsForm key={tenant.tenantId} data={q.data} />;
+}
+
 function SettingsView() {
   const router = useRouter();
   const params = useSearchParams();
   const { tenant } = useTenant();
   const profile = useProfile(tenant.tenantId);
-  const tab = params.get("tab") === "branches" ? "branches" : "business";
+  const tab: TabKey = TABS.find((x) => x.key === params.get("tab"))?.key ?? "business";
   return (
     <Stack>
       <h1>Settings</h1>
@@ -486,9 +648,11 @@ function SettingsView() {
           </Button>
         ))}
       </div>
-      <div role="tabpanel" aria-label={tab === "branches" ? "Branches" : "Business"}>
+      <div role="tabpanel" aria-label={TABS.find((x) => x.key === tab)?.label}>
         {tab === "branches" ? (
           <Branches />
+        ) : tab === "labels" ? (
+          <BarcodeLabels />
         ) : profile.isPending ? (
           <SkeletonRows label="Loading profile" />
         ) : profile.isError ? (

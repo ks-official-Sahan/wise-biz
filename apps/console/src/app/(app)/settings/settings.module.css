@@ -5,3 +5,35 @@
   display: grid;
   gap: 8px;
 }
+
+.help {
+  margin: 0;
+  max-width: 68ch;
+}
+
+.labelRow {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) auto auto;
+  align-items: end;
+  gap: 12px;
+}
+
+.pattern {
+  padding-block: 10px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 720px) {
+  .labelRow {
+    grid-template-columns: 1fr;
+  }
+
+  .labelRow + .labelRow {
+    padding-top: 12px;
+    border-top: 1px solid var(--wb-color-border);
+  }
+}
