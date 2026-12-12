@@ -9,6 +9,7 @@ import {
   orderRedirect,
   refundOrderCaptures,
 } from "./application/online.ts";
+import { claimSaleTender, refundSaleCaptures } from "./application/terminal.ts";
 import { PAYMENT_EVENTS } from "./events.ts";
 import { mountPaymentsRoutes } from "./http.ts";
 
@@ -32,6 +33,9 @@ export type { JobDeps } from "./jobs.ts";
 export type { OrderPaymentPort, PaymentsDeps } from "./port.ts";
 export type { IntentView } from "./schemas.ts";
 export type { OrderRefundCtx, ShopperPayCtx } from "./application/online.ts";
+
+/** Terminal QR facet (P2-08b-3): sales claims captures and queues their refunds, in the sales tx. */
+export const saleTenders = { claim: claimSaleTender, refund: refundSaleCaptures };
 
 export const PAYMENTS_PERMISSIONS = definePermissions("payments", ["read", "write", "refund"]);
 
@@ -67,7 +71,7 @@ export function createPayments(deps: PaymentsDeps) {
       req: { orderId: string; currency: string; amountMinor: number },
     ) => refundOrderCaptures(tx, t, req),
   };
-  return { module, storefront, orderRefunds };
+  return { module, storefront, orderRefunds, saleTenders };
 }
 
 export type PaymentsStorefront = ReturnType<typeof createPayments>["storefront"];
