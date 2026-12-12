@@ -31,7 +31,15 @@
       "outputs": []
     },
     "check": {
-      "dependsOn": ["lint", "typecheck", "test", "//#depcruise", "//#lint:root", "//#env:check"],
+      "dependsOn": [
+        "lint",
+        "typecheck",
+        "test",
+        "//#depcruise",
+        "//#lint:root",
+        "//#env:check",
+        "//#typecheck:scripts"
+      ],
       "outputs": []
     },
     "clean": {
@@ -39,6 +47,20 @@
     },
     "//#lint:root": {
       "inputs": ["*.{js,cjs,mjs,ts}", "package.json", "packages/config/**"],
+      "outputs": []
+    },
+    "//#typecheck:scripts": {
+      "inputs": ["scripts/**", "packages/**", "modules/**", "!**/node_modules/**"],
+      "outputs": []
+    },
+    "//#deps:config-check": {
+      "inputs": [
+        "scripts/check-config-dep.mts",
+        "apps/*/package.json",
+        "modules/*/package.json",
+        "packages/*/package.json",
+        "services/*/package.json"
+      ],
       "outputs": []
     },
     "//#env:check": {
