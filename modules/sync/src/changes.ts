@@ -163,6 +163,22 @@ export function changesOf(payload: unknown): { tenantId: string; rows: ChangeRow
           ),
         ];
       }
+      case "theming.logo.changed": {
+        // Only the receipt raster rides to tills (rides in the theme dataset: no new scope). The device re-checks its size.
+        const x = z
+          .object({
+            version: z.number().int().min(1),
+            receipt: z
+              .object({ width: z.number().int(), height: z.number().int(), bits: z.string() })
+              .nullable(),
+          })
+          .parse(d);
+        return [
+          x.receipt === null
+            ? remove("theme", "receipt_logo", "tenant", x.version)
+            : upsert("theme", "receipt_logo", "tenant", x.receipt, x.version),
+        ];
+      }
       case "theming.receipt_template.changed": {
         const x = z
           .object({
@@ -293,6 +309,7 @@ const EVENTS = [
   "loyalty.redemption.flagged@v1",
   "theming.theme.published@v1",
   "theming.receipt_template.changed@v1",
+  "theming.logo.changed@v1",
 ] as const;
 
 /**

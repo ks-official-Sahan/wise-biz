@@ -6,14 +6,26 @@ import { definePermissions } from "@wise-biz/policy";
 import { THEMING_EVENTS } from "./events.ts";
 import { mountRoutes } from "./http.ts";
 
-export { CardTemplateChangedV1, ReceiptTemplateChangedV1, ThemePublishedV1 } from "./events.ts";
+import type { WbModule } from "@wise-biz/module-kit";
+import type { ObjectStore } from "@wise-biz/storage";
+
+export {
+  CardTemplateChangedV1,
+  LogoChangedV1,
+  ReceiptTemplateChangedV1,
+  ThemePublishedV1,
+} from "./events.ts";
 export { contrastIssues } from "./application.ts";
 
-/** The look of the business: versioned themes (draft, publish, rollback) and receipt templates. */
-export const themingModule = defineModule({
-  name: "theming",
-  migrationsDir: join(import.meta.dirname, "..", "migrations"),
-  permissions: definePermissions("theming", ["read", "write"]),
-  events: [...THEMING_EVENTS],
-  routes: mountRoutes,
-});
+/** The look of the business: versioned themes (draft, publish, rollback), receipt templates and logos. */
+export function createThemingModule(opts: { store: ObjectStore }): WbModule {
+  return defineModule({
+    name: "theming",
+    migrationsDir: join(import.meta.dirname, "..", "migrations"),
+    permissions: definePermissions("theming", ["read", "write"]),
+    events: [...THEMING_EVENTS],
+    routes: (app, deps) => {
+      mountRoutes(app, deps, opts.store);
+    },
+  });
+}

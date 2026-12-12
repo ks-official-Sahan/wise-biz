@@ -41,8 +41,24 @@ export const CardTemplateChangedV1 = defineEvent(
   z.object({ templateId: z.string(), version: z.number().int().min(1) }),
 );
 
+/** The receipt raster rides in full (a till prints it offline); light and dark are object keys. */
+export const LogoChangedV1 = defineEvent(
+  "theming.logo.changed",
+  1,
+  z.object({
+    logoId: z.string(),
+    version: z.number().int().min(1),
+    light: z.string().nullable(),
+    dark: z.string().nullable(),
+    receipt: z
+      .object({ width: z.number().int(), height: z.number().int(), bits: z.string() })
+      .nullable(),
+  }),
+);
+
 export const THEMING_EVENTS = [
   ThemePublishedV1,
   ReceiptTemplateChangedV1,
   CardTemplateChangedV1,
+  LogoChangedV1,
 ] as const;

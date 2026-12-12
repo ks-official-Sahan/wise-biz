@@ -6,11 +6,12 @@ import { DomainError, toProblem } from "@wise-biz/errors";
 import { uuidv7 } from "@wise-biz/ids";
 import { policyMiddleware } from "@wise-biz/module-kit";
 import { createCatalog, matrixFromRows } from "@wise-biz/policy";
+import { createMemoryStore } from "@wise-biz/storage";
 import { testDatabase } from "@wise-biz/testing/containers";
 import { PLATFORM_THEME } from "@wise-biz/theme";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { themingModule } from "../src/index.ts";
+import { createThemingModule } from "../src/index.ts";
 
 import type { AppEnv, IdempotencyCache, ModuleDeps } from "@wise-biz/module-kit";
 import type { TestDatabase } from "@wise-biz/testing/containers";
@@ -20,6 +21,8 @@ const migrationsDir = join(import.meta.dirname, "..", "migrations");
 const infraDir = join(import.meta.dirname, "..", "..", "infra", "migrations");
 const auditDir = join(import.meta.dirname, "..", "..", "audit", "migrations");
 
+const store = createMemoryStore();
+const themingModule = createThemingModule({ store });
 const catalog = createCatalog(themingModule.permissions);
 const matrix = matrixFromRows(catalog, [
   { role: "writer", permission: "theming:write" },
@@ -423,5 +426,133 @@ describe("loyalty card template", () => {
       (await body<{ template: unknown }>(await other.request("/v1/theming/card-template")))
         .template,
     ).toBeNull();
+  });
+});
+
+describe("logos", () => {
+  interface Upload {
+    key: string;
+    url: string;
+    headers: Record<string, string>;
+  }
+  interface Logo {
+    id: string;
+    version: number;
+    light: string | null;
+    dark: string | null;
+    receipt: { width: number; height: number; bits: string } | null;
+  }
+  /** A 16 x 2 dot raster: 2 bytes per row. */
+  const receipt = {
+    width: 16,
+    height: 2,
+    bits: Buffer.from([0xff, 0x00, 0x0f, 0xf0]).toString("base64"),
+  };
+  const upload = async (app: ReturnType<typeof appFor>, variant: string) => {
+    const res = await send(app, "POST", "/v1/theming/logo/uploads", {
+      variant,
+      contentType: "image/png",
+      bytes: 3,
+    });
+    expect(res.status).toBe(201);
+    const u = await body<Upload>(res);
+    store.objects.set(u.key, new Uint8Array([1, 2, 3]));
+    return u;
+  };
+
+  it("signs an upload under the business folder, then saves the light, dark and receipt logos", async () => {
+    const app = appFor(T1, "writer");
+    expect(
+      (await body<{ logo: Logo | null }>(await app.request("/v1/theming/logo"))).logo,
+    ).toBeNull();
+    const light = await upload(app, "light");
+    expect(light.key).toMatch(new RegExp(`^tenants/${T1}/logo/[0-9a-f-]{36}\\.png$`));
+    expect(light.headers).toEqual({ "content-type": "image/png", "content-length": "3" });
+    const dark = await upload(app, "dark");
+    const saved = await body<Logo>(
+      await send(app, "PUT", "/v1/theming/logo", { light: light.key, dark: dark.key, receipt }),
+    );
+    expect(saved).toMatchObject({ version: 1, light: light.key, dark: dark.key, receipt });
+    const again = await body<Logo>(
+      await send(app, "PUT", "/v1/theming/logo", {
+        version: 1,
+        light: light.key,
+        dark: null,
+        receipt: null,
+      }),
+    );
+    expect(again).toMatchObject({ id: saved.id, version: 2, dark: null, receipt: null });
+    const read = await body<{ logo: Logo }>(await app.request("/v1/theming/logo"));
+    expect(read.logo.version).toBe(2);
+    const img = await app.request("/v1/theming/logo/light");
+    expect(img.status).toBe(200);
+    expect(img.headers.get("content-type")).toBe("image/png");
+    expect(new Uint8Array(await img.arrayBuffer())).toEqual(new Uint8Array([1, 2, 3]));
+    expect((await app.request("/v1/theming/logo/dark")).status).toBe(404);
+    const audit = await inTenant(
+      T1,
+      "select count(*)::int as n from audit.audit_log where action = 'theming.logo.saved'",
+    );
+    expect(audit).toEqual([{ n: 2 }]);
+  });
+
+  it("carries the receipt raster in its changed event, so terminals print it offline", async () => {
+    const app = appFor(T2, "writer");
+    await send(app, "PUT", "/v1/theming/logo", { light: null, dark: null, receipt });
+    const events = await asOwner(
+      T2,
+      "select payload->'data'->'receipt' as v from infra.outbox where type = 'theming.logo.changed'",
+    );
+    expect(events).toEqual([{ v: receipt }]);
+  });
+
+  it("refuses a stale version, a key outside the business, a missing upload and a malformed raster", async () => {
+    const app = appFor(T1, "writer");
+    const put = (b: Record<string, unknown>) =>
+      send(app, "PUT", "/v1/theming/logo", { light: null, dark: null, receipt: null, ...b });
+    expect((await put({ version: 1 })).status).toBe(409);
+    expect((await put({ version: 2, light: `tenants/${T2}/logo/${uuidv7()}.png` })).status).toBe(
+      422,
+    );
+    expect((await put({ version: 2, light: `tenants/${T1}/logo/${uuidv7()}.png` })).status).toBe(
+      422,
+    );
+    const short = { ...receipt, bits: Buffer.from([0xff]).toString("base64") };
+    expect((await put({ version: 2, receipt: short })).status).toBe(422);
+    expect((await put({ version: 2, receipt: { ...receipt, width: 12 } })).status).toBe(422);
+    const svg = await send(app, "POST", "/v1/theming/logo/uploads", {
+      variant: "light",
+      contentType: "image/svg+xml",
+      bytes: 3,
+    });
+    expect(svg.status).toBe(422);
+  });
+
+  it("hides from a reader's writes and from another business", async () => {
+    const reader = appFor(T1, "reader");
+    expect(
+      (
+        await send(reader, "PUT", "/v1/theming/logo", {
+          version: 2,
+          light: null,
+          dark: null,
+          receipt: null,
+        })
+      ).status,
+    ).toBe(404);
+    expect(
+      (
+        await send(reader, "POST", "/v1/theming/logo/uploads", {
+          variant: "light",
+          contentType: "image/png",
+          bytes: 3,
+        })
+      ).status,
+    ).toBe(404);
+    const other = appFor(uuidv7(), "writer");
+    expect(
+      (await body<{ logo: unknown }>(await other.request("/v1/theming/logo"))).logo,
+    ).toBeNull();
+    expect((await other.request("/v1/theming/logo/light")).status).toBe(404);
   });
 });

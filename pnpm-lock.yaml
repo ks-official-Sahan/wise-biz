@@ -2283,6 +2283,9 @@ importers:
       '@wise-biz/policy':
         specifier: workspace:*
         version: link:../../packages/policy
+      '@wise-biz/storage':
+        specifier: workspace:*
+        version: link:../../packages/storage
       '@wise-biz/theme':
         specifier: workspace:*
         version: link:../../packages/theme

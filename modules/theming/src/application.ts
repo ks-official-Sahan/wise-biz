@@ -3,14 +3,20 @@ import { PLATFORM_THEME, resolveTheme, validateTheme } from "@wise-biz/theme";
 
 import {
   CardTemplateChangedV1,
+  LogoChangedV1,
   ReceiptTemplateChangedV1,
   THEMING_TOPIC,
   ThemePublishedV1,
 } from "./events.ts";
 
-import type { SaveCardTemplateSchema, SaveReceiptTemplateSchema } from "./schemas.ts";
+import type {
+  SaveCardTemplateSchema,
+  SaveLogoSchema,
+  SaveReceiptTemplateSchema,
+} from "./schemas.ts";
 import type { TxHandle, OutboxEvent } from "@wise-biz/db";
 import type { CommandContext, CommandResult } from "@wise-biz/module-kit";
+import type { ObjectStore } from "@wise-biz/storage";
 import type { ThemeInput } from "@wise-biz/theme";
 import type { z } from "zod";
 
@@ -417,6 +423,111 @@ export async function saveCardTemplateCommand(
       themingEvent(CardTemplateChangedV1, ctx, `card-template/${after.id}`, {
         templateId: after.id,
         version: after.version,
+      }),
+    ],
+  };
+}
+
+interface LogoRow {
+  id: string;
+  version: number;
+  light_key: string | null;
+  dark_key: string | null;
+  receipt: z.infer<typeof SaveLogoSchema>["receipt"];
+  updated_at: Date;
+}
+const LCOLUMNS = "id, version, light_key, dark_key, receipt, updated_at";
+const toLogo = (r: LogoRow) => ({
+  id: r.id,
+  version: r.version,
+  light: r.light_key,
+  dark: r.dark_key,
+  receipt: r.receipt,
+  updatedAt: r.updated_at.toISOString(),
+});
+
+export async function loadLogo(tx: TxHandle, tenantId: string) {
+  const r = await tx.query<LogoRow>(`select ${LCOLUMNS} from theming.logos where tenant_id = $1`, [
+    tenantId,
+  ]);
+  const row = r.rows[0];
+  return { logo: row === undefined ? null : toLogo(row) };
+}
+
+/** The only shape a logo key may have: one the upload route signed for this business. */
+export const isLogoKey = (tenantId: string, key: string): boolean =>
+  key.startsWith(`tenants/${tenantId}/logo/`) &&
+  /^[0-9a-f-]{36}\.(png|jpg|webp)$/.test(key.slice(`tenants/${tenantId}/logo/`.length));
+
+/** Create or replace the business logos, with an optimistic version. A new key must name an uploaded object. */
+export async function saveLogoCommand(
+  tx: TxHandle,
+  ctx: CommandContext,
+  body: z.infer<typeof SaveLogoSchema>,
+  store: ObjectStore,
+): Promise<CommandResult> {
+  const tenantId = ctx.tenant.tenantId;
+  const cur = await tx.query<LogoRow>(
+    `select ${LCOLUMNS} from theming.logos where tenant_id = $1 for update`,
+    [tenantId],
+  );
+  const existing = cur.rows[0];
+  if (existing !== undefined && body.version !== existing.version)
+    throw new DomainError("CONFLICT", "Someone else changed the logo. Reload and try again.");
+  for (const [key, before] of [
+    [body.light, existing?.light_key],
+    [body.dark, existing?.dark_key],
+  ] as const) {
+    if (key === null || key === before) continue;
+    if (!isLogoKey(tenantId, key))
+      throw new DomainError("VALIDATION_FAILED", "That logo was not uploaded here.");
+    // One small GET per changed key, on a rare admin save: proves the upload finished before tills hear of it.
+    const obj = await store.get(key);
+    if (obj === null)
+      throw new DomainError("VALIDATION_FAILED", "Upload the logo before saving it.");
+    await obj.cancel();
+  }
+  const receipt = body.receipt === null ? null : JSON.stringify(body.receipt);
+  const r =
+    existing === undefined
+      ? await tx.query<LogoRow>(
+          `insert into theming.logos (id, tenant_id, light_key, dark_key, receipt, updated_by, updated_at)
+           values ($1, $2, $3, $4, $5::jsonb, $6, $7) returning ${LCOLUMNS}`,
+          [ctx.ids.uuidv7(), tenantId, body.light, body.dark, receipt, ctx.userId, ctx.now],
+        )
+      : await tx.query<LogoRow>(
+          `update theming.logos
+              set version = version + 1, light_key = $3, dark_key = $4, receipt = $5::jsonb,
+                  updated_by = $6, updated_at = $7
+            where tenant_id = $1 and id = $2 returning ${LCOLUMNS}`,
+          [tenantId, existing.id, body.light, body.dark, receipt, ctx.userId, ctx.now],
+        );
+  const after = toLogo(one(r.rows));
+  // The raster stays out of the audit row: it is pixels, not a decision anyone reviews.
+  const summary = (l: ReturnType<typeof toLogo>) => ({
+    light: l.light,
+    dark: l.dark,
+    receipt: l.receipt === null ? null : { width: l.receipt.width, height: l.receipt.height },
+  });
+  return {
+    status: 200,
+    body: after,
+    audit: [
+      {
+        action: "theming.logo.saved",
+        entity: "theming.logo",
+        entityId: after.id,
+        ...(existing === undefined ? {} : { before: summary(toLogo(existing)) }),
+        after: summary(after),
+      },
+    ],
+    events: [
+      themingEvent(LogoChangedV1, ctx, `logo/${after.id}`, {
+        logoId: after.id,
+        version: after.version,
+        light: after.light,
+        dark: after.dark,
+        receipt: after.receipt,
       }),
     ],
   };

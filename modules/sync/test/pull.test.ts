@@ -312,6 +312,40 @@ describe("changesOf", () => {
         }),
       ).rows,
     ).toEqual([]);
+    // The receipt logo: the packed raster under theme/receipt_logo; a cleared logo deletes it on the till.
+    const receipt = { width: 16, height: 2, bits: "/wAP8A==" };
+    expect(
+      changesOf(
+        event("theming.logo.changed", {
+          logoId: "l1",
+          version: 2,
+          light: null,
+          dark: null,
+          receipt,
+        }),
+      ).rows,
+    ).toEqual([
+      {
+        dataset: "theme",
+        scopeKey: "all",
+        entity: "receipt_logo",
+        entityId: "tenant",
+        op: "upsert",
+        version: 2,
+        payload: receipt,
+      },
+    ]);
+    expect(
+      changesOf(
+        event("theming.logo.changed", {
+          logoId: "l1",
+          version: 3,
+          light: null,
+          dark: null,
+          receipt: null,
+        }),
+      ).rows[0],
+    ).toMatchObject({ entity: "receipt_logo", op: "delete", version: 3, payload: null });
     expect(changesOf(event("identity.user.created", {})).rows).toEqual([]);
     expect(() => changesOf(event("catalog.variant.upserted", {}))).toThrow("lacks");
     expect(() => changesOf({ nope: true })).toThrow();

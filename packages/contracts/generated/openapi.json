@@ -2755,6 +2755,93 @@
         ],
         "type": "object"
       },
+      "Logo": {
+        "properties": {
+          "dark": {
+            "type": ["string", "null"]
+          },
+          "id": {
+            "type": "string"
+          },
+          "light": {
+            "type": ["string", "null"]
+          },
+          "receipt": {
+            "properties": {
+              "bits": {
+                "type": "string"
+              },
+              "height": {
+                "type": "number"
+              },
+              "width": {
+                "type": "number"
+              }
+            },
+            "required": ["width", "height", "bits"],
+            "type": ["object", "null"]
+          },
+          "updatedAt": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          }
+        },
+        "required": ["id", "version", "light", "dark", "receipt", "updatedAt"],
+        "type": ["object", "null"]
+      },
+      "LogoState": {
+        "properties": {
+          "logo": {
+            "$ref": "#/components/schemas/Logo"
+          }
+        },
+        "required": ["logo"],
+        "type": "object"
+      },
+      "LogoUpload": {
+        "additionalProperties": false,
+        "properties": {
+          "bytes": {
+            "maximum": 2097152,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "contentType": {
+            "enum": ["image/png", "image/jpeg", "image/webp"],
+            "type": "string"
+          },
+          "variant": {
+            "enum": ["light", "dark"],
+            "type": "string"
+          }
+        },
+        "required": ["variant", "contentType", "bytes"],
+        "type": "object"
+      },
+      "LogoUploaded": {
+        "properties": {
+          "headers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "key": {
+            "type": "string"
+          },
+          "method": {
+            "enum": ["PUT"],
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": ["key", "method", "url", "headers"],
+        "type": "object"
+      },
       "LoyaltyAccount": {
         "additionalProperties": false,
         "properties": {
@@ -6094,6 +6181,46 @@
           }
         },
         "required": ["code", "front", "back"],
+        "type": "object"
+      },
+      "SaveLogo": {
+        "additionalProperties": false,
+        "properties": {
+          "dark": {
+            "maxLength": 200,
+            "type": ["string", "null"]
+          },
+          "light": {
+            "maxLength": 200,
+            "type": ["string", "null"]
+          },
+          "receipt": {
+            "additionalProperties": false,
+            "properties": {
+              "bits": {
+                "maxLength": 23040,
+                "type": "string"
+              },
+              "height": {
+                "maximum": 240,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "width": {
+                "maximum": 576,
+                "minimum": 8,
+                "type": "integer"
+              }
+            },
+            "required": ["width", "height", "bits"],
+            "type": ["object", "null"]
+          },
+          "version": {
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": ["light", "dark", "receipt"],
         "type": "object"
       },
       "SaveReceiptTemplate": {
@@ -21064,6 +21191,110 @@
           }
         },
         "summary": "Create or replace the loyalty card design (optimistic version)",
+        "tags": ["theming"]
+      }
+    },
+    "/v1/theming/logo": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LogoState"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "The business logos (light, dark, receipt), or null before the first save",
+        "tags": ["theming"]
+      },
+      "put": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveLogo"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Logo"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Create or replace the logos (optimistic version); each key must be an uploaded object",
+        "tags": ["theming"]
+      }
+    },
+    "/v1/theming/logo/uploads": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LogoUpload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LogoUploaded"
+                }
+              }
+            },
+            "description": "Created"
+          }
+        },
+        "summary": "A presigned PUT for one logo image; save its key with PUT /v1/theming/logo",
+        "tags": ["theming"]
+      }
+    },
+    "/v1/theming/logo/{variant}": {
+      "get": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "variant",
+            "required": true,
+            "schema": {
+              "enum": ["light", "dark"],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/*": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Image"
+          },
+          "404": {
+            "description": "No logo saved for this variant"
+          }
+        },
+        "summary": "The saved light or dark logo image",
         "tags": ["theming"]
       }
     },

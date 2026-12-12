@@ -22,7 +22,7 @@ import { createSupportModule } from "@wise-biz/module-support";
 import { createSyncModule } from "@wise-biz/module-sync";
 import { templateModule } from "@wise-biz/module-template";
 import { createTenancyModule } from "@wise-biz/module-tenancy";
-import { themingModule } from "@wise-biz/module-theming";
+import { createThemingModule } from "@wise-biz/module-theming";
 import { createMemoryStore } from "@wise-biz/storage";
 
 import { ordersPorts } from "./orders-ports.ts";
@@ -132,7 +132,7 @@ export function createModules(
       ? shortlinksModule
       : createShortlinks({ pay: { payments: paymentsModule.links, baseUrl: payLinkBaseUrl } }),
     // The store's look: versioned themes and receipt templates (P1-13c).
-    themingModule,
+    createThemingModule({ store }),
     // Suppliers, price lists and purchase orders; receiving posts stock through the inventory port (P2-03a).
     createProcurementModule({ stock: procurementStock, refs: procurementRefs }),
     // MIS reports read the rollups the worker maintains (P1-14).

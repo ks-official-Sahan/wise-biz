@@ -1,10 +1,13 @@
-import { createRoute } from "@hono/zod-openapi";
+import { createRoute, z } from "@hono/zod-openapi";
 import { withTenantTx } from "@wise-biz/db";
-import { authorize, requireTenant, runCommand } from "@wise-biz/module-kit";
+import { DomainError } from "@wise-biz/errors";
+import { asRouteResponse, authorize, requireTenant, runCommand } from "@wise-biz/module-kit";
+import { tenantKey } from "@wise-biz/storage";
 
 import {
   listVersions,
   loadCardTemplate,
+  loadLogo,
   loadTemplates,
   loadTheme,
   raced,
@@ -12,11 +15,16 @@ import {
   restoreCommand,
   saveCardTemplateCommand,
   saveDraftCommand,
+  saveLogoCommand,
   saveTemplateCommand,
 } from "./application.ts";
 import {
   CardTemplateSchema,
   CardTemplateStateSchema,
+  LogoSchema,
+  LogoStateSchema,
+  LogoUploadedSchema,
+  LogoUploadSchema,
   PublishSchema,
   ReceiptQuerySchema,
   ReceiptTemplateSchema,
@@ -24,6 +32,7 @@ import {
   RestoreSchema,
   SaveCardTemplateSchema,
   SaveDraftSchema,
+  SaveLogoSchema,
   SaveReceiptTemplateSchema,
   ThemeStateSchema,
   ThemeVersionSchema,
@@ -32,6 +41,7 @@ import {
 
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import type { AppEnv, ModuleDeps } from "@wise-biz/module-kit";
+import type { ObjectStore } from "@wise-biz/storage";
 import type { MiddlewareHandler } from "hono";
 
 /** authorize runs as route middleware, i.e. BEFORE validation: an unauthorised caller gets 404 and learns nothing. */
@@ -127,9 +137,52 @@ const routes = {
     request: body(SaveCardTemplateSchema),
     responses: ok(CardTemplateSchema),
   }),
+  logo: createRoute({
+    method: "get",
+    path: "/v1/theming/logo",
+    tags,
+    summary: "The business logos (light, dark, receipt), or null before the first save",
+    middleware: read,
+    responses: ok(LogoStateSchema),
+  }),
+  saveLogo: createRoute({
+    method: "put",
+    path: "/v1/theming/logo",
+    tags,
+    summary:
+      "Create or replace the logos (optimistic version); each key must be an uploaded object",
+    middleware: write,
+    request: body(SaveLogoSchema),
+    responses: ok(LogoSchema),
+  }),
+  logoUpload: createRoute({
+    method: "post",
+    path: "/v1/theming/logo/uploads",
+    tags,
+    summary: "A presigned PUT for one logo image; save its key with PUT /v1/theming/logo",
+    middleware: write,
+    request: body(LogoUploadSchema),
+    responses: { 201: { description: "Created", ...json(LogoUploadedSchema) } },
+  }),
+  logoImage: createRoute({
+    method: "get",
+    path: "/v1/theming/logo/{variant}",
+    tags,
+    summary: "The saved light or dark logo image",
+    middleware: read,
+    request: { params: z.object({ variant: z.enum(["light", "dark"]) }) },
+    responses: {
+      200: { description: "Image", content: { "image/*": { schema: z.string() } } },
+      404: { description: "No logo saved for this variant" },
+    },
+  }),
 };
 
-export function mountRoutes(app: OpenAPIHono<AppEnv>, deps: ModuleDeps): void {
+const UPLOAD_TTL_SECONDS = 15 * 60;
+const EXT = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp" } as const;
+const TYPE_OF: Record<string, string> = { png: "image/png", jpg: "image/jpeg", webp: "image/webp" };
+
+export function mountRoutes(app: OpenAPIHono<AppEnv>, deps: ModuleDeps, store: ObjectStore): void {
   const reading = <T>(
     c: Parameters<typeof requireTenant>[0],
     fn: (tx: Parameters<Parameters<typeof withTenantTx>[2]>[0], tenantId: string) => Promise<T>,
@@ -191,4 +244,42 @@ export function mountRoutes(app: OpenAPIHono<AppEnv>, deps: ModuleDeps): void {
         handler: (tx, b, ctx) => raced(() => saveCardTemplateCommand(tx, ctx, b)),
       }) as never,
   );
+
+  app.openapi(routes.logo, async (c) => c.json(await reading(c, loadLogo), 200));
+  app.openapi(
+    routes.saveLogo,
+    (c) =>
+      runCommand(c, deps, {
+        permission: "theming:write",
+        input: SaveLogoSchema,
+        handler: (tx, b, ctx) => raced(() => saveLogoCommand(tx, ctx, b, store)),
+      }) as never,
+  );
+  // Signs a URL only: no row, nothing changes until the save, which checks the object exists.
+  app.openapi(routes.logoUpload, (c) => {
+    const tenant = requireTenant(c);
+    const b = c.req.valid("json");
+    const key = tenantKey(tenant.tenantId, "logo", `${deps.ids.uuidv7()}.${EXT[b.contentType]}`);
+    const url = store.presignPut(key, {
+      contentType: b.contentType,
+      contentLength: b.bytes,
+      expiresSeconds: UPLOAD_TTL_SECONDS,
+    });
+    const headers = { "content-type": b.contentType, "content-length": String(b.bytes) };
+    return c.json({ key, method: "PUT" as const, url, headers }, 201);
+  });
+  app.openapi(routes.logoImage, async (c) => {
+    const { variant } = c.req.valid("param");
+    const { logo } = await reading(c, loadLogo);
+    const key = variant === "light" ? logo?.light : logo?.dark;
+    const stream = key == null ? null : await store.get(key);
+    if (key == null || stream === null) throw new DomainError("NOT_FOUND", "No logo saved.");
+    return asRouteResponse(
+      c.body(stream, 200, {
+        "content-type": TYPE_OF[key.slice(key.lastIndexOf(".") + 1)] ?? "application/octet-stream",
+        "cache-control": "private, no-cache",
+        "x-content-type-options": "nosniff",
+      }),
+    );
+  });
 }

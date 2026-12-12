@@ -142,3 +142,64 @@ export const SaveCardTemplateSchema = z
 export const CardTemplateStateSchema = z
   .object({ template: CardTemplateSchema.nullable() })
   .meta({ id: "CardTemplateState" });
+
+export const LOGO_TYPES = ["image/png", "image/jpeg", "image/webp"] as const;
+export const MAX_LOGO_BYTES = 2 * 1024 * 1024;
+/** Widest printhead (80 mm paper); a 58 mm till prints 384 dots, so the console sends at most that for both. */
+export const MAX_RECEIPT_DOTS = 576;
+export const MAX_RECEIPT_ROWS = 240;
+
+/** No SVG: it would run script on the public receipt page. */
+export const LogoUploadSchema = z
+  .strictObject({
+    variant: z.enum(["light", "dark"]),
+    contentType: z.enum(LOGO_TYPES),
+    bytes: z.number().int().min(1).max(MAX_LOGO_BYTES),
+  })
+  .meta({ id: "LogoUpload" });
+
+export const LogoUploadedSchema = z
+  .object({
+    key: z.string(),
+    method: z.literal("PUT"),
+    url: z.string(),
+    headers: z.record(z.string(), z.string()),
+  })
+  .meta({ id: "LogoUploaded" });
+
+/** Packed 1-bit rows, MSB first (ESC/POS raster order), base64. Its byte length must match width x height. */
+export const ReceiptLogoSchema = z
+  .strictObject({
+    width: z.number().int().min(8).max(MAX_RECEIPT_DOTS).multipleOf(8),
+    height: z.number().int().min(1).max(MAX_RECEIPT_ROWS),
+    bits: z.base64().max(Math.ceil((MAX_RECEIPT_DOTS * MAX_RECEIPT_ROWS) / 8 / 3) * 4),
+  })
+  .refine(
+    (r) => Buffer.from(r.bits, "base64").length === (r.width / 8) * r.height,
+    "The raster does not match its width and height.",
+  );
+
+const logoKey = z.string().max(200).nullable();
+
+export const SaveLogoSchema = z
+  .strictObject({
+    /** The version the designer loaded; absent for the first save. */
+    version: z.number().int().min(1).optional(),
+    light: logoKey,
+    dark: logoKey,
+    receipt: ReceiptLogoSchema.nullable(),
+  })
+  .meta({ id: "SaveLogo" });
+
+export const LogoSchema = z
+  .object({
+    id: z.string(),
+    version: z.number().int(),
+    light: z.string().nullable(),
+    dark: z.string().nullable(),
+    receipt: z.object({ width: z.number(), height: z.number(), bits: z.string() }).nullable(),
+    updatedAt: z.string(),
+  })
+  .meta({ id: "Logo" });
+
+export const LogoStateSchema = z.object({ logo: LogoSchema.nullable() }).meta({ id: "LogoState" });
