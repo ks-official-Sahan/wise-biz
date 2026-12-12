@@ -33,6 +33,13 @@ export const IntentCanceledV1 = defineEvent(
   z.object({ ...base, failureCode: z.string().nullable(), state: z.literal("canceled") }),
 );
 
+/** A POS sale bound a terminal capture (inside the synced sale's tx). */
+export const IntentClaimedV1 = defineEvent(
+  "payments.intent.claimed",
+  1,
+  z.object({ intentId: z.string(), saleId: z.string(), amountMinor: minor, currency: z.string() }),
+);
+
 const refund = {
   refundId: z.string(),
   intentId: z.string(),
@@ -86,6 +93,7 @@ export const PAYMENT_EVENTS = [
   IntentSucceededV1,
   IntentFailedV1,
   IntentCanceledV1,
+  IntentClaimedV1,
   RefundRequestedV1,
   RefundSucceededV1,
   RefundFailedV1,

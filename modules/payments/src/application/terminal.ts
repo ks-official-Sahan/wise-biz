@@ -1,9 +1,18 @@
 import { appendAudit, appendOutbox } from "@wise-biz/db";
 
 import { isOpen } from "../domain.ts";
+import { IntentClaimedV1, ReconIssueResolvedV1 } from "../events.ts";
 
 import { cancelOpenIntent, insertIntent } from "./intents.ts";
-import { auditEntry, conflict, loadIntent, notFound, queueRefund, toView } from "./shared.ts";
+import {
+  auditEntry,
+  conflict,
+  loadIntent,
+  notFound,
+  paymentsEvent,
+  queueRefund,
+  toView,
+} from "./shared.ts";
 
 import type { PaymentsDeps } from "../port.ts";
 import type { IntentView, TerminalIntent } from "../schemas.ts";
@@ -119,25 +128,40 @@ export async function claimSaleTender(
   t: TerminalPayCtx,
   req: { intentId: string; saleId: string; amountMinor: number; currency: string },
 ): Promise<boolean> {
-  const u = await tx.query(
+  // RETURNING old (Postgres 18): a replay for the same sale matches but must not log or emit again.
+  const u = await tx.query<{ prev: string | null }>(
     `update payments.intents set sale_id = $4, version = version + 1, updated_at = $7
       where tenant_id = $1 and id = $2 and terminal_id = $3 and state = 'succeeded' and captured_minor = $5
-        and currency = $6 and refunded_minor = 0 and (sale_id is null or sale_id = $4)`,
+        and currency = $6 and refunded_minor = 0 and (sale_id is null or sale_id = $4)
+      returning old.sale_id as prev`,
     [t.tenantId, req.intentId, t.terminalId, req.saleId, req.amountMinor, req.currency, t.now],
   );
   if (u.rowCount !== 1) return false;
+  if (u.rows[0]?.prev != null) return true;
   const ctx = deviceCtx(t);
-  await tx.query(
+  const closed = await tx.query<{ id: string }>(
     `update payments.recon_issues set status = 'resolved', note = 'claimed by a sale', resolved_by = $3,
        resolved_at = $4, updated_at = $4, version = version + 1
-      where tenant_id = $1 and kind = 'unclaimed_capture' and subject_id = $2 and status = 'open'`,
+      where tenant_id = $1 and kind = 'unclaimed_capture' and subject_id = $2 and status = 'open'
+      returning id`,
     [t.tenantId, req.intentId, t.terminalId, t.now],
   );
+  const { intentId, saleId, amountMinor, currency } = req;
   await appendAudit(tx, [
-    auditEntry(ctx, "payments.intent.claimed", "payments.intent", req.intentId, {
-      saleId: req.saleId,
-      amountMinor: req.amountMinor,
+    auditEntry(ctx, "payments.intent.claimed", "payments.intent", intentId, {
+      saleId,
+      amountMinor,
     }),
+  ]);
+  await appendOutbox(tx, [
+    paymentsEvent(IntentClaimedV1, ctx, intentId, { intentId, saleId, amountMinor, currency }),
+    ...closed.rows.map((r) =>
+      paymentsEvent(ReconIssueResolvedV1, ctx, r.id, {
+        issueId: r.id,
+        kind: "unclaimed_capture",
+        intentId,
+      }),
+    ),
   ]);
   return true;
 }

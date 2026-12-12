@@ -134,6 +134,13 @@ describe("terminal QR tender", () => {
     expect(await claim()).toBe(true);
     expect(await claim()).toBe(true); // same sale: idempotent
     expect(await claim({ saleId: uuidv7() })).toBe(false);
+    const claimedEvents = await f.admin.query<{ d: unknown }>(
+      "select payload->'data' d from infra.outbox where tenant_id = $1 and type = 'payments.intent.claimed'",
+      [w.T],
+    );
+    expect(claimedEvents.rows.map((r) => r.d)).toEqual([
+      { intentId: id, saleId, amountMinor: 1500, currency: "USD" },
+    ]); // once: the replayed claim writes nothing
     expect(
       await w.inTx((tx) =>
         claimSaleTender(
@@ -262,6 +269,30 @@ describe("unclaimed captures", () => {
     ]);
     expect(refunds.rowCount).toBe(0); // never auto-refunded: the shopper may have the goods
     expect(errors).toEqual([]);
+
+    // The terminal syncs late: its sale claims the capture and closes the issue.
+    expect(
+      await w.inTx((tx) =>
+        claimSaleTender(tx, w.t, {
+          intentId: stale,
+          saleId: uuidv7(),
+          amountMinor: 1500,
+          currency: "USD",
+        }),
+      ),
+    ).toBe(true);
+    const after = await f.admin.query(
+      "select status from payments.recon_issues where tenant_id = $1 and subject_id = $2",
+      [w.T, stale],
+    );
+    expect(after.rows).toEqual([{ status: "resolved" }]);
+    const resolved = await f.admin.query<{ d: unknown }>(
+      "select payload->'data' d from infra.outbox where tenant_id = $1 and type = 'payments.recon_issue.resolved'",
+      [w.T],
+    );
+    expect(resolved.rows.map((r) => r.d)).toEqual([
+      expect.objectContaining({ kind: "unclaimed_capture", intentId: stale }),
+    ]);
   });
 
   it("discovery: worker only, window capped at two days, partial index", async () => {

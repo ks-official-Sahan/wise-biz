@@ -370,12 +370,14 @@ export async function runUnclaimed(deps: JobDeps): Promise<number> {
     try {
       const ctx = ctxFor(deps, tenantId, "unclaimed");
       opened += await withTenantTx(deps.pool, tenantOf(ctx), async (tx) => {
+        // for share: a late claim waits for this tx, then its resolve sees the issue (no orphan open issue).
         const c = await tx.query<{ id: string; captured_minor: string; currency: string }>(
           `select i.id, i.captured_minor::text as captured_minor, i.currency from payments.intents i
             where i.tenant_id = $1 and i.state = 'succeeded' and i.terminal_id is not null and i.sale_id is null
               and i.captured_at >= $2 and i.captured_at < $3
               and not exists (select 1 from payments.recon_issues q
-                               where q.tenant_id = i.tenant_id and q.kind = 'unclaimed_capture' and q.subject_id = i.id)`,
+                               where q.tenant_id = i.tenant_id and q.kind = 'unclaimed_capture' and q.subject_id = i.id)
+            for share of i`,
           [tenantId, from, to],
         );
         if (c.rows.length === 0) return 0;
