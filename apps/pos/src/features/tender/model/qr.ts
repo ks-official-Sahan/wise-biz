@@ -12,7 +12,8 @@ export function qrRuns(text: string): {
   readonly rows: readonly (readonly (readonly [number, number])[])[];
 } {
   const qr = qrcode(0, "M");
-  qr.addData(text, "Byte");
+  // The library keeps only the low byte of each UTF-16 unit: hand it UTF-8 bytes as a binary string.
+  qr.addData(String.fromCharCode(...new TextEncoder().encode(text)), "Byte");
   qr.make();
   const size = qr.getModuleCount();
   const rows = Array.from({ length: size }, (_, row) => {

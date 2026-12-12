@@ -1,6 +1,6 @@
 import { createMockAdapter } from "@wise-biz/payments-adapters";
 import { TransportError } from "@wise-biz/sync";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { createTenderSession } from "../src/features/tender/model/session.ts";
 
@@ -288,6 +288,7 @@ const intent = (over: Partial<QrIntent> = {}): QrIntent => ({
   amountMinor: 1985,
   capturedMinor: 0,
   qrPayload: "upi://pay?tr=t1",
+  createdAt: new Date(0).toISOString(),
   expiresAt: new Date(121_000).toISOString(),
   ...over,
 });
@@ -435,6 +436,37 @@ describe("qr", () => {
     expect(calls.cancel).toEqual(["t1"]);
     expect(session.state()).toMatchObject({ phase: "tendering", tenders: [] });
     expect(session.state().message?.text).toMatch(/expired/);
+  });
+
+  it("times the code from its own lifetime, so a till clock ahead of the server does not expire it", async () => {
+    const { port } = fakeQr({
+      open: [
+        intent({
+          createdAt: new Date(-1e9).toISOString(),
+          expiresAt: new Date(-1e9 + 121_000).toISOString(),
+        }),
+      ],
+      get: [intent({ state: "succeeded", capturedMinor: 1985 })],
+    });
+    const { session } = setup(undefined, { qr: port });
+    await session.takeQr();
+    expect(session.state().phase).toBe("done");
+  });
+
+  it("treats a call that never answers as no answer, so the cashier is not stuck", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const hang = () => new Promise<QrIntent>(() => undefined);
+      const port: QrPort = { open: hang, get: hang, cancel: hang };
+      const { session } = setup(undefined, { qr: port });
+      const run = session.takeQr();
+      for (let k = 0; k < 3; k++) await vi.advanceTimersByTimeAsync(10_000);
+      await run;
+      expect(session.state()).toMatchObject({ phase: "tendering", tenders: [] });
+      expect(session.state().message?.text).toMatch(/No connection/);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("cancels at once when the server has no QR code to show", async () => {

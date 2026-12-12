@@ -17,6 +17,7 @@ export interface QrIntent {
   readonly capturedMinor: number;
   /** What the customer scans; null when the gateway could not be reached. */
   readonly qrPayload: string | null;
+  readonly createdAt: string;
   readonly expiresAt: string;
 }
 
@@ -29,7 +30,21 @@ export interface QrPort {
 
 const QR_POLL_MS = 2_000;
 const QR_OPEN_TRIES = 3;
+/** A payments call that has not answered by now counts as no answer, so the cashier is never stuck on it. */
+const QR_CALL_MS = 10_000;
 const noAnswer = (e: unknown) => e instanceof TransportError && e.status === 0;
+
+function bounded<T>(call: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      reject(new TransportError("no answer from the payments service", { status: 0 }));
+    }, QR_CALL_MS);
+  });
+  return Promise.race([call, late]).finally(() => {
+    clearTimeout(timer);
+  });
+}
 
 export interface TenderState {
   readonly phase: TenderPhase;
@@ -156,7 +171,7 @@ export function createTenderSession(d: TenderDeps) {
   ): Promise<void> {
     let i: QrIntent | undefined;
     try {
-      i = await port.cancel(id);
+      i = await bounded(port.cancel(id));
     } catch {
       i = undefined;
     }
@@ -351,7 +366,7 @@ export function createTenderSession(d: TenderDeps) {
       // Same id on every try: the server replays the intent instead of opening a second one.
       for (let n = 1; i === undefined; n++) {
         try {
-          i = await d.qr.open({ id, amountMinor: amount, currency: d.currency });
+          i = await bounded(d.qr.open({ id, amountMinor: amount, currency: d.currency }));
         } catch (e) {
           if (!noAnswer(e) || n >= QR_OPEN_TRIES) {
             const text = noAnswer(e)
@@ -374,14 +389,15 @@ export function createTenderSession(d: TenderDeps) {
         );
       qr = { payload: i.qrPayload, amountMinor: amount };
       emit();
-      const expires = Date.parse(i.expiresAt);
+      // The code's own lifetime from now: the till clock may differ from the server's.
+      const expires = now() + Date.parse(i.expiresAt) - Date.parse(i.createdAt);
       for (;;) {
         if (qrCancelled()) return qrCancelNow(d.qr, id, amount);
         if (now() >= expires)
           return qrCancelNow(d.qr, id, amount, "The QR code expired. Try again.");
         await sleep(QR_POLL_MS);
         try {
-          i = await d.qr.get(id);
+          i = await bounded(d.qr.get(id));
         } catch {
           continue; // a lost answer is not a failed payment
         }

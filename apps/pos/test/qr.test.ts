@@ -24,4 +24,15 @@ describe("qr runs", () => {
     // The finder pattern's top edge is one run of 7.
     expect(rows[0]?.[0]).toEqual([0, 7]);
   });
+
+  it("encodes text as UTF-8 bytes, so non-Latin names scan", () => {
+    const qr = qrcode(0, "M");
+    qr.addData("\xE0\xB7\x81", "Byte"); // "ශ" (U+0DC1) in UTF-8
+    qr.make();
+    const { size, rows } = qrRuns("ශ");
+    expect(size).toBe(qr.getModuleCount());
+    for (let r = 0; r < size; r++)
+      for (let c = 0; c < size; c++)
+        expect((rows[r] ?? []).some(([s0, n]) => c >= s0 && c < s0 + n)).toBe(qr.isDark(r, c));
+  });
 });
