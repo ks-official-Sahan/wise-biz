@@ -41,14 +41,27 @@ const hex = (b: Uint8Array): string =>
 const unhex = (s: string): Uint8Array =>
   Uint8Array.from(s.match(/../g) ?? [], (h) => Number.parseInt(h, 16));
 
-export const importKey = (secret: string): Promise<Key> =>
-  globalThis.crypto.subtle.importKey(
-    "raw",
-    enc.encode(secret),
-    { name: "HMAC", hash: "SHA-256" },
+/**
+ * HMAC key for one purpose, derived from the shared secret with HKDF-SHA-256 (info = purpose). A webhook signature
+ * never verifies as a worker request, and the reverse, though both come from one env var.
+ */
+export async function importKey(secret: string, purpose: "webhook" | "request"): Promise<Key> {
+  const base = await globalThis.crypto.subtle.importKey("raw", enc.encode(secret), "HKDF", false, [
+    "deriveKey",
+  ]);
+  return globalThis.crypto.subtle.deriveKey(
+    {
+      name: "HKDF",
+      hash: "SHA-256",
+      salt: new Uint8Array(0),
+      info: enc.encode(`wb-sim-${purpose}`),
+    },
+    base,
+    { name: "HMAC", hash: "SHA-256", length: 256 },
     false,
     ["sign", "verify"],
   );
+}
 
 /** Signed bytes: `${t}.` + prefix + body. Webhooks use an empty prefix; requests use `${method} ${route}.`. */
 function signedPayload(t: string, prefix: string, body: Uint8Array): Uint8Array {
@@ -208,7 +221,7 @@ export function simulatorHandler(
   sim: Simulator,
   secret: string,
 ): (req: Request) => Promise<Response> {
-  const keyP = importKey(secret);
+  const keyP = importKey(secret, "request");
   return async (req) => {
     const route = routeOf(req.url);
     const raw = new Uint8Array(await req.arrayBuffer());
@@ -281,7 +294,8 @@ export interface SimulatorClientOptions {
 
 /** `GatewayAdapter` for a process that does not hold the simulator state; calls go to `simulatorHandler`. */
 export function createSimulatorClient(opts: SimulatorClientOptions): GatewayAdapter {
-  const keyP = importKey(opts.secret);
+  const keyP = importKey(opts.secret, "request");
+  const webhookKeyP = importKey(opts.secret, "webhook");
   const now = opts.clock ?? (() => new Date());
   const doFetch = opts.fetch ?? ((r: Request) => globalThis.fetch(r));
   const base = opts.apiUrl.replace(/\/+$/, "");
@@ -324,6 +338,6 @@ export function createSimulatorClient(opts: SimulatorClientOptions): GatewayAdap
           await call("/api/settlements", { from: from.toISOString(), to: to.toISOString() })
         ).json()) as (Omit<SettlementLine, "settledAt"> & { settledAt: string })[]
       ).map((l) => ({ ...l, settledAt: new Date(l.settledAt) })),
-    parseWebhook: async (raw, header, at) => parseSimWebhook(await keyP, raw, header, at),
+    parseWebhook: async (raw, header, at) => parseSimWebhook(await webhookKeyP, raw, header, at),
   };
 }

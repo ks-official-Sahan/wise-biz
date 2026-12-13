@@ -84,6 +84,22 @@ describe("simulator http", () => {
     );
   });
 
+  it("401 for a request signed with the webhook key: one secret, two derived keys", async () => {
+    const { handler } = wire();
+    const { signHeader, importKey, enc } = await import("../src/simulator/http.ts");
+    const t = String(Math.floor(Date.now() / 1000));
+    const body = enc.encode("{}");
+    const sig = await signHeader(await importKey(SECRET, "webhook"), t, "POST /api/intents.", body);
+    const res = await handler(
+      new Request("http://x/mount/api/intents", {
+        method: "POST",
+        headers: { [SIMULATOR_REQUEST_HEADER]: sig },
+        body,
+      }),
+    );
+    expect(res.status).toBe(401);
+  });
+
   it("404 unknown route and non-POST; 401 missing header; 400 bad input", async () => {
     const { handler, sim } = wire();
     const signed = async (method: string, path: string, body = "") => {
@@ -91,7 +107,7 @@ describe("simulator http", () => {
       const { signHeader, importKey, enc } = await import("../src/simulator/http.ts");
       const t = String(Math.floor(Date.now() / 1000));
       const sig = await signHeader(
-        await importKey(SECRET),
+        await importKey(SECRET, "request"),
         t,
         `${method} ${path}.`,
         enc.encode(body),

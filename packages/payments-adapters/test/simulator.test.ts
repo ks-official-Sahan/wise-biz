@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { WebhookSignatureError } from "../src/gateway.ts";
+import { importKey } from "../src/simulator/http.ts";
 import { createSimulator } from "../src/simulator/index.ts";
 
 import type { SignedWebhook } from "../src/simulator/index.ts";
@@ -114,14 +115,8 @@ describe("simulator", () => {
 
   it("rejects validly signed but malformed bodies", async () => {
     const a = mk();
-    // sign arbitrary bytes by reusing redeliver machinery is impossible; build via crypto directly
-    const key = await crypto.subtle.importKey(
-      "raw",
-      new TextEncoder().encode(SECRET),
-      { name: "HMAC", hash: "SHA-256" },
-      false,
-      ["sign"],
-    );
+    // sign arbitrary bytes with the derived webhook key
+    const key = await importKey(SECRET, "webhook");
     const signBody = async (obj: object | string) => {
       const body = new TextEncoder().encode(typeof obj === "string" ? obj : JSON.stringify(obj));
       const t = String(T0.getTime() / 1000);

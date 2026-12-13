@@ -73,7 +73,7 @@ export function createSimulator(opts: SimulatorOptions): Simulator {
     throw new RangeError("secret must be at least 32 characters");
   const now = opts.clock ?? (() => new Date());
   const base = opts.baseUrl.replace(/\/+$/, "");
-  const keyP = importKey(opts.secret);
+  const keyP = importKey(opts.secret, "webhook");
 
   const byRef = new Map<string, Rec>();
   const byKey = new Map<string, GatewayCreated>();
