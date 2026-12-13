@@ -16769,7 +16769,9 @@
                               "unexpected_capture",
                               "unexpected_refund",
                               "amount_mismatch",
-                              "refund_state_mismatch"
+                              "refund_state_mismatch",
+                              "unclaimed_capture",
+                              "refund_stuck"
                             ],
                             "type": "string"
                           },
@@ -16890,7 +16892,9 @@
                         "unexpected_capture",
                         "unexpected_refund",
                         "amount_mismatch",
-                        "refund_state_mismatch"
+                        "refund_state_mismatch",
+                        "unclaimed_capture",
+                        "refund_stuck"
                       ],
                       "type": "string"
                     },

@@ -6,6 +6,7 @@ import { SYSTEM_ACTOR, addEvent, auditEntry, paymentsEvent } from "./application
 import { IntentCanceledV1, ReconIssueOpenedV1 } from "./events.ts";
 
 import type { Ctx } from "./application/shared.ts";
+import type { TxHandle } from "@wise-biz/db";
 import type { GatewayAdapter, SettlementLine } from "@wise-biz/payments-adapters/gateway";
 import type pg from "pg";
 
@@ -220,11 +221,13 @@ async function processRefund(
           where tenant_id = $1 and id = $2 and state = 'pending'`,
         [r.tenant_id, r.id, ctx.now, refundRef],
       );
-      if (attempts + 1 >= MAX_REFUND_ATTEMPTS)
+      if (attempts + 1 >= MAX_REFUND_ATTEMPTS) {
         log.error(
           { job: "payments-refunds", tenant_id: r.tenant_id, refund_id: r.id },
           "payments refunds: retries exhausted, left pending for reconciliation",
         );
+        await openStuckRefundIssue(tx, ctx, r, amountMinor);
+      }
       return 0;
     }
     await finishRefund(
@@ -236,6 +239,39 @@ async function processRefund(
     );
     return 1;
   });
+}
+
+/** One `refund_stuck` issue per refund (subject = refund id), with its audit row and event, in the caller's tx. */
+async function openStuckRefundIssue(
+  tx: TxHandle,
+  ctx: Ctx,
+  r: { tenant_id: string; id: string; intent_id: string; currency: string },
+  amountMinor: number,
+): Promise<void> {
+  const id = ctx.ids.uuidv7();
+  const o = await tx.query(
+    `insert into payments.recon_issues (tenant_id, id, kind, subject_id, intent_id, expected_minor, currency,
+       status, created_at, updated_at, version)
+     values ($1, $2, 'refund_stuck', $3, $4, $5, $6, 'open', $7, $7, 1)
+     on conflict (tenant_id, kind, subject_id) do nothing`,
+    [r.tenant_id, id, r.id, r.intent_id, amountMinor, r.currency, ctx.now],
+  );
+  if (o.rowCount !== 1) return;
+  await appendAudit(tx, [
+    auditEntry(ctx, "payments.recon_issue.opened", "payments.recon_issue", id, {
+      kind: "refund_stuck",
+      intentId: r.intent_id,
+      expectedMinor: amountMinor,
+      currency: r.currency,
+    }),
+  ]);
+  await appendOutbox(tx, [
+    paymentsEvent(ReconIssueOpenedV1, ctx, id, {
+      issueId: id,
+      kind: "refund_stuck",
+      intentId: r.intent_id,
+    }),
+  ]);
 }
 
 const DAY_MS = 86_400_000;

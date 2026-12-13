@@ -122,6 +122,7 @@ describe("settlement reconciliation", () => {
     };
     for (let i = 0; i < 11; i++) await runRefunds({ ...w.jobs(), gateway: boom });
     expect((await w.refundRows(lost))[0]?.state).toBe("pending");
+    expect((await w.issues()).map((q) => [q.kind, q.status])).toEqual([["refund_stuck", "open"]]);
 
     const plain = await w.create();
     await w.pay(plain);
@@ -146,7 +147,9 @@ describe("settlement reconciliation", () => {
     const day = today();
     const changed = await runSettlement(w.jobs(), { day });
     expect(changed).toBeGreaterThanOrEqual(1);
-    expect(await w.issues()).toEqual([]);
+    // Settlement finished the stuck refund, which closes its issue; nothing else is open.
+    const stuck = (await w.issues()).map((q) => [q.kind, q.status, q.note]);
+    expect(stuck).toEqual([["refund_stuck", "resolved", "refund succeeded"]]);
     expect(await w.lineCount()).toBe(w.gateway.ledger().length);
     expect(w.gateway.ledger()).toHaveLength(11);
     const fin = (await w.refundRows(lost))[0];
@@ -181,7 +184,7 @@ describe("settlement reconciliation", () => {
     );
     await runSettlement(w.jobs(), { day });
     expect(await w.lineCount()).toBe(11);
-    expect(await w.issues()).toEqual([]);
+    expect((await w.issues()).map((q) => [q.kind, q.status, q.note])).toEqual(stuck);
     expect(await w.eventCount()).toBe(1);
     expect(
       (

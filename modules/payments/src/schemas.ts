@@ -112,6 +112,8 @@ export const ISSUE_KINDS = [
   "unexpected_refund",
   "amount_mismatch",
   "refund_state_mismatch",
+  "unclaimed_capture",
+  "refund_stuck",
 ] as const;
 
 export const IssueListQuery = z.object({

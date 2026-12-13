@@ -298,6 +298,23 @@ describe("refunds, cancel, list", () => {
     // Off the scan: a working gateway does not pick it up again.
     await runRefunds(x.jobs());
     expect((await x.refunds(v2.id))[0]?.state).toBe("pending");
+    // The last failed attempt opens one refund_stuck issue (audit + event), so staff see it in reconciliation.
+    const issues = await f.admin.query<{
+      kind: string;
+      subject_id: string;
+      expected_minor: string;
+    }>(
+      "select kind, subject_id, expected_minor::text as expected_minor from payments.recon_issues where intent_id = $1",
+      [v2.id],
+    );
+    expect(issues.rows).toEqual([
+      { kind: "refund_stuck", subject_id: rf?.id, expected_minor: "100" },
+    ]);
+    const out = await f.admin.query(
+      "select 1 from infra.outbox where type = 'payments.recon_issue.opened' and payload->'data'->>'kind' = 'refund_stuck' and payload->'data'->>'intentId' = $1",
+      [v2.id],
+    );
+    expect(out.rowCount).toBe(1);
   });
 
   it("cancel: keyless 422 never reaches the gateway; open intent canceled, then 409; list pages", async () => {

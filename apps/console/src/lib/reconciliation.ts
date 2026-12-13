@@ -16,7 +16,9 @@ export type ReconKind =
   | "unexpected_capture"
   | "unexpected_refund"
   | "amount_mismatch"
-  | "refund_state_mismatch";
+  | "refund_state_mismatch"
+  | "unclaimed_capture"
+  | "refund_stuck";
 export type ReconStatus = "open" | "resolved";
 
 export interface ReconCurrencyRow {
@@ -60,6 +62,8 @@ export const RECON_KIND_LABEL: Readonly<Record<ReconKind, string>> = {
   unexpected_refund: "Settled refund with no refund",
   amount_mismatch: "Settled amount differs",
   refund_state_mismatch: "Refund state differs",
+  unclaimed_capture: "QR payment no sale claimed",
+  refund_stuck: "Refund stuck at the gateway",
 };
 
 export const RECON_STATUS_LABEL: Readonly<Record<ReconStatus, string>> = {

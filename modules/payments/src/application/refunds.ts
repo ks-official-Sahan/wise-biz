@@ -1,6 +1,6 @@
 import { appendAudit, appendOutbox } from "@wise-biz/db";
 
-import { RefundFailedV1, RefundSucceededV1 } from "../events.ts";
+import { ReconIssueResolvedV1, RefundFailedV1, RefundSucceededV1 } from "../events.ts";
 
 import { addEvent, auditEntry, paymentsEvent } from "./shared.ts";
 
@@ -62,5 +62,29 @@ export async function finishRefund(
       currency: r.currency,
     }),
   ]);
+  // A refund that finishes after it was flagged stuck closes its issue (worker, webhook or reconciliation).
+  const closed = await tx.query<{ id: string }>(
+    `update payments.recon_issues set status = 'resolved', note = $3, resolved_at = $4, updated_at = $4,
+       version = version + 1
+      where tenant_id = $1 and kind = 'refund_stuck' and subject_id = $2 and status = 'open'
+      returning id`,
+    [ctx.tenantId, r.id, `refund ${final}`, ctx.now],
+  );
+  for (const c of closed.rows) {
+    await appendAudit(tx, [
+      auditEntry(ctx, "payments.recon_issue.resolved", "payments.recon_issue", c.id, {
+        kind: "refund_stuck",
+        refundId: r.id,
+        state: final,
+      }),
+    ]);
+    await appendOutbox(tx, [
+      paymentsEvent(ReconIssueResolvedV1, ctx, c.id, {
+        issueId: c.id,
+        kind: "refund_stuck",
+        intentId: r.intentId,
+      }),
+    ]);
+  }
   return true;
 }
