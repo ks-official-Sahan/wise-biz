@@ -68,6 +68,8 @@ export interface OperationsSheetProps {
   readonly port: OverridePort;
   readonly currency: string;
   readonly locale: string;
+  /** Prints the closed shift's Z-report; undefined when this terminal has no printer. */
+  readonly printReport?: ((closed: CloseResult) => Promise<void>) | undefined;
 }
 
 type Pending =
@@ -297,6 +299,26 @@ export function OperationsSheet(p: OperationsSheetProps) {
                   <Text>Counted</Text>
                   <Text numeric>{fmt(closed.countedMinor)}</Text>
                 </View>
+                {p.printReport === undefined ? null : (
+                  <Button
+                    label="Print Z-report"
+                    variant="secondary"
+                    testID="ops-print-z"
+                    onPress={() => {
+                      p.printReport?.(closed)
+                        .then(() => {
+                          say("Z-report sent to the printer.", "success");
+                        })
+                        .catch((e: unknown) => {
+                          reportError(e);
+                          say(
+                            "The printer did not take the Z-report. Check it and try again.",
+                            "danger",
+                          );
+                        });
+                    }}
+                  />
+                )}
               </View>
             ) : shift === undefined ? (
               <View style={{ gap: 8 }}>

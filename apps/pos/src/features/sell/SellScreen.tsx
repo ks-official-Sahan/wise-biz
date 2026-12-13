@@ -23,6 +23,7 @@ import { OrderQueueSheet } from "../orders/ui/OrderQueueSheet.tsx";
 import { QuoteSheet } from "../orders/ui/QuoteSheet.tsx";
 import { OverrideSheet } from "../overrides/OverrideSheet.tsx";
 import { unavailableOverridePort } from "../overrides/port.ts";
+import { zReportDoc } from "../shift/model/z-print.ts";
 import { commitSale, loadLocations } from "../tender/model/commit.ts";
 import { receiptJob } from "../tender/model/drawer.ts";
 import { loadFxRates } from "../tender/model/fx.ts";
@@ -730,6 +731,24 @@ export function SellScreen({
         port={port}
         currency={sell.currency ?? "USD"}
         locale={locale}
+        printReport={
+          devices.printer === undefined
+            ? undefined
+            : async (closed) => {
+                const printer = devices.printer;
+                const deps = controller.sellDeps();
+                if (printer === undefined || deps === undefined) return;
+                const layout = await loadReceiptTemplate(deps.db, deps.branchId);
+                const doc = zReportDoc(closed, {
+                  currency: sell.currency ?? "USD",
+                  locale,
+                  store:
+                    device?.name === undefined || device.name === "" ? "Z-report" : device.name,
+                  at: new Date().toISOString(),
+                });
+                await printer.write(encodeEscPos(doc, { width: layout.width }));
+              }
+        }
       />
 
       <OverrideSheet
