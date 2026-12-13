@@ -126,8 +126,18 @@ export interface CustomerPort {
 export async function joinByPhone(
   port: Pick<CustomerPort, "lookup" | "quickCreate">,
   phone: string,
+  waitMs = 3000,
 ): Promise<RecentCustomer> {
-  const found = await port.lookup({ phone });
+  // A paid sale never waits long on the network: a slow lookup counts as offline.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<LookupResult>((resolve) => {
+    timer = setTimeout(() => {
+      resolve({ ok: false, reason: "offline" });
+    }, waitMs);
+  });
+  const found = await Promise.race([port.lookup({ phone }), late]).finally(() => {
+    clearTimeout(timer);
+  });
   if (found.ok) return found.customer;
   return port.quickCreate({ displayName: "Loyalty member", phone });
 }

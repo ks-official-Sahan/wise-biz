@@ -114,7 +114,6 @@ export function KeepPanel(p: KeepPanelProps) {
         label="No thanks, give all change"
         variant="secondary"
         onPress={p.onSkip}
-        disabled={busy}
         fullWidth
         testID="tender-keep-skip"
       />

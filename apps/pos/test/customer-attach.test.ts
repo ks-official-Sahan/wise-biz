@@ -175,4 +175,16 @@ describe("joinByPhone (ADR 0037)", () => {
       expect(created).toEqual([{ displayName: "Loyalty member", phone: "+10000000000" }]);
     }
   });
+
+  it("does not wait on a lookup that never answers", async () => {
+    const c = await joinByPhone(
+      {
+        lookup: () => new Promise(() => undefined),
+        quickCreate: (i) => Promise.resolve({ id: cid, displayName: i.displayName }),
+      },
+      "+10000000000",
+      10,
+    );
+    expect(c).toEqual({ id: cid, displayName: "Loyalty member" });
+  });
 });

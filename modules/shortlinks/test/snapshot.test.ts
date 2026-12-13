@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { SaleCompletedEnvelope, snapshotOf, toReceiptDoc } from "../src/snapshot.ts";
+import {
+  ReceiptSnapshot,
+  SaleCompletedEnvelope,
+  snapshotOf,
+  toReceiptDoc,
+} from "../src/snapshot.ts";
 
 import { saleEvent } from "./helpers.ts";
-
-import type { ReceiptSnapshot } from "../src/snapshot.ts";
 
 const T = "0192f8c6-0000-7000-8000-000000000001";
 const S = "0192f8c6-0000-7000-8000-000000000002";
@@ -46,6 +49,19 @@ describe("snapshotOf (public fields only)", () => {
 
 describe("toReceiptDoc", () => {
   const base = (): ReceiptSnapshot => snapshotOf(parsed().data);
+
+  it("shows change kept as points, and reads snapshots stored before it (ADR 0037)", () => {
+    const env = saleEvent(T, S) as { data: Record<string, unknown> };
+    const kept = snapshotOf(
+      SaleCompletedEnvelope.parse({ ...env, data: { ...env.data, changeToPointsMinor: 63 } }).data,
+    );
+    expect(toReceiptDoc(kept).changeToPointsMinor).toBe(63);
+    const old: Record<string, unknown> = { ...base() };
+    delete old.changeToPointsMinor;
+    const stored = ReceiptSnapshot.parse(old);
+    expect(stored.changeToPointsMinor).toBe(0);
+    expect(toReceiptDoc(stored)).not.toHaveProperty("changeToPointsMinor");
+  });
 
   it("maps the snapshot onto the shared renderer's document", () => {
     const doc = toReceiptDoc(base());

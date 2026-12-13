@@ -24,6 +24,8 @@ export const SaleCompletedEnvelope = z.object({
     taxMinor: int,
     cashRoundingMinor: int,
     payableMinor: int,
+    /** Change kept as loyalty points (ADR 0037); absent on older events. */
+    changeToPointsMinor: int.min(0).default(0),
     lines: z.array(
       z.object({
         sku: z.string(),
@@ -60,6 +62,8 @@ export const ReceiptSnapshot = z.object({
   taxMinor: int,
   cashRoundingMinor: int,
   payableMinor: int,
+  /** Absent on snapshots stored before ADR 0037. */
+  changeToPointsMinor: int.min(0).default(0),
   tenders: z.array(z.object({ kind: z.string(), amountMinor: int })),
 });
 
@@ -85,6 +89,7 @@ export function snapshotOf(d: SaleCompletedData): ReceiptSnapshot {
     taxMinor: d.taxMinor,
     cashRoundingMinor: d.cashRoundingMinor,
     payableMinor: d.payableMinor,
+    changeToPointsMinor: d.changeToPointsMinor,
     tenders: d.tenders.map((t) => ({ kind: t.kind, amountMinor: t.amountMinor })),
   };
 }
@@ -120,5 +125,6 @@ export function toReceiptDoc(s: ReceiptSnapshot): ReceiptDoc {
       amountMinor: t.amountMinor,
     })),
     changeMinor: 0,
+    ...(s.changeToPointsMinor > 0 ? { changeToPointsMinor: s.changeToPointsMinor } : {}),
   };
 }
