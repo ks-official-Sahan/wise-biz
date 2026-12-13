@@ -27,10 +27,11 @@ function parseQr(raw: unknown): DisplayQr {
     !isMinor(q.amountMinor)
   )
     throw new DisplayError("Invalid QR code.");
-  const rows = (q.rows as unknown[]).map((row) => {
+  // Array.from, not map: a sparse array survives IPC, and map would skip its holes.
+  const rows = Array.from(q.rows as unknown[], (row) => {
     if (!Array.isArray(row)) throw new DisplayError("Invalid QR code.");
     let end = 0;
-    return (row as unknown[]).map((run): [number, number] => {
+    return Array.from(row as unknown[], (run): [number, number] => {
       if (!Array.isArray(run) || run.length !== 2) throw new DisplayError("Invalid QR code.");
       const [start, len] = run as unknown[];
       if (

@@ -59,6 +59,9 @@ describe("display state", () => {
       { size: 21, rows: rows([[1]]), amountMinor: 1 },
       { size: 21, rows: rows("x"), amountMinor: 1 },
       "qr",
+      // Sparse: holes must be refused, not skipped.
+      { size: 21, rows: Object.assign(new Array<unknown>(21), { 0: [] }), amountMinor: 1 },
+      { size: 21, rows: rows(Object.assign(new Array<unknown>(2), { 0: [0, 1] })), amountMinor: 1 },
     ];
     for (const qr of bad)
       expect(() => parseDisplayState({ ...state, qr }), JSON.stringify(qr).slice(0, 60)).toThrow();
