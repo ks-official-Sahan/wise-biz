@@ -657,10 +657,33 @@ describe("payment links", () => {
     const orders = fakeOrders();
     const T = uuidv7();
     const issued: Parameters<PayLinkIssuer["issue"]>[1][] = [];
+    const revoked = new Map<string, Date>();
+    const rowOf = (l: (typeof issued)[number]) => ({
+      id: l.id,
+      orderId: l.orderId,
+      amountMinor: l.amountMinor,
+      expiresAt: l.expiresAt,
+      createdAt: l.now,
+      revokedAt: revoked.get(l.id) ?? null,
+    });
     const payLinks: PayLinkIssuer = {
       issue: (_tx, link) => {
         issued.push(link);
         return Promise.resolve({ code: CODE, url: `https://pay.test/p/${CODE}` });
+      },
+      list: (_tx, tenantId, orderId) =>
+        Promise.resolve(
+          issued
+            .filter((l) => l.tenantId === tenantId && l.orderId === orderId)
+            .reverse()
+            .map(rowOf),
+        ),
+      revoke: (_tx, tenantId, id, _by, now) => {
+        const l = issued.find((x) => x.id === id && x.tenantId === tenantId);
+        if (l === undefined) return Promise.resolve(undefined);
+        if (revoked.has(id)) return Promise.resolve({ row: rowOf(l), revoked: false });
+        revoked.set(id, now);
+        return Promise.resolve({ row: rowOf(l), revoked: true });
       },
     };
     const all: PaymentsDeps = { gateway, orders, ...(withIssuer ? { payLinks } : {}), ...deps };
@@ -718,6 +741,44 @@ describe("payment links", () => {
     expect(await part.json()).toMatchObject({ amountMinor: 2000, currency: "USD" });
   });
 
+  it("lists an order's links without codes and revokes one: audited, one event, second revoke 409", async () => {
+    const s = linked();
+    const orderId = uuidv7();
+    const a = (await (await post(s.app, "/v1/payments/links", { orderId })).json()) as {
+      id: string;
+    };
+    const b = (await (
+      await post(s.app, "/v1/payments/links", { orderId, amountMinor: 700 })
+    ).json()) as { id: string };
+    const listed = async () =>
+      (await (await s.app.request(`/v1/payments/links?orderId=${orderId}`)).json()) as {
+        items: { id: string; status: string; amountMinor: number | null }[];
+      };
+    const first = await listed();
+    expect(first.items.map((i) => [i.id, i.status, i.amountMinor])).toEqual([
+      [b.id, "active", 700],
+      [a.id, "active", null],
+    ]);
+    expect(JSON.stringify(first)).not.toContain(CODE);
+
+    const r = await post(s.app, `/v1/payments/links/${a.id}/revoke`, {});
+    expect(r.status).toBe(200);
+    expect(await r.json()).toMatchObject({ id: a.id, status: "revoked" });
+    expect((await listed()).items.map((i) => i.status)).toEqual(["active", "revoked"]);
+    expect((await post(s.app, `/v1/payments/links/${a.id}/revoke`, {})).status).toBe(409);
+    expect((await post(s.app, `/v1/payments/links/${uuidv7()}/revoke`, {})).status).toBe(404);
+    const audit = await f.admin.query(
+      "select 1 from audit.audit_log where entity_id = $1 and action = 'payments.link.revoked'",
+      [a.id],
+    );
+    expect(audit.rowCount).toBe(1);
+    const events = await f.admin.query<{ d: unknown }>(
+      "select payload->'data' d from infra.outbox where tenant_id = $1 and type = 'payments.link.revoked'",
+      [s.T],
+    );
+    expect(events.rows.map((e) => e.d)).toEqual([{ linkId: a.id, orderId }]);
+  });
+
   it("refuses amounts over the balance, settled or closed orders, unknown orders, no gateway, no issuer and readers", async () => {
     const s = linked();
     const orderId = uuidv7();
@@ -740,7 +801,11 @@ describe("payment links", () => {
       {
         gateway: s.gateway,
         orders: s.orders,
-        payLinks: { issue: () => Promise.reject(new Error("no")) },
+        payLinks: {
+          issue: () => Promise.reject(new Error("no")),
+          list: () => Promise.reject(new Error("no")),
+          revoke: () => Promise.reject(new Error("no")),
+        },
       },
       { tenantId: s.T, roles: ["reader"] },
     );

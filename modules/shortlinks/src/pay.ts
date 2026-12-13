@@ -52,10 +52,70 @@ export interface PayLinkPayments {
 }
 
 /** Inserts the link in the caller's tenant transaction; wb_app may INSERT, nothing else. 130 random bits. */
+/** A pay link as staff see it: no code. */
+export interface PayLinkView {
+  id: string;
+  orderId: string;
+  amountMinor: number | null;
+  expiresAt: Date;
+  createdAt: Date;
+  revokedAt: Date | null;
+}
+
+interface ViewRow {
+  id: string;
+  order_id: string;
+  amount_minor: string | null;
+  expires_at: Date;
+  created_at: Date;
+  revoked_at: Date | null;
+}
+const VIEW_COLS =
+  "id, order_id, amount_minor::text as amount_minor, expires_at, created_at, revoked_at";
+const toView = (r: ViewRow): PayLinkView => ({
+  id: r.id,
+  orderId: r.order_id,
+  amountMinor: r.amount_minor === null ? null : Number(r.amount_minor),
+  expiresAt: r.expires_at,
+  createdAt: r.created_at,
+  revokedAt: r.revoked_at,
+});
+
 export function createPayLinkIssuer(baseUrl: string): {
   issue(tx: TxHandle, link: PayLinkInput): Promise<{ code: string; url: string }>;
+  list(tx: TxHandle, tenantId: string, orderId: string): Promise<PayLinkView[]>;
+  revoke(
+    tx: TxHandle,
+    tenantId: string,
+    id: string,
+    by: string,
+    now: Date,
+  ): Promise<{ row: PayLinkView; revoked: boolean } | undefined>;
 } {
   return {
+    list: async (tx, tenantId, orderId) =>
+      (
+        await tx.query<ViewRow>(
+          `select ${VIEW_COLS} from shortlinks.pay_links
+            where tenant_id = $1 and order_id = $2 order by created_at desc, id desc limit 100`,
+          [tenantId, orderId],
+        )
+      ).rows.map(toView),
+    revoke: async (tx, tenantId, id, by, now) => {
+      const u = await tx.query<ViewRow>(
+        `update shortlinks.pay_links set revoked_at = $3, revoked_by = $4
+          where tenant_id = $1 and id = $2 and revoked_at is null returning ${VIEW_COLS}`,
+        [tenantId, id, now, by],
+      );
+      const hit = u.rows[0];
+      if (hit !== undefined) return { row: toView(hit), revoked: true };
+      const r = await tx.query<ViewRow>(
+        `select ${VIEW_COLS} from shortlinks.pay_links where tenant_id = $1 and id = $2`,
+        [tenantId, id],
+      );
+      const was = r.rows[0];
+      return was === undefined ? undefined : { row: toView(was), revoked: false };
+    },
     issue: async (tx, link) => {
       const code = Array.from(randomBytes(26), (b) => ALPHABET[b & 31]).join("");
       await tx.query(

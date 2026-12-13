@@ -39,9 +39,29 @@ export interface PayLink {
   now: Date;
 }
 
-/** Stores a pay link in the caller's tx and returns its public code and URL (shortlinks implements it). */
+/** A stored pay link without its code (the code is shown once, at creation). */
+export interface PayLinkRow {
+  id: string;
+  orderId: string;
+  amountMinor: number | null;
+  expiresAt: Date;
+  createdAt: Date;
+  revokedAt: Date | null;
+}
+
+/** Stores, lists and revokes pay links in the caller's tx (shortlinks implements it). */
 export interface PayLinkIssuer {
   issue(tx: TxHandle, link: PayLink): Promise<{ code: string; url: string }>;
+  /** The order's links, newest first. */
+  list(tx: TxHandle, tenantId: string, orderId: string): Promise<PayLinkRow[]>;
+  /** Revokes an unrevoked link. Undefined: unknown id; `revoked: false`: it was already revoked. */
+  revoke(
+    tx: TxHandle,
+    tenantId: string,
+    id: string,
+    by: string,
+    now: Date,
+  ): Promise<{ row: PayLinkRow; revoked: boolean } | undefined>;
 }
 
 export interface PaymentsDeps {

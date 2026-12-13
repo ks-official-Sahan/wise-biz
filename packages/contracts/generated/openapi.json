@@ -16547,6 +16547,75 @@
       }
     },
     "/v1/payments/links": {
+      "get": {
+        "parameters": [
+          {
+            "in": "query",
+            "name": "orderId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "items": {
+                      "items": {
+                        "properties": {
+                          "amountMinor": {
+                            "type": ["integer", "null"]
+                          },
+                          "createdAt": {
+                            "type": "string"
+                          },
+                          "expiresAt": {
+                            "type": "string"
+                          },
+                          "id": {
+                            "type": "string"
+                          },
+                          "orderId": {
+                            "type": "string"
+                          },
+                          "revokedAt": {
+                            "type": ["string", "null"]
+                          },
+                          "status": {
+                            "enum": ["active", "expired", "revoked"],
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "orderId",
+                          "amountMinor",
+                          "expiresAt",
+                          "createdAt",
+                          "revokedAt",
+                          "status"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": ["items"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Links"
+          }
+        },
+        "summary": "An order's pay links, newest first (codes are never listed)",
+        "tags": ["payments"]
+      },
       "post": {
         "requestBody": {
           "content": {
@@ -16616,6 +16685,68 @@
           }
         },
         "summary": "Share a pay link for an order's balance or part of it; Idempotency-Key required",
+        "tags": ["payments"]
+      }
+    },
+    "/v1/payments/links/{id}/revoke": {
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "amountMinor": {
+                      "type": ["integer", "null"]
+                    },
+                    "createdAt": {
+                      "type": "string"
+                    },
+                    "expiresAt": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "orderId": {
+                      "type": "string"
+                    },
+                    "revokedAt": {
+                      "type": ["string", "null"]
+                    },
+                    "status": {
+                      "enum": ["active", "expired", "revoked"],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "orderId",
+                    "amountMinor",
+                    "expiresAt",
+                    "createdAt",
+                    "revokedAt",
+                    "status"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Revoked link"
+          }
+        },
+        "summary": "Revoke a pay link; its page stops working; Idempotency-Key required",
         "tags": ["payments"]
       }
     },

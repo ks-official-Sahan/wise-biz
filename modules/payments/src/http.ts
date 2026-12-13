@@ -22,7 +22,7 @@ import {
   manualRefundCommand,
   toCtx,
 } from "./application/intents.ts";
-import { createLinkCommand } from "./application/links.ts";
+import { createLinkCommand, listLinks, revokeLinkCommand } from "./application/links.ts";
 import { listIssues, reconciliationDay, resolveIssueCommand } from "./application/recon-api.ts";
 import {
   cancelTerminalIntent,
@@ -44,7 +44,10 @@ import {
   IssueListQuery,
   IssuePageSchema,
   IssueSchema,
+  LinkListQuery,
+  LinkListSchema,
   LinkSchema,
+  LinkViewSchema,
   ProviderParam,
   ReconDaySchema,
   ResolveBodySchema,
@@ -167,6 +170,24 @@ const routes = {
       body: { required: true, content: { "application/json": { schema: CreateLinkSchema } } },
     },
     responses: { 201: json(LinkSchema, "Pay link") },
+  }),
+  listLinks: createRoute({
+    method: "get",
+    path: "/v1/payments/links",
+    tags: ["payments"],
+    summary: "An order's pay links, newest first (codes are never listed)",
+    middleware: [needs("payments:read")] as const,
+    request: { query: LinkListQuery },
+    responses: { 200: json(LinkListSchema, "Links") },
+  }),
+  revokeLink: createRoute({
+    method: "post",
+    path: "/v1/payments/links/{id}/revoke",
+    tags: ["payments"],
+    summary: "Revoke a pay link; its page stops working; Idempotency-Key required",
+    middleware: [needs("payments:write")] as const,
+    request: { params: IdParam },
+    responses: { 200: json(LinkViewSchema, "Revoked link") },
   }),
   terminalCreate: createRoute({
     method: "post",
@@ -357,6 +378,20 @@ export function mountPaymentsRoutes(
       handler: (tx, b, ctx) => createLinkCommand(tx, ctx, b, pay),
     }).then(asRouteResponse),
   );
+
+  app.openapi(routes.listLinks, async (c) => {
+    const { orderId } = c.req.valid("query");
+    const now = new Date(deps.clock.now());
+    return c.json(await reading(c, (tx, t) => listLinks(tx, t, orderId, pay, now)), 200);
+  });
+  app.openapi(routes.revokeLink, (c) => {
+    const { id } = c.req.valid("param");
+    return runCommand(c, deps, {
+      permission: "payments:write",
+      input: EmptyBody,
+      handler: (tx, _b, ctx) => revokeLinkCommand(tx, ctx, id, pay),
+    }).then(asRouteResponse);
+  });
 
   const terminalCtx = (c: Context<AppEnv>) => {
     const d = requireTerminal(c);

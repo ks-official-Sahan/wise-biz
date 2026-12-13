@@ -61,7 +61,9 @@ function mount(
   return app;
 }
 
-async function issue(over: { amountMinor?: number | null; expiresAt?: number } = {}): Promise<{
+async function issue(
+  over: { amountMinor?: number | null; expiresAt?: number; now?: number } = {},
+): Promise<{
   id: string;
   code: string;
   url: string;
@@ -75,7 +77,7 @@ async function issue(over: { amountMinor?: number | null; expiresAt?: number } =
       amountMinor: over.amountMinor === undefined ? 1250 : over.amountMinor,
       expiresAt: new Date(over.expiresAt ?? clock.now() + 7 * DAY),
       createdBy: uuidv7(),
-      now: new Date(clock.now()),
+      now: new Date(over.now ?? clock.now() - DAY),
     }),
   );
   return { id, ...out };
@@ -109,12 +111,74 @@ describe("pay link issuer", () => {
     expect(r.rows).toEqual([{ order_id: ORDER, amount_minor: "1250" }]);
   });
 
-  it("wb_app cannot read the table: lookups go through the definer function only", async () => {
+  it("wb_app cannot read the code column: lookups go through the definer function only", async () => {
     await expect(
       withTenantTx(fx.pool, { tenantId: T, requestId: uuidv7() }, (tx) =>
         tx.query("select code from shortlinks.pay_links"),
       ),
     ).rejects.toThrow(/permission denied/);
+  });
+
+  it("refuses a link that expires before it was made", async () => {
+    await expect(issue({ now: clock.now(), expiresAt: clock.now() })).rejects.toThrow(
+      /pay_links_expiry_check/,
+    );
+  });
+
+  it("lists an order's links newest first, without codes, and only in the caller's tenant", async () => {
+    const order = uuidv7();
+    const inT = <R>(tenantId: string, fn: Parameters<typeof withTenantTx<R>>[2]) =>
+      withTenantTx(fx.pool, { tenantId, requestId: uuidv7() }, fn);
+    const mk = (now: number) =>
+      inT(T, (tx) =>
+        issuer.issue(tx, {
+          id: uuidv7(),
+          tenantId: T,
+          orderId: order,
+          amountMinor: null,
+          expiresAt: new Date(now + DAY),
+          createdBy: uuidv7(),
+          now: new Date(now),
+        }),
+      );
+    await mk(clock.now() - 2 * DAY);
+    await mk(clock.now() - DAY);
+    const rows = await inT(T, (tx) => issuer.list(tx, T, order));
+    expect(rows.map((r) => r.createdAt.getTime())).toEqual([
+      clock.now() - DAY,
+      clock.now() - 2 * DAY,
+    ]);
+    expect(rows[0]).toMatchObject({
+      orderId: order,
+      amountMinor: null,
+      expiresAt: new Date(clock.now()),
+      createdAt: new Date(clock.now() - DAY),
+      revokedAt: null,
+    });
+    const other = "0192f8c6-0000-7000-8000-00000000000b";
+    expect(await inT(other, (tx) => issuer.list(tx, T, order))).toEqual([]);
+  });
+
+  it("revokes once, reports a second revoke, misses an unknown id, and the page then 404s", async () => {
+    const link = await issue();
+    const by = uuidv7();
+    const at = new Date(clock.now());
+    const go = (id: string) =>
+      withTenantTx(fx.pool, { tenantId: T, requestId: uuidv7() }, (tx) =>
+        issuer.revoke(tx, T, id, by, at),
+      );
+    expect(await go(link.id)).toMatchObject({ revoked: true, row: { id: link.id, revokedAt: at } });
+    expect(await go(link.id)).toMatchObject({ revoked: false, row: { revokedAt: at } });
+    expect(await go(uuidv7())).toBeUndefined();
+    const res = await mount().request(`/p/${link.code}`);
+    expect(res.status).toBe(404);
+    expect(calls.quote).toEqual([]);
+    const r = await inTenantTx(fx.migrator, T, (c) =>
+      c.query<{ revoked_by: string }>("select revoked_by from shortlinks.pay_links where id = $1", [
+        link.id,
+      ]),
+    );
+    expect(r.rows).toEqual([{ revoked_by: by }]);
   });
 });
 

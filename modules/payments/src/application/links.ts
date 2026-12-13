@@ -1,12 +1,12 @@
-import { PaymentLinkCreatedV1 } from "../events.ts";
+import { PaymentLinkCreatedV1, PaymentLinkRevokedV1 } from "../events.ts";
 import { PAY_LINK_TTL_MS } from "../port.ts";
 
 import { toCtx } from "./intents.ts";
 import { acceptsOnline } from "./online.ts";
 import { auditEntry, conflict, notFound, paymentsEvent } from "./shared.ts";
 
-import type { PaymentsDeps } from "../port.ts";
-import type { CreateLink } from "../schemas.ts";
+import type { PayLinkRow, PaymentsDeps } from "../port.ts";
+import type { CreateLink, LinkView } from "../schemas.ts";
 import type { TxHandle } from "@wise-biz/db";
 import type { CommandContext, CommandResult } from "@wise-biz/module-kit";
 
@@ -63,5 +63,48 @@ export async function createLinkCommand(
     },
     audit: [auditEntry(ctx, "payments.link.created", "payments.link", id, data)],
     events: [paymentsEvent(PaymentLinkCreatedV1, ctx, id, data)],
+  };
+}
+
+const view = (r: PayLinkRow, now: Date): LinkView => ({
+  id: r.id,
+  orderId: r.orderId,
+  amountMinor: r.amountMinor,
+  expiresAt: r.expiresAt.toISOString(),
+  createdAt: r.createdAt.toISOString(),
+  revokedAt: r.revokedAt?.toISOString() ?? null,
+  status: r.revokedAt !== null ? "revoked" : r.expiresAt <= now ? "expired" : "active",
+});
+
+/** An order's pay links, newest first, without their codes. */
+export async function listLinks(
+  tx: TxHandle,
+  tenantId: string,
+  orderId: string,
+  deps: PaymentsDeps,
+  now: Date,
+): Promise<{ items: LinkView[] }> {
+  if (deps.payLinks === undefined) return { items: [] };
+  return { items: (await deps.payLinks.list(tx, tenantId, orderId)).map((r) => view(r, now)) };
+}
+
+/** Revokes a pay link: its page stops working at once. 404 unknown; 409 already revoked. */
+export async function revokeLinkCommand(
+  tx: TxHandle,
+  c: CommandContext,
+  id: string,
+  deps: PaymentsDeps,
+): Promise<CommandResult> {
+  if (deps.payLinks === undefined) throw notFound();
+  const ctx = toCtx(c);
+  const out = await deps.payLinks.revoke(tx, ctx.tenantId, id, ctx.actor.id, ctx.now);
+  if (out === undefined) throw notFound();
+  if (!out.revoked) throw conflict("link is already revoked");
+  const data = { linkId: id, orderId: out.row.orderId };
+  return {
+    status: 200,
+    body: view(out.row, ctx.now),
+    audit: [auditEntry(ctx, "payments.link.revoked", "payments.link", id, data)],
+    events: [paymentsEvent(PaymentLinkRevokedV1, ctx, id, data)],
   };
 }

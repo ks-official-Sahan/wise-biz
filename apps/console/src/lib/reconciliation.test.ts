@@ -62,7 +62,9 @@ describe("reconciliation days (UTC)", () => {
 describe("reconciliation words and money", () => {
   it("names every issue kind in plain words", () => {
     expect(RECON_KIND_LABEL.missing_capture).toBe("Capture not settled");
-    expect(Object.values(RECON_KIND_LABEL)).toHaveLength(6);
+    expect(RECON_KIND_LABEL.unclaimed_capture).toBe("QR payment no sale claimed");
+    expect(RECON_KIND_LABEL.refund_stuck).toBe("Refund stuck at the gateway");
+    expect(Object.values(RECON_KIND_LABEL)).toHaveLength(8);
   });
 
   it("says short or over in words, and matches when balanced", () => {

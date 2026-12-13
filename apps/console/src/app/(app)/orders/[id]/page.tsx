@@ -35,7 +35,7 @@ import {
   settleKey,
   useOrder,
 } from "@/lib/orders.ts";
-import { useHeldPermissions } from "@/lib/permissions.ts";
+import { mayShow, useHeldPermissions } from "@/lib/permissions.ts";
 import { formatPrice, useVariantNames } from "@/lib/pricing.ts";
 import { useAttemptKey, useReturnFocus } from "@/lib/procurement.ts";
 import { useLocations } from "@/lib/queries.ts";
@@ -45,6 +45,7 @@ import { MessageHistory } from "../message-history.tsx";
 import s from "../orders.module.css";
 
 import { PayLinkDialog } from "./pay-link-dialog.tsx";
+import { PayLinks } from "./pay-links.tsx";
 import { PaymentDialog } from "./payment-dialog.tsx";
 
 import type { AdvanceTarget, OrderStatus } from "@/lib/orders.ts";
@@ -362,6 +363,10 @@ export default function OrderPage() {
             </table>
           </div>
         </>
+      ) : null}
+
+      {mayShow(held.data, "payments:read") ? (
+        <PayLinks t={t} order={x} canRevoke={mayShow(held.data, "payments:write")} />
       ) : null}
 
       <MessageHistory t={t} doc="order" id={x.id} docRef={x.orderRef} />

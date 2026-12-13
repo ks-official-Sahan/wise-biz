@@ -40,6 +40,19 @@ export const LinkSchema = z.object({
   expiresAt: z.string(),
 });
 
+export const LinkListQuery = z.object({ orderId: z.uuid() });
+export const LinkViewSchema = z.object({
+  id: z.string(),
+  orderId: z.string(),
+  amountMinor: z.number().int().nullable(),
+  expiresAt: z.string(),
+  createdAt: z.string(),
+  revokedAt: z.string().nullable(),
+  status: z.enum(["active", "expired", "revoked"]),
+});
+export type LinkView = z.infer<typeof LinkViewSchema>;
+export const LinkListSchema = z.object({ items: z.array(LinkViewSchema) });
+
 export const EmptyBody = z.object({}).strict();
 export const RefundBodySchema = z.object({ amountMinor: Minor, reason: z.literal("manual") });
 export type RefundBody = z.infer<typeof RefundBodySchema>;

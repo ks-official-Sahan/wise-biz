@@ -1,12 +1,14 @@
 "use client";
 
+import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
 import { Alert, Button, Dialog, Row, TextField } from "@/components/ui.tsx";
 import { api } from "@/lib/api.ts";
-import { buildPayLink, orderErrorText, owedMinor, settleKey } from "@/lib/orders.ts";
+import { buildPayLink, orderErrorText, ordersKeys, owedMinor, settleKey } from "@/lib/orders.ts";
 import { formatPrice, priceText } from "@/lib/pricing.ts";
 import { useAttemptKey } from "@/lib/procurement.ts";
+import { useTenant } from "@/lib/tenant.tsx";
 
 import s from "../orders.module.css";
 
@@ -32,6 +34,8 @@ export function PayLinkDialog({
   readonly onClose: () => void;
 }) {
   const keyFor = useAttemptKey();
+  const qc = useQueryClient();
+  const { tenant } = useTenant();
   const owed = owedMinor(order);
   const [amount, setAmount] = useState(priceText(owed, order.currency));
   const [amountError, setAmountError] = useState<string | undefined>(undefined);
@@ -58,6 +62,7 @@ export function PayLinkDialog({
           idempotencyKey: keyFor(JSON.stringify(built.body)),
         }),
       );
+      void qc.invalidateQueries({ queryKey: ordersKeys.payLinks(tenant.tenantId, order.id) });
     } catch (err) {
       settleKey(keyFor, err);
       setError(orderErrorText(err, "Could not create the pay link. Try again."));

@@ -112,6 +112,8 @@ export const ordersKeys = {
   /** Under the document's key, so invalidating the order or quote refreshes its history too. */
   messages: (t: string, doc: "order" | "quote", id: string) =>
     [t, "orders", doc, id, "messages"] as const,
+  /** Under the order's key, so invalidating the order refreshes its links too. */
+  payLinks: (t: string, id: string) => [t, "orders", "order", id, "payLinks"] as const,
 };
 
 const PAGE_SIZE = "50";
@@ -194,6 +196,33 @@ export const useMessages = (t: string, doc: "order" | "quote", id: string) =>
         `/v1/orders/${doc === "order" ? "orders" : "quotes"}/${encodeURIComponent(id)}/messages`,
         { signal },
       ),
+    staleTime: STALE.live,
+  });
+
+export type PayLinkStatus = "active" | "expired" | "revoked";
+
+/** A pay link as staff see it. The code is never sent back: it is shown once, when the link is made. */
+export interface PayLinkView {
+  readonly id: string;
+  readonly orderId: string;
+  readonly amountMinor: number | null;
+  readonly expiresAt: string;
+  readonly createdAt: string;
+  readonly revokedAt: string | null;
+  readonly status: PayLinkStatus;
+}
+
+/** An order's pay links, newest first. Needs payments:read; the page hides the section without it. */
+export const usePayLinks = (t: string, orderId: string, enabled: boolean) =>
+  useQuery({
+    queryKey: ordersKeys.payLinks(t, orderId),
+    queryFn: ({ signal }) =>
+      api<{ items: PayLinkView[] }>(
+        "GET",
+        `/v1/payments/links?${new URLSearchParams({ orderId }).toString()}`,
+        { signal },
+      ),
+    enabled,
     staleTime: STALE.live,
   });
 

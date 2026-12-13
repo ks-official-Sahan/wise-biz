@@ -101,6 +101,13 @@ export const PaymentLinkCreatedV1 = defineEvent(
   }),
 );
 
+/** Staff revoked a pay link; its public page now answers "not found". Subject: the link id. */
+export const PaymentLinkRevokedV1 = defineEvent(
+  "payments.link.revoked",
+  1,
+  z.object({ linkId: z.string(), orderId: z.string() }),
+);
+
 export const PAYMENT_EVENTS = [
   IntentCreatedV1,
   IntentSucceededV1,
@@ -114,4 +121,5 @@ export const PAYMENT_EVENTS = [
   ReconIssueOpenedV1,
   ReconIssueResolvedV1,
   PaymentLinkCreatedV1,
+  PaymentLinkRevokedV1,
 ] as const;
