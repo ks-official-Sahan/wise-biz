@@ -16,6 +16,8 @@ export default defineConfig({
   // Baselines live next to the spec: e2e/__screenshots__/<name>-<project>-<platform>.png
   snapshotPathTemplate: "{testDir}/__screenshots__/{arg}-{projectName}-{platform}{ext}",
   expect: {
+    // Four workers each boot the app and SQLite: a cold boot can pass the default 5 s, so a check waits up to 10 s.
+    timeout: 10_000,
     toHaveScreenshot: {
       animations: "disabled",
       caret: "hide",
