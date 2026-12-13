@@ -33,7 +33,7 @@ const closed: CloseResult = {
   varianceMinor: -250,
 };
 
-/** The printable characters of an ESC/POS job, one string per printed line. */
+/** The ESC/POS job as text. Control bytes stay in; the printed words are contiguous. */
 const printed = (bytes: Uint8Array): string => new TextDecoder("latin1").decode(bytes);
 
 describe("Z-report print", () => {
