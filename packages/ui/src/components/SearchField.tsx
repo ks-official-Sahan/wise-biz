@@ -1,6 +1,6 @@
 import { IconSearch, IconX } from "@tabler/icons-react-native";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { StyleSheet, TextInput, View } from "react-native";
+import { AccessibilityInfo, Platform, StyleSheet, TextInput, View } from "react-native";
 
 import { isFocusable } from "../a11y/web.ts";
 import { createStyles } from "../theme/createStyles.ts";
@@ -91,6 +91,12 @@ export function SearchField({
 
   useEffect(() => cancel, [cancel]);
 
+  const status = value.length === 0 || resultCount === undefined ? "" : resultLabel(resultCount);
+  // VoiceOver on iOS ignores live regions; Android and the web read the region below.
+  useEffect(() => {
+    if (Platform.OS === "ios" && status !== "") AccessibilityInfo.announceForAccessibility(status);
+  }, [status]);
+
   const handleChange = (text: string): void => {
     latest.current = text;
     onChangeText(text);
@@ -164,9 +170,7 @@ export function SearchField({
       )}
       {/* Always mounted so each new count is announced (WCAG 4.1.3). */}
       <View aria-live="polite" style={styles.status} testID="search-results-status">
-        {value.length === 0 || resultCount === undefined ? null : (
-          <Text variant="caption">{resultLabel(resultCount)}</Text>
-        )}
+        {status === "" ? null : <Text variant="caption">{status}</Text>}
       </View>
     </View>
   );
