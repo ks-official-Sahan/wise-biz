@@ -817,9 +817,28 @@ async function onCustomerMerged(c: Ctx, payload: unknown): Promise<void> {
   }
   const tgt = byId.get(targetId);
   if (tgt !== undefined) await syncTier(c, tgt, target?.tierId ?? null);
-  // The carried part of a point moves as money; the target's next credit converts it (it may reach a point until then).
+  // The carried part of a point moves as money; what adds up to whole points converts now (ADR 0037).
   if (source.pendingMinor > 0) {
-    await setPending(c.q, c.tenantId, targetId, (target?.pendingMinor ?? 0) + source.pendingMinor);
+    const total = (target?.pendingMinor ?? 0) + source.pendingMinor;
+    const settings = await loadSettings(c.q, c.tenantId);
+    const pv = settings?.enabled === true ? settings.pointValueMinor : 0;
+    const whole = pv > 0 ? Math.floor(total / pv) : 0;
+    if (whole > 0) {
+      const id = uuidv7();
+      const r = await postEntries(c, [
+        { ...base, id, customerId: targetId, kind: "roundup", points: whole },
+      ]);
+      const a = r.accounts[0];
+      if (a !== undefined)
+        emit(
+          c,
+          PointsAdjustedV1,
+          targetId,
+          { customerId: targetId, adjustmentId: id, points: whole, ...view(a) },
+          at,
+        );
+    }
+    await setPending(c.q, c.tenantId, targetId, total - whole * pv);
     await setPending(c.q, c.tenantId, sourceId, 0);
   }
 }

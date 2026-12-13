@@ -311,8 +311,11 @@ describe("the loyalty consumer", () => {
           mergedAt: "2026-03-01T10:00:00.000Z",
         }),
       );
+      // 40 + 70 = 110: one whole point on the target, 10 carried.
       expect(await pendingOf(t, a)).toBe(0);
-      expect(await pendingOf(t, b)).toBe(110);
+      expect(await pendingOf(t, b)).toBe(10);
+      expect(await kinds(t, b)).toEqual(["roundup:1"]);
+      expect(await snap(t, b)).toMatchObject({ balance: 1, lifetime: 0 });
       await deliver(t, sale(t, { customerId: x, keep: 99 }).event);
       await deliver(t, erased(t, x));
       expect(await pendingOf(t, x)).toBe(0);

@@ -515,6 +515,39 @@ describe("expiry sweep", () => {
     expect(await balance(t, c)).toBe(30);
   });
 
+  it("a voided change-to-points credit cancels the round-up, not the expiring points (ADR 0037)", async () => {
+    const t = await tenant({ expiryMonths: 12 });
+    const c = uuidv7();
+    await credit(t, c, 100, new Date(NOW.getTime() - 1000));
+    const sale = uuidv7();
+    const at = new Date("2026-01-01T00:00:00Z");
+    await withTenantTx(worker, { tenantId: t, requestId: "x" }, (tx) =>
+      post(tx, t, [
+        {
+          id: uuidv7(),
+          customerId: c,
+          kind: "roundup",
+          points: 30,
+          sourceType: "sale",
+          sourceId: sale,
+          occurredAt: at,
+        },
+        {
+          id: uuidv7(),
+          customerId: c,
+          kind: "reverse_roundup",
+          points: -30,
+          sourceType: "void",
+          sourceId: uuidv7(),
+          occurredAt: at,
+        },
+      ]),
+    );
+    await sweep();
+    // Counted as spending, the void would have used 30 of the lapsed points and left 30 that never expire.
+    expect(await balance(t, c)).toBe(0);
+  });
+
   it("points that expired but are not swept yet cannot be spent online", async () => {
     const t = await tenant({ expiryMonths: 12 });
     const c = uuidv7();

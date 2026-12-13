@@ -5946,6 +5946,9 @@
           "cashRoundingMinor": {
             "type": "integer"
           },
+          "changeToPointsMinor": {
+            "type": "integer"
+          },
           "completedAt": {
             "type": "string"
           },
@@ -6225,6 +6228,7 @@
           "totalMinor",
           "cashRoundingMinor",
           "payableMinor",
+          "changeToPointsMinor",
           "businessDate",
           "flags",
           "completedAt"
