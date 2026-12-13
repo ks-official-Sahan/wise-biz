@@ -206,7 +206,7 @@ Started 2026-11-08 at the owner's instruction, before the P1-16 gate passed (the
 - [ ] (P1-11) Returns refund cash only (card refund through the adapter, reprint of past receipts, Z-report print via `encodeTextReport`, return without receipt) — owner: P1-12/P1-14
 - [ ] (P1-10) Cash rounding from the price list also rounds the card amount (contract wants tenders = payable): round only cash tenders, or document per tenant — owner: P1-11
 - [ ] (P1-10) Real printer/card-reader settings per terminal (replace the EXPO_PUBLIC_MOCK_PAYMENTS flag), store name/address/tax ids from the branding dataset, prebuild receipt bytes during tender (encode is under 5 ms, so low priority), shift close and float UI — owner: P1-11/P1-13c
-- [ ] (P1-10) Receipt page: tenant name, product names, change and local time zone are not in `sales.sale.completed` (add to the event or a receipt-facts projection); no rate limit on `/r/*` (kernel limiter is fail-closed; add an edge rule in P1-15); a 50-bit code collision would fail the consumer for that sale (retry then dead letter) — owner: P1-14/P1-15
+- [ ] (P1-10) Receipt page: tenant name, product names, change and local time zone are not in `sales.sale.completed` (add to the event or a receipt-facts projection); no rate limit on `/r/*` (kernel limiter is fail-closed; add an edge rule in P1-15); a 50-bit code collision would fail the consumer for that sale (retry then dead letter) — owner: P1-14/P1-15 NOTE 2026-12-13: the `/r/*` edge rule exists (nginx `limit_req zone=api burst=40`, both configs); receipt facts and the code collision remain.
 - [ ] (env) `pnpm db:rls-check` fails locally with password authentication for wb_migrator (dev DB credentials); run it in CI — owner: P1-15
 - [ ] (P1-09) Supervisor override has no verifier: add `POST /v1/devices/override-verify` (and permissions in the pin-login reply) plus the offline policy-snapshot verifier; the sheet answers "not available" until then — owner: P1-10
 - [ ] (P1-09) Camera scan sheet (expo-camera vs VisionCamera), native HID wedge via a focused input, focus return to search after a scan/sheet, dev metrics overlay, per-terminal quick-key layout and category tabs (synced layout dataset), customer attach (F4), line/sale notes UI, keyboard map (F9 pay) and command palette — owner: P1-10/P1-12
@@ -250,6 +250,7 @@ Started 2026-11-08 at the owner's instruction, before the P1-16 gate passed (the
 - [x] (P0-08b) Upstream gaps found in Sahan packages (auth-kit IDs, Upstash limiter, Next peers, WebAuthn UV, email-kit generic SMTP) — see `docs/research/sahan-packages.md` #15–20 — owner: P0-11
 - [x] (customers) `normalizePhone` stripped the trunk 0 after the tenant's own code on every call, so `+9400000000` changed on a second pass and the lookup hash could miss — done 2026-12-13 (6a13937): strip only when the 0 makes the number too long and it fits without it. Found by the property test in full check 24
 - [x] (checks) Full check 2026-12-13: check23 179/180 (stale `openapi.json` after the export summary changed, regenerated 43dcedb); check24 179/180 (the phone bug above)
+- [x] (2026-12-13) nginx sent `/p/:code` pay links to the console (404 behind nginx). Both configs now proxy `^/p/` to the API, uncached, `limit_req zone=api burst=20`; `nginx -t` passes on both (0ef9079).
 
 ## Decisions taken during build
 
