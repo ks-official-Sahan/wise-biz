@@ -58,6 +58,17 @@ describe("email verification", () => {
     expect(h.mailer.sent.length).toBeGreaterThan(before);
   });
 
+  it("a wrong password on an unverified account looks the same as a missing account (no enumeration)", async () => {
+    const before = h.mailer.sent.length;
+    const unverified = await signIn(h, "newbie@example.com", "wrong-password-123");
+    const missing = await signIn(h, "nobody-here@example.com", "wrong-password-123");
+    expect(unverified.res.status).toBe(401);
+    expect(missing.res.status).toBe(401);
+    expect(await json(unverified.res)).toEqual(await json(missing.res));
+    // No verification mail either: only the right password triggers a re-send.
+    expect(h.mailer.sent.length).toBe(before);
+  });
+
   it("the link verifies the account, and sign-in then succeeds with a cookie", async () => {
     const mail = h.mailer.sent.filter((m) => m.to === "newbie@example.com").pop();
     if (!mail) throw new Error("no verification mail");
