@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 
 import { PayOnline } from "@sf/components/pay-online.tsx";
+import { PaymentCheck } from "@sf/components/payment-check.tsx";
 import { SignOut } from "@sf/components/sign-out.tsx";
 import { displayPrice } from "@sf/lib/seo.ts";
 import { getOrder } from "@sf/lib/shopper.ts";
@@ -113,6 +114,7 @@ export default async function OrderPage({ params }: { readonly params: Promise<{
             {displayPrice(paid ? order.paidMinor : dueMinor, order.currency)}
           </dd>
         </dl>
+        {!cancelled && !paid && <PaymentCheck orderId={order.id} />}
         {order.payOnline && <PayOnline orderId={order.id} />}
       </section>
 

@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react";
 
+import { paymentMarkerKey } from "@sf/lib/payment-check.ts";
+
 const BUSY = "Too many tries. Wait a minute, then try again.";
 const FALLBACK = "We couldn't open the payment page. Try again, or pay at pickup.";
 
@@ -33,7 +35,12 @@ export function PayOnline({ orderId }: { readonly orderId: string }) {
         detail?: unknown;
       };
       if (res.ok && typeof body.redirectUrl === "string") {
-        // Stay busy: the page is leaving.
+        // Stay busy: the page is leaving. The marker lets the order page recheck while the webhook lands.
+        try {
+          window.sessionStorage.setItem(paymentMarkerKey(orderId), String(Date.now()));
+        } catch {
+          // Storage off (private mode): the page still shows the paid state on a manual refresh.
+        }
         window.location.assign(body.redirectUrl);
         return;
       }
