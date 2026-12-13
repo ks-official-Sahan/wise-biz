@@ -141,11 +141,13 @@ const LOCATION_SET: Readonly<Record<string, string>> = {
 };
 
 const INVITE_COLS = `id, email, role_ids, branch_ids, invited_by, expires_at, created_at, accepted_at, revoked_at`;
+// Roles come from a per-row subquery, so a page reads roles for its own rows only (LIMIT stops the walk first).
 const MEMBER_SELECT = `select m.id, m.user_id, m.status, m.branch_ids, m.created_at,
-              coalesce(array_agg(r.name order by r.name) filter (where r.name is not null), '{}') as roles
-       from tenancy.memberships m
-       left join tenancy.membership_roles mr on mr.tenant_id = m.tenant_id and mr.membership_id = m.id
-       left join tenancy.roles r on r.tenant_id = mr.tenant_id and r.id = mr.role_id`;
+              coalesce((select array_agg(r.name order by r.name)
+                        from tenancy.membership_roles mr
+                        join tenancy.roles r on r.tenant_id = mr.tenant_id and r.id = mr.role_id
+                        where mr.tenant_id = m.tenant_id and mr.membership_id = m.id), '{}') as roles
+       from tenancy.memberships m`;
 
 const toInvite = (r: InviteDbRow): InviteRow => ({
   inviteId: r.id,
@@ -492,12 +494,11 @@ export const drizzleTenancyRepository: TenancyRepository = {
   },
 
   async listMembers(tx, tenantId, limit, after) {
-    // ONE query, no N+1: roles aggregated per membership. Index: memberships_pkey (tenant_id, id) walked backwards
+    // ONE query, no N+1: roles aggregated per membership on the page only. Index: memberships_pkey (tenant_id, id) walked backwards
     // (UUIDv7 ids are time-ordered, so id order is creation order), membership_roles_pkey, roles_pkey.
     const res = await tx.query<MemberDbRow>(
       `${MEMBER_SELECT}
        where m.tenant_id = $1 and ($2::uuid is null or m.id < $2::uuid)
-       group by m.tenant_id, m.id
        order by m.id desc
        limit $3`,
       [tenantId, after ?? null, limit],
@@ -509,8 +510,7 @@ export const drizzleTenancyRepository: TenancyRepository = {
     // ONE query. Index: memberships_pkey, membership_roles_pkey, roles_pkey.
     const res = await tx.query<MemberDbRow>(
       `${MEMBER_SELECT}
-       where m.tenant_id = $1 and m.id = $2
-       group by m.tenant_id, m.id`,
+       where m.tenant_id = $1 and m.id = $2`,
       [tenantId, membershipId],
     );
     const row = res.rows[0];

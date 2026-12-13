@@ -155,6 +155,26 @@ describe(`query plans (${String(TENANTS)} tenants)`, () => {
     expect(nodes.some((n) => n["Node Type"] === "Seq Scan")).toBe(false);
   });
 
+  it("listMembers: LIMIT sits right on the memberships index walk, roles read per page row", async () => {
+    const seen: Captured[] = [];
+    const tenantId = MINE[0] ?? "";
+    const run = <T>(fn: (tx: TxHandle) => Promise<T>) =>
+      withTenantTx(pool, { tenantId, userId: ME, requestId: "x" }, fn);
+    const rows = await run((tx) => repo.listMembers(recording(tx, seen), tenantId, 50));
+    expect(rows.map((r) => r.roles)).toEqual([["owner"]]);
+    const nodes = await explain(run, only(seen));
+    console.info(`listMembers: ${used(nodes).join(", ")}`);
+    // No aggregate or sort between LIMIT and the scan, so a page never reads every member's roles.
+    expect(nodes[0]?.["Node Type"]).toBe("Limit");
+    expect(nodes[1]?.["Index Name"]).toBe("memberships_pkey");
+    expect(
+      used(nodes).some(
+        (i) => i === "membership_roles_pkey" || i === "membership_roles_tenant_role_idx",
+      ),
+    ).toBe(true);
+    expect(nodes.some((n) => n["Node Type"] === "Seq Scan")).toBe(false);
+  });
+
   it("loadPolicyRows: role_permissions_tenant_role_idx / roles_pkey", async () => {
     const seen: Captured[] = [];
     const tenantId = MINE[2] ?? "";
