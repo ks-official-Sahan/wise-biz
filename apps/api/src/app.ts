@@ -3,7 +3,7 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 import { uuidv7 } from "@wise-biz/ids";
 import { deviceAuth } from "@wise-biz/module-devices";
 import { CLIENT_IP_HEADER } from "@wise-biz/module-identity";
-import { setPolicy } from "@wise-biz/module-kit";
+import { permits, setPolicy } from "@wise-biz/module-kit";
 import { createCatalog, matrixFromRows } from "@wise-biz/policy";
 
 import { isDevLike } from "./env-mode.ts";
@@ -376,7 +376,8 @@ export function createApp(opts: CreateAppOptions): OpenAPIHono<AppEnv> {
       limited,
     ),
   );
-  // Sending invites (exact path, so accept and revoke are not counted here): per admin and per business.
+  // Sending invites (exact path, so accept and revoke are not counted here): per admin and per business. Only callers
+  // who may invite are counted, so members without the permission (404 at the route) cannot use up the business bucket.
   app.use(
     "/v1/tenancy/invites",
     rateLimit(
@@ -386,7 +387,7 @@ export function createApp(opts: CreateAppOptions): OpenAPIHono<AppEnv> {
           ...LIMITS.invitePerUser,
           subject: (c) => {
             const auth = c.get("auth");
-            return auth.kind === "user" ? auth.userId : null;
+            return auth.kind === "user" && permits(c, "tenancy:manage") ? auth.userId : null;
           },
         },
         {
@@ -394,7 +395,7 @@ export function createApp(opts: CreateAppOptions): OpenAPIHono<AppEnv> {
           ...LIMITS.invitePerTenant,
           subject: (c) => {
             const auth = c.get("auth");
-            return auth.kind === "user" ? auth.tenantId : null;
+            return auth.kind === "user" && permits(c, "tenancy:manage") ? auth.tenantId : null;
           },
         },
       ],

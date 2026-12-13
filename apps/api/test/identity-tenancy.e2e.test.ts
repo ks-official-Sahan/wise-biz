@@ -1216,6 +1216,29 @@ describe("invite rate limit (Redis, per admin and per business)", () => {
     });
     expect(accept.status).not.toBe(429);
   });
+
+  it("a member who may not invite gets 404 every time and never uses up the cap", async () => {
+    const owner = await enroll(stack, "Owner Ada");
+    await createBusiness(stack, owner.cookie, "Quiet Co");
+    const roles = await roleIdsOf(stack, owner.cookie);
+    const roleIds = [must(roles.cashier, "cashier role")];
+    const email = newEmail();
+    const invited = await createInvite(stack, owner.cookie, { email, roleIds });
+    const cashier = await enrollAs(stack, "Cashier Cal", email);
+    expect(
+      (await acceptInvite(stack, cashier.cookie, await deliverInvite(stack, invited.inviteId)))
+        .status,
+    ).toBe(200);
+    // One past the per-admin cap, still 404 (never 429): a caller without the permission is not counted, and the
+    // per-business bucket uses the same check, so these refusals cannot block the owner's invites either.
+    for (let i = 0; i <= LIMITS.invitePerUser.limit; i++) {
+      const { reply } = await createInvite(stack, cashier.cookie, { email: newEmail(), roleIds });
+      expect(reply.status).toBe(404);
+    }
+    expect(
+      (await createInvite(stack, owner.cookie, { email: newEmail(), roleIds })).reply.status,
+    ).toBe(201);
+  });
 });
 
 describe("Redis outage fails closed for sign-in only", () => {
