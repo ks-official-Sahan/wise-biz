@@ -11,3 +11,5 @@ docs/deps-graph.svg
 # graft's local graph cache — regenerable, not committed (run `graft build`).
 graft/
 graphify-out/
+
+.impeccable/
