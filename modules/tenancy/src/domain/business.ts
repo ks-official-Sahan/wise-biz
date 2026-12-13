@@ -75,6 +75,7 @@ export const DEFAULT_ROLE_GRANTS: Readonly<Record<SystemRole, readonly Permissio
     "payments:read",
     "payments:write",
     "payments:refund",
+    "audit:read",
   ],
   supervisor: [
     "tenancy:read",
@@ -163,6 +164,7 @@ export const DEFAULT_ROLE_GRANTS: Readonly<Record<SystemRole, readonly Permissio
     "loyalty:read",
     "orders:read",
     "payments:read",
+    "audit:read",
   ],
 };
 
