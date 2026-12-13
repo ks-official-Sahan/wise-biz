@@ -160,7 +160,7 @@ Started 2026-11-08 at the owner's instruction, before the P1-16 gate passed (the
 - [ ] (P0-10b) Notification bell and nav badges API are placeholders — owner: P1-15
 - [ ] (P0-10a) Members and audit actors carry user ids only; add an identity contract (`displayNamesByIds`, one batched query) so the console shows names and member search (`q`) can work without cross-module reads — owner: P0-10b / P1-15
 - [ ] (P0-10a) Default grants: give manager/accountant `audit:read` and owner-only `audit:export` explicitly once DEFAULT_ROLE_GRANTS spans modules — owner: P1-15
-- [ ] (P0-10a) Audit CSV export is built in memory and capped at 10k rows; stream it (cursor + chunked response) for larger ranges — owner: P1-14
+- [x] (P0-10a) Audit CSV export is built in memory and capped at 10k rows; stream it (cursor + chunked response) for larger ranges — owner: P1-14. Done 2026-12-13: streamed in 1,000-row keyset pages up to 1,000,000 rows; also fixed list ORDER BY binding the text id alias
 - [ ] (P0-10a) Onboarding draft saves are audited (rule 5); the console must save on step change, not per keystroke — owner: P0-10b
 - [ ] (P0-09b) RN Modal on react-native-web does not inert siblings; focus trap covers keyboard, screen-reader virtual cursor can still leave — owner: P1-08
 - [ ] (P0-09a) `toDtcg` returns `{ tokens, resolver }`; emit separate token set files plus a top-level 2025.10 resolver document when theming publishing lands — owner: P1 theming module
