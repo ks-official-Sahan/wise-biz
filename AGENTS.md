@@ -44,7 +44,7 @@ Read linked docs only when the task touches that area.
 10. **Secrets are parameters**, compared in constant time, never logged.
 11. **Docs:** use Context7 for library APIs before writing code against them.
 12. **Performance:** use performance optimization, best practices, latency critical system with realtime updates, use best data structures and algorithms
-13. **Token Efficiency:** use caveman and ponytail skills and graft and graphify with main conversation and subagents.
+13. **Token Efficiency:** use caveman (and caveman shrink) and ponytail skills and graft and graphify with main conversation and subagents.
 
 ## Commands
 

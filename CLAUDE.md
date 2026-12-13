@@ -8,6 +8,10 @@ Claude-specific notes. Everything shared with other agents lives in `AGENTS.md`.
 
 - Always think critically.
 - Answers terse. Code and docs complete.
+- Answer concisely.
+- Use caveman shrink.
+- Start a new session for each step. (use handoff if needed.)
+- Use advisor as Fable.
 - Plan before multi-file changes: list files, the contract touched, the test that proves it.
 - Prefer the smallest design that meets `SYSTEM.md` targets. Kill speculative abstraction (ponytail rule). Keep the extraction seams (contracts, events, ports) because they are planned, not speculative.
 - Look up library APIs with Context7 (`resolve-library-id` → `query-docs`) before coding against them. Expo, Electron, Hono, Drizzle, Next.js, Kafka clients change fast.
