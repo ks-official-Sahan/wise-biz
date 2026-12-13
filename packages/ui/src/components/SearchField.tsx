@@ -9,6 +9,7 @@ import { useTheme } from "../theme/ThemeProvider.tsx";
 
 import { Icon } from "./Icon.tsx";
 import { IconButton } from "./IconButton.tsx";
+import { Text } from "./Text.tsx";
 
 import type { TextInputProps } from "react-native";
 
@@ -23,9 +24,14 @@ export interface SearchFieldProps {
   readonly debounceMs?: number | undefined;
   readonly placeholder?: string;
   readonly testID?: string;
+  /** Results for the current text, announced politely to screen readers. Undefined announces nothing. */
+  readonly resultCount?: number | undefined;
 }
 
 const DEFAULT_DEBOUNCE_MS = 150;
+
+const resultLabel = (n: number): string =>
+  n === 0 ? "No results" : `${String(n)} result${n === 1 ? "" : "s"}`;
 
 const useSearchStyles = createStyles((t) => ({
   root: {
@@ -38,6 +44,8 @@ const useSearchStyles = createStyles((t) => ({
     paddingLeft: t.space[4],
     paddingRight: t.space[1],
   },
+  // Off screen but still read: a 1 px clipped box (opacity or display none would hide it from screen readers too).
+  status: { position: "absolute", width: 1, height: 1, overflow: "hidden" },
   input: {
     flex: 1,
     fontFamily: t.fontFamily.body,
@@ -58,6 +66,7 @@ export function SearchField({
   debounceMs = DEFAULT_DEBOUNCE_MS,
   placeholder,
   testID,
+  resultCount,
 }: SearchFieldProps) {
   const theme = useTheme();
   const styles = useSearchStyles();
@@ -153,6 +162,12 @@ export function SearchField({
           variant="ghost"
         />
       )}
+      {/* Always mounted so each new count is announced (WCAG 4.1.3). */}
+      <View aria-live="polite" style={styles.status} testID="search-results-status">
+        {value.length === 0 || resultCount === undefined ? null : (
+          <Text variant="caption">{resultLabel(resultCount)}</Text>
+        )}
+      </View>
     </View>
   );
 }

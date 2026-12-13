@@ -142,7 +142,7 @@ Started 2026-11-08 at the owner's instruction, before the P1-16 gate passed (the
 - [ ] (P0-09a) Contrast pairs cover semantic tokens only; add component-state pairs (chip selected/unselected, keypad, button pressed and disabled) — owner: P0-12 gate
 - [ ] (P0-09a) Property test does not generate overrides or tenant/branch layering; extend and assert suggestions pass — owner: P0-12 gate
 - [ ] (P0-09b) Roving tabindex for radio chip groups (Tabs done); add a ChipGroup primitive — owner: P1-09
-- [ ] (P0-09b) Announce loading (Skeleton container aria-busy + status text) and SearchField result counts via a polite live region — owner: P1-09
+- [x] (P0-09b) Announce loading (Skeleton container aria-busy + status text) and SearchField result counts via a polite live region — owner: P1-09 DONE 2026-12-13: `SearchField` takes `resultCount` and reads it out in an always-mounted polite region (test `packages/ui/src/components/SearchField.test.tsx`); the till passes its result list length. The console `SkeletonRows` already had `role="status" aria-busy`; the till uses no Skeleton. iOS needs `announceForAccessibility` for live regions (not wired).
 - [ ] (P0-09b) Move reduce-motion listener from each component into ThemeProvider; Button surfaces onPress rejections; SearchField stale debounce; usePressFeedback mid-press flip — owner: P1-08
 - [ ] (P0-09b) Theme switch: warm 44 ms, cold 145 ms in jsdom (first StyleSheet creation per theme); precompile/prewarm styles at store switch — owner: P1-08
 - [ ] (P0-09b) Font pipeline for POS native (expo-font Geist assets bundled); web uses system fallback stacks until loaded — owner: P1-08

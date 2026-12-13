@@ -86,6 +86,7 @@ function Header(p: SellViewProps) {
           onChangeText={p.onQuery}
           onSearch={p.onSearch}
           debounceMs={120}
+          resultCount={p.quickItems.length}
           testID="sell-search"
         />
       </View>

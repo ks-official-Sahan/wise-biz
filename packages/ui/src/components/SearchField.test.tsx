@@ -84,6 +84,41 @@ describe("SearchField", () => {
     expect(document.activeElement).toBe(input);
   });
 
+  it("announces the result count in a polite live region, and nothing for an empty query", () => {
+    const { rerender } = renderWithTheme(
+      <SearchField
+        label="Search products"
+        value=""
+        onChangeText={() => undefined}
+        onSearch={() => undefined}
+        resultCount={8}
+      />,
+    );
+    const region = screen.getByTestId("search-results-status");
+    expect(region.getAttribute("aria-live")).toBe("polite");
+    expect(region.textContent).toBe("");
+    rerender(
+      <SearchField
+        label="Search products"
+        value="milk"
+        onChangeText={() => undefined}
+        onSearch={() => undefined}
+        resultCount={1}
+      />,
+    );
+    expect(region.textContent).toBe("1 result");
+    rerender(
+      <SearchField
+        label="Search products"
+        value="milks"
+        onChangeText={() => undefined}
+        onSearch={() => undefined}
+        resultCount={0}
+      />,
+    );
+    expect(region.textContent).toBe("No results");
+  });
+
   it("clears its timer on unmount", () => {
     const onSearch = vi.fn();
     const { unmount } = renderWithTheme(<Uncontrolled onSearch={onSearch} />);
