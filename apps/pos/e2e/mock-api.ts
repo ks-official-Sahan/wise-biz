@@ -135,15 +135,39 @@ const SNAPSHOTS: Record<string, { cursor: string; rows: unknown[] }> = {
   },
 };
 
+// Loyalty on in USD at 1 cent a point: only tests that ask for it, so other cash sales never see the keep-change offer.
+const LOYALTY = {
+  cursor: "l1",
+  rows: [
+    {
+      entity: "settings",
+      id: "settings",
+      version: 1,
+      payload: {
+        enabled: true,
+        currency: "USD",
+        pointValueMinor: 1,
+        offlineCapBps: 0,
+        offlineCapMaxMinor: null,
+        pendingTtlMinutes: 10,
+      },
+    },
+  ],
+};
+
 const ndjson = (s: { cursor: string; rows: unknown[] }) =>
   gzipSync(
     [JSON.stringify({ cursor: s.cursor }), ...s.rows.map((r) => JSON.stringify(r))].join("\n"),
   );
 
-export async function mockApi(page: Routable): Promise<void> {
+export async function mockApi(
+  page: Routable,
+  o: { loyalty?: boolean | undefined } = {},
+): Promise<void> {
+  const snaps = o.loyalty === true ? { ...SNAPSHOTS, loyalty: LOYALTY } : SNAPSHOTS;
   await page.route(`${SNAP}/**`, (route: Route) => {
     const dataset = new URL(route.request().url()).pathname.split("/").pop() ?? "";
-    const snap = SNAPSHOTS[dataset];
+    const snap = snaps[dataset];
     return snap === undefined
       ? route.fulfill({ status: 404, headers: CORS })
       : route.fulfill({
@@ -188,7 +212,7 @@ export async function mockApi(page: Routable): Promise<void> {
         return json(200, {});
       case "/v1/sync/bootstrap": {
         const dataset = url.searchParams.get("dataset") ?? "";
-        const snap = SNAPSHOTS[dataset];
+        const snap = snaps[dataset];
         return json(200, {
           cursor: snap?.cursor ?? null,
           url: snap === undefined ? null : `${SNAP}/${dataset}`,
@@ -206,9 +230,9 @@ export async function mockApi(page: Routable): Promise<void> {
 
 export async function signIn(
   page: Page,
-  o: { routes?: Routable; goto?: boolean } = {},
+  o: { routes?: Routable; goto?: boolean; loyalty?: boolean } = {},
 ): Promise<void> {
-  await mockApi(o.routes ?? page);
+  await mockApi(o.routes ?? page, { loyalty: o.loyalty });
   if (o.goto !== false) await page.goto("/");
   await page.getByLabel("Setup code").fill("ABCD-1234");
   await page.getByTestId("enroll-submit").click();
@@ -221,18 +245,18 @@ export async function signIn(
   await expect(page.getByTestId("sell-waiting")).toBeHidden({ timeout: 15_000 });
 }
 
-/** Types a code the way a keyboard-wedge scanner does: all keys a few milliseconds apart, then Enter. */
+/**
+ * Types a code the way a keyboard-wedge scanner arrives: all keys back to back, then Enter. Keys are sent in one
+ * task: timers between them fire late while the page applies the sign-in snapshots, the gaps pass the wedge's 30 ms
+ * and the code is lost. A real scanner's keys queue up and are handled back to back.
+ */
 export async function scan(page: Page, code: string): Promise<void> {
-  await page.evaluate(async (c) => {
-    const fire = (key: string) => {
+  await page.evaluate((c) => {
+    const fire = (key: string) =>
       document.dispatchEvent(
         new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
       );
-    };
-    for (const ch of c) {
-      fire(ch);
-      await new Promise((r) => setTimeout(r, 4));
-    }
+    for (const ch of c) fire(ch);
     fire("Enter");
   }, code);
 }

@@ -60,6 +60,41 @@ test("search by name adds the item", async ({ page }) => {
   await expect(page.getByText("$8.80").first()).toBeVisible();
 });
 
+test("change kept as points: joins the customer by mobile and sends the kept amount", async ({
+  page,
+}) => {
+  const pushed: string[] = [];
+  page.on("request", (r) => {
+    if (r.url().endsWith("/v1/sync/commands")) pushed.push(r.postData() ?? "");
+  });
+  await signIn(page, { loyalty: true });
+  await scan(page, TEA);
+  await scan(page, RICE);
+  await page.getByTestId("sell-pay").click();
+  await expect(page.getByTestId("tender-due")).toContainText("14.30");
+  await page.getByTestId("tender-suggest-1").click(); // 15.00 on 14.30: 0.70 change
+  await expect(page.getByTestId("tender-keep-change")).toContainText("Change 0.70");
+  await page.getByRole("radio", { name: "All 0.70" }).click();
+  // A fictional number: not a real customer.
+  await page.getByTestId("tender-keep-phone").fill("+15555550100");
+  await page.getByTestId("tender-keep-confirm").click();
+  await expect(page.getByTestId("tender-kept")).toContainText("0.70 kept as points");
+  await expect(page.getByText("Paid in full")).toBeVisible();
+  await expect
+    .poll(() => pushed.some((b) => b.includes('"changeToPointsMinor":70')), { timeout: 15_000 })
+    .toBe(true);
+  expect(pushed.some((b) => b.includes("create_customer"))).toBe(true);
+  await page.getByTestId("tender-new-sale").click();
+
+  // No thanks: the sale completes with all the change given.
+  await scan(page, TEA);
+  await page.getByTestId("sell-pay").click();
+  await page.getByTestId("tender-suggest-1").click();
+  await page.getByTestId("tender-keep-skip").click();
+  await expect(page.getByTestId("tender-change")).toBeVisible();
+  await expect(page.getByTestId("tender-kept")).toBeHidden();
+});
+
 test("cash sale: exact amount, change screen, receipt printed, new sale", async ({ page }) => {
   await signIn(page);
   await scan(page, TEA);
