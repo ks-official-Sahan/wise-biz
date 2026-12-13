@@ -98,7 +98,7 @@ function where(
   return { sql: parts.join(" and "), params };
 }
 
-/** ONE query, newest first, `limit` rows. */
+/** ONE query, newest first, `limit` rows. ORDER BY is table-qualified: bare `id` would bind the text alias. */
 export async function listAuditEntries(
   tx: TxHandle,
   filter: AuditFilter,
@@ -109,11 +109,26 @@ export async function listAuditEntries(
   const res = await tx.query<DbRow>(
     `select ${LIST_COLS} from audit.audit_log
      where ${w.sql}
-     order by at desc, id desc
+     order by audit_log.at desc, audit_log.id desc
      limit $${String(w.params.length + 1)}`,
     [...w.params, limit],
   );
   return res.rows.map(toListRow);
+}
+
+/** How many entries match, counting at most `cap` (the export records it before streaming). */
+export async function countAuditEntries(
+  tx: TxHandle,
+  filter: AuditFilter,
+  cap: number,
+): Promise<number> {
+  const w = where(filter, undefined);
+  const res = await tx.query<{ n: string }>(
+    `select count(*) as n from (select 1 from audit.audit_log where ${w.sql}
+     limit $${String(w.params.length + 1)}) x`,
+    [...w.params, cap],
+  );
+  return Number(res.rows[0]?.n ?? 0);
 }
 
 /** ONE query by public id (no index of its own; bounded by the time embedded in the UUIDv7, see below). */

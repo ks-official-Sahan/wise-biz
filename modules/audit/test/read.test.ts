@@ -225,6 +225,33 @@ describe("GET /v1/audit/export", () => {
   });
 });
 
+describe("GET /v1/audit/export (large)", () => {
+  it("streams every row past the old 10,000 cap, newest first, and records the count", async () => {
+    const t = uuidv7();
+    const N = 10_005;
+    for (let i = 0; i < N; i += 1_000)
+      await seed(
+        t,
+        Array.from({ length: Math.min(1_000, N - i) }, (_, k) => ({
+          actorId: `u${String(i + k)}`,
+          action: "bulk.created",
+        })),
+      );
+    const res = await appAs(t, ["exporter"]).request("/v1/audit/export?action=bulk.created");
+    expect(res.status).toBe(200);
+    const lines = (await res.text()).split("\r\n").filter((l) => l !== "");
+    expect(lines.length).toBe(N + 1);
+    expect(new Set(lines.slice(1)).size).toBe(N);
+    const after = await withTenantTx(db.admin, { tenantId: t, requestId: "check" }, (tx) =>
+      tx.query<{ after: { rows: number } }>(
+        "select after from audit.audit_log where action = 'audit.export.requested' and tenant_id = $1",
+        [t],
+      ),
+    );
+    expect(after.rows[0]?.after.rows).toBe(N);
+  }, 60_000);
+});
+
 describe("helpers", () => {
   it("csvCell quotes, doubles quotes and neutralises formulas", () => {
     expect(csvCell('a "b"')).toBe('"a ""b"""');

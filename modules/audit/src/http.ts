@@ -5,7 +5,7 @@ import { DomainError } from "@wise-biz/errors";
 import { asRouteResponse, authorize, requireTenant, requireUser } from "@wise-biz/module-kit";
 
 import { csvLine } from "./csv.ts";
-import { findAuditEntry, listAuditEntries } from "./read.ts";
+import { countAuditEntries, findAuditEntry, listAuditEntries } from "./read.ts";
 
 import type { AuditCursor, AuditFilter, AuditListRow } from "./read.ts";
 import type { OpenAPIHono } from "@hono/zod-openapi";
@@ -14,8 +14,20 @@ import type { Context, MiddlewareHandler } from "hono";
 
 const MAX_PAGE = 100;
 const DEFAULT_PAGE = 50;
-/** Export cap: the response is built in memory. Larger ranges are split by date in the console. */
-export const MAX_EXPORT_ROWS = 10_000;
+/** Export cap: rows stream page by page, so this bounds the download, not memory. */
+export const MAX_EXPORT_ROWS = 1_000_000;
+/** Rows per page while streaming the export; each page is one short tenant transaction. */
+const EXPORT_PAGE = 1_000;
+const EXPORT_HEADER = [
+  "id",
+  "at",
+  "actor_type",
+  "actor_id",
+  "action",
+  "entity",
+  "entity_id",
+  "request_id",
+];
 
 export const AuditExportRequestedV1 = defineEvent(
   "audit.export.requested",
@@ -188,10 +200,17 @@ export function mountAuditRoutes(app: OpenAPIHono<AppEnv>, deps: ModuleDeps): vo
     const filter = Object.fromEntries(
       Object.entries(q).filter((e): e is [string, string] => typeof e[1] === "string"),
     );
-    // One transaction: the export's own audit row and outbox event commit with the read, so a download that happened
-    // is always on record (and a failed read leaves no false record).
-    const rows = await withTenantTx(deps.pool, tenant, async (tx) => {
-      const found = await listAuditEntries(tx, toFilter(q), MAX_EXPORT_ROWS);
+    // One transaction: the export's own audit row and outbox event commit with the count, so every download is on
+    // record before a row leaves. The rows then stream page by page up to that transaction's database time
+    // (exclusive), so later writes, the export's own row included, never shift the file.
+    const { rows, exportFilter } = await withTenantTx(deps.pool, tenant, async (tx) => {
+      const now = (await tx.query<{ now: Date }>("select now() as now")).rows[0]?.now ?? new Date();
+      const asked = toFilter(q);
+      const exportFilter = {
+        ...asked,
+        to: asked.to === undefined || asked.to > now ? now : asked.to,
+      };
+      const found = await countAuditEntries(tx, exportFilter, MAX_EXPORT_ROWS);
       const requestId = c.get("requestId");
       await appendAudit(tx, [
         {
@@ -199,7 +218,7 @@ export function mountAuditRoutes(app: OpenAPIHono<AppEnv>, deps: ModuleDeps): vo
           actorId: userId,
           action: "audit.export.requested",
           entity: "audit.log",
-          after: { rows: found.length, filter },
+          after: { rows: found, filter },
           requestId,
         },
       ]);
@@ -221,34 +240,52 @@ export function mountAuditRoutes(app: OpenAPIHono<AppEnv>, deps: ModuleDeps): vo
             time: new Date(deps.clock.now()).toISOString(),
             correlationId: requestId,
             actor: { type: "user", id: userId },
-            data: { tenantId: tenant.tenantId, rows: found.length, filter },
+            data: { tenantId: tenant.tenantId, rows: found, filter },
           }),
         },
       ]);
-      return found;
+      return { rows: found, exportFilter };
     });
-    let body = csvLine([
-      "id",
-      "at",
-      "actor_type",
-      "actor_id",
-      "action",
-      "entity",
-      "entity_id",
-      "request_id",
-    ]);
-    for (const r of rows) {
-      body += csvLine([
-        r.publicId,
-        r.at,
-        r.actorType,
-        r.actorId,
-        r.action,
-        r.entity,
-        r.entityId,
-        r.requestId,
-      ]);
-    }
+    const encoder = new TextEncoder();
+    let sent = 0;
+    let cursor: AuditCursor | undefined;
+    let headerSent = false;
+    // A failed page errors the stream, so the client sees a broken download, never a silently short file.
+    const body = new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        if (!headerSent) {
+          headerSent = true;
+          controller.enqueue(encoder.encode(csvLine(EXPORT_HEADER)));
+          return;
+        }
+        const want = Math.min(EXPORT_PAGE, rows - sent);
+        const page =
+          want <= 0
+            ? []
+            : await withTenantTx(deps.pool, tenant, (tx) =>
+                listAuditEntries(tx, exportFilter, want, cursor),
+              );
+        if (page.length === 0) {
+          controller.close();
+          return;
+        }
+        sent += page.length;
+        cursor = page[page.length - 1]?.cursor;
+        let chunk = "";
+        for (const r of page)
+          chunk += csvLine([
+            r.publicId,
+            r.at,
+            r.actorType,
+            r.actorId,
+            r.action,
+            r.entity,
+            r.entityId,
+            r.requestId,
+          ]);
+        controller.enqueue(encoder.encode(chunk));
+      },
+    });
     const day = new Date(deps.clock.now()).toISOString().slice(0, 10);
     return asRouteResponse(
       c.body(body, 200, {
