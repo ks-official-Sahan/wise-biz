@@ -830,6 +830,16 @@ describe("payment links", () => {
       { tenantId: s.T, roles: ["reader"] },
     );
     expect(await code(reader, { orderId })).toBe(404);
+    expect((await post(reader, `/v1/payments/links/${uuidv7()}/revoke`, {})).status).toBe(404);
+    const nobody = appFor(
+      f.pool,
+      { gateway: s.gateway, orders: s.orders },
+      {
+        tenantId: s.T,
+        roles: ["nobody"],
+      },
+    );
+    expect((await nobody.request(`/v1/payments/links?orderId=${orderId}`)).status).toBe(404);
     expect(await code(s.app, { orderId, amountMinor: 0 })).toBe(422);
     expect(s.issued).toEqual([]);
   });

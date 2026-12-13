@@ -33,6 +33,18 @@ describe("customer display state", () => {
     const shown = displayStateFor({ lines: [line("Tea", 1, 503)], totals, tender: scanning });
     expect(shown?.qr).toEqual({ ...qrRuns(payload), amountMinor: 700 });
     expect(shown?.qr?.size).toBe(25);
+    // What the desktop's parseQr demands, on real encoder output.
+    const qr = shown?.qr;
+    expect(qr?.rows).toHaveLength(qr?.size ?? -1);
+    for (const row of qr?.rows ?? []) {
+      let end = 0;
+      for (const [start, len] of row) {
+        expect(start).toBeGreaterThanOrEqual(end);
+        expect(len).toBeGreaterThanOrEqual(1);
+        expect(start + len).toBeLessThanOrEqual(qr?.size ?? 0);
+        end = start + len;
+      }
+    }
     const back = { phase: "tendering", changeMinor: 0 } as unknown as TenderState;
     expect(
       displayStateFor({ lines: [line("Tea", 1, 503)], totals, tender: back })?.qr,

@@ -29,7 +29,7 @@ interface Bridge {
 test.beforeAll(async () => {
   userData = fs.mkdtempSync(path.join(os.tmpdir(), "wb-desktop-dk-"));
   app = await electron.launch({
-    args: [root],
+    args: ["--lang=en-US", root],
     env: { ...process.env, WISE_BIZ_E2E: "1", WISE_BIZ_USER_DATA: userData },
   });
   page = await app.firstWindow();
@@ -83,12 +83,12 @@ test("the customer display mirrors the cart within 50 ms and renders text only",
     });
     return t;
   });
-  await expect(display.locator("#total")).toHaveText(/\$19\.86$/);
+  await expect(display.locator("#total")).toHaveText("$19.86");
   const seenAt = await display.evaluate(
     () => (globalThis as unknown as { __lastStateAt: number }).__lastStateAt,
   );
   expect(seenAt - sentAt).toBeLessThan(50);
-  await expect(display.locator("#change")).toHaveText(/\$0\.14$/);
+  await expect(display.locator("#change")).toHaveText("$0.14");
   await expect(display.locator("#lines li")).toHaveCount(2);
   await expect(display.locator("#lines li").nth(1)).toContainText("<img src=x");
   expect(await display.title()).toBe("Customer display");
@@ -109,7 +109,7 @@ test("the customer display mirrors the cart within 50 ms and renders text only",
     });
   });
   await expect(display.locator("#qr")).toBeVisible();
-  await expect(display.locator("#qr-amount")).toHaveText(/\$7\.00$/);
+  await expect(display.locator("#qr-amount")).toHaveText("$7.00");
   const pixels = await display.evaluate(() => {
     const c = document.getElementById("qr-code") as HTMLCanvasElement;
     const px = c.width / 29;
