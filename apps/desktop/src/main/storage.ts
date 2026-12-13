@@ -48,11 +48,22 @@ export function createStorageService(o: {
   dir: string;
   open: (file: string) => Driver;
   join: (dir: string, name: string) => string;
+  /** Deletes one file; a missing file is not an error. */
+  remove: (file: string) => void;
 }) {
   let db: Driver | undefined;
   let deviceId: string | undefined;
+  // The last device opened in this process: wipe() may run after close(), and it takes no argument from the renderer.
+  let lastId: string | undefined;
   const stmts = new Map<string, Statement>();
 
+  const fileOf = (id: string): string => o.join(o.dir, `wise-biz-${id}.db`);
+  const close = (): void => {
+    stmts.clear();
+    db?.close();
+    db = undefined;
+    deviceId = undefined;
+  };
   const need = (): Driver => {
     if (db === undefined) throw new StorageError("The database is not open.");
     return db;
@@ -125,8 +136,9 @@ export function createStorageService(o: {
         if (deviceId === id) return;
         throw new StorageError("A database is already open for another device.");
       }
-      db = o.open(o.join(o.dir, `wise-biz-${id}.db`));
+      db = o.open(fileOf(id));
       deviceId = id;
+      lastId = id;
     },
     exec(sql: unknown): void {
       need().exec(sqlOf(sql));
@@ -155,11 +167,19 @@ export function createStorageService(o: {
     rollback(): void {
       need().exec("ROLLBACK");
     },
-    close(): void {
-      stmts.clear();
-      db?.close();
-      db = undefined;
-      deviceId = undefined;
+    close,
+    /**
+     * Sign-out: closes the database this process opened and deletes it with its WAL and shared-memory files. No
+     * argument, so the renderer cannot point it at another file. The renderer refuses sign-out while commands are unsynced.
+     */
+    wipe(): void {
+      const id = deviceId ?? lastId;
+      close();
+      if (id === undefined) return;
+      const file = fileOf(id);
+      // WAL and shared memory first: a leftover WAL beside a missing main file is the state to avoid.
+      for (const f of [`${file}-wal`, `${file}-shm`, file]) o.remove(f);
+      lastId = undefined;
     },
     isOpen: (): boolean => db !== undefined,
   };

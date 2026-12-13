@@ -14,7 +14,7 @@ import {
 } from "./desktop.ts";
 import { setDesktopPrinter } from "./devices.ts";
 import { reportError, setReportSink } from "./report.ts";
-import { openExpoSqlite } from "./sqlite-adapter.ts";
+import { openExpoSqlite, wipeExpoSqlite } from "./sqlite-adapter.ts";
 import { createKeyValue, createVault, isLowTrustPlatform } from "./vault.ts";
 
 import type { Platform } from "../platform/index.ts";
@@ -64,6 +64,7 @@ export function getApp(): Promise<App> {
       store,
       vault: desktop === undefined ? createVault() : createDesktopVault(desktop),
       openStorage: desktop === undefined ? openExpoSqlite : (id) => openDesktopSqlite(desktop, id),
+      wipeStorage: desktop === undefined ? wipeExpoSqlite : () => desktop.db.wipe(),
       fetch: (input, init) => fetch(input, init),
       baseUrl: API_URL,
       platform: platformName(),

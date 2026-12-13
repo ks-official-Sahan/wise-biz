@@ -60,6 +60,7 @@ function fakeBridge(): DesktopBridge & { vaultValue: string | undefined } {
         db.close();
         return Promise.resolve();
       },
+      wipe: () => Promise.resolve(),
     },
     hw: {
       config: () =>

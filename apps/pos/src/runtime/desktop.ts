@@ -22,6 +22,8 @@ export interface DesktopBridge {
     readonly commit: () => Promise<void>;
     readonly rollback: () => Promise<void>;
     readonly close: () => Promise<void>;
+    /** Closes and deletes the database the main process opened; it takes no path. */
+    readonly wipe: () => Promise<void>;
   };
   readonly hw: {
     readonly config: () => Promise<HardwareConfig>;

@@ -59,6 +59,7 @@ const storage = () =>
     dir: "mem",
     join: (_d, n) => (n === "" ? "" : ":memory:"),
     open: (f) => new Database(f) as unknown as Driver,
+    remove: () => undefined,
   });
 
 describe("forbidden start-up switches", () => {
@@ -157,6 +158,37 @@ describe("storage service", () => {
     expect(s.all("SELECT count(*) AS n FROM t")).toEqual([{ n: 3 }]);
     s.close();
     expect(s.isOpen()).toBe(false);
+  });
+
+  it("wipe closes the database it opened and deletes its three files, and nothing else", () => {
+    const removed: string[] = [];
+    const s = createStorageService({
+      dir: "/data",
+      join: (d, n) => `${d}/${n}`,
+      open: () => new Database(":memory:") as unknown as Driver,
+      remove: (f) => void removed.push(f),
+    });
+    s.wipe();
+    expect(removed).toEqual([]);
+    s.open("dev-1");
+    s.close();
+    s.wipe();
+    expect(s.isOpen()).toBe(false);
+    expect(removed).toEqual([
+      "/data/wise-biz-dev-1.db-wal",
+      "/data/wise-biz-dev-1.db-shm",
+      "/data/wise-biz-dev-1.db",
+    ]);
+    s.wipe();
+    expect(removed).toHaveLength(3);
+    s.open("dev-2");
+    s.wipe();
+    expect(s.isOpen()).toBe(false);
+    expect(removed.slice(3)).toEqual([
+      "/data/wise-biz-dev-2.db-wal",
+      "/data/wise-biz-dev-2.db-shm",
+      "/data/wise-biz-dev-2.db",
+    ]);
   });
 
   it("refuses bad ids, statements and parameters", () => {

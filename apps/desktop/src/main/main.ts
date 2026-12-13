@@ -172,6 +172,9 @@ if (gotLock)
         dir: userData,
         open: openDriver,
         join: (dir, name) => path.join(dir, name),
+        remove: (file) => {
+          fs.rmSync(file, { force: true });
+        },
       });
       const safe = {
         isStrong: strong,

@@ -34,6 +34,7 @@ import { bodyFontLoader } from "../ui/body-font.ts";
 import { applyTenantTheme, setBodyFont } from "../ui/theme.ts";
 
 import { HOUSEKEEP_MS, housekeep } from "./housekeeping.ts";
+import { signOutDevice } from "./sign-out.ts";
 
 import type { QrIntent, QrPort } from "../features/tender/model/session.ts";
 import type {
@@ -69,6 +70,8 @@ export interface ControllerDeps {
   vault: DeviceVault;
   /** Opens the device database (expo-sqlite in the app, better-sqlite3 in tests). */
   openStorage: (deviceId: string) => Promise<StorageAdapter>;
+  /** Deletes the device database after it is closed (sign-out). */
+  wipeStorage: (deviceId: string) => Promise<void>;
   fetch: FetchLike;
   baseUrl: string;
   platform: Platform;
@@ -124,6 +127,7 @@ export function createController(deps: ControllerDeps) {
   const clock: ServerClock = createServerClock();
   let signed: SignedFetch | undefined;
   let client: SyncClient | undefined;
+  let storage: { readonly adapter: StorageAdapter; readonly deviceId: string } | undefined;
   let heartbeatTimer: ReturnType<typeof setInterval> | undefined;
   let tidiedAt: number | undefined;
   let started = false;
@@ -182,7 +186,9 @@ export function createController(deps: ControllerDeps) {
     if (signer === undefined)
       throw new Error("The device key is gone; this terminal must enrol again.");
     signed = signedFetchFor(id, signer, deps.baseUrl, deps.fetch, clock.now);
-    const db = await openLocalDb(await deps.openStorage(id.deviceId));
+    const adapter = await deps.openStorage(id.deviceId);
+    storage = { adapter, deviceId: id.deviceId };
+    const db = await openLocalDb(adapter);
     client = createSyncClient({
       db,
       keys: createKeyStore(signer),
@@ -382,9 +388,19 @@ export function createController(deps: ControllerDeps) {
     },
     /** Refused while commands are unsynced: signing out would strand them. */
     async signOut(): Promise<void> {
-      await client?.outbox.assertSafeToSignOut();
-      await stop();
-      await vault.clear();
+      const db = storage;
+      await signOutDevice({
+        outbox: client?.outbox,
+        stop,
+        resume: async () => {
+          const id = await vault.load();
+          if (id !== undefined) await startSync(id);
+        },
+        storage: db?.adapter,
+        wipe: () => (db === undefined ? Promise.resolve() : deps.wipeStorage(db.deviceId)),
+        clearVault: () => vault.clear(),
+      });
+      storage = undefined;
       dispatch(sessionSlice.actions.reset());
     },
     health: (): Promise<SyncHealth> =>

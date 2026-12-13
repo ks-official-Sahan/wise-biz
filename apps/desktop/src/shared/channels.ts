@@ -13,6 +13,7 @@ export const CHANNELS = {
   dbCommit: "wb:db:commit",
   dbRollback: "wb:db:rollback",
   dbClose: "wb:db:close",
+  dbWipe: "wb:db:wipe",
   vaultLoad: "wb:vault:load",
   vaultSave: "wb:vault:save",
   vaultClear: "wb:vault:clear",
@@ -108,6 +109,8 @@ export interface DesktopBridge {
     readonly commit: () => Promise<void>;
     readonly rollback: () => Promise<void>;
     readonly close: () => Promise<void>;
+    /** Closes and deletes the device database (sign-out). */
+    readonly wipe: () => Promise<void>;
   };
   readonly hw: {
     readonly config: () => Promise<HardwareConfig>;

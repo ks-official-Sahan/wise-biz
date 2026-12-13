@@ -1,7 +1,12 @@
-import { openDatabaseAsync } from "expo-sqlite";
+import { deleteDatabaseAsync, openDatabaseAsync } from "expo-sqlite";
 
 import type { Prepared, Row, SqlParams, StorageAdapter } from "@wise-biz/sync";
 import type { SQLiteBindValue, SQLiteDatabase } from "expo-sqlite";
+
+/** Deletes the device database and its WAL files; expo-sqlite refuses while a connection is still open. */
+export function wipeExpoSqlite(deviceId: string): Promise<void> {
+  return deleteDatabaseAsync(`wise-biz-${deviceId}.db`);
+}
 
 const bind = (params: SqlParams | undefined): SQLiteBindValue[] =>
   (params ?? []).map((v) => (typeof v === "bigint" ? Number(v) : v));

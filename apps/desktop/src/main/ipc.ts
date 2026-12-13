@@ -60,6 +60,9 @@ export function registerIpc(
     [CHANNELS.dbClose]: () => {
       storage.close();
     },
+    [CHANNELS.dbWipe]: () => {
+      storage.wipe();
+    },
     [CHANNELS.vaultLoad]: () => vault.load(),
     [CHANNELS.vaultSave]: (v) => vault.save(v),
     [CHANNELS.vaultClear]: () => {

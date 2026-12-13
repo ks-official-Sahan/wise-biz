@@ -27,6 +27,7 @@ const bridge: DesktopBridge = {
     commit: () => call(CHANNELS.dbCommit),
     rollback: () => call(CHANNELS.dbRollback),
     close: () => call(CHANNELS.dbClose),
+    wipe: () => call(CHANNELS.dbWipe),
   },
   hw: {
     config: () => call(CHANNELS.hwConfig),
