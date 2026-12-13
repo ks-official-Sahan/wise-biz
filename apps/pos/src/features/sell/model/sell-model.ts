@@ -15,6 +15,26 @@ import type { Queryable } from "@wise-biz/sync";
 
 /** A parked or crash-recovery cart older than this is dropped instead of resumed (prices and promotions moved on). */
 export const DRAFT_TTL_MS = 12 * 60 * 60 * 1000;
+
+/** Sign-out is refused while carts are parked: they live only in the till's database, which sign-out deletes. */
+export class ParkedSalesError extends Error {
+  readonly count: number;
+  constructor(count: number) {
+    super(`${String(count)} parked sale(s) would be lost`);
+    this.count = count;
+    this.name = "ParkedSalesError";
+  }
+}
+
+/** Throws `ParkedSalesError` when this till holds parked carts that have not expired (the ones `parked()` lists). */
+export async function assertNoParkedSales(db: Queryable, now: number): Promise<void> {
+  const row = await db.get<{ n: number }>(
+    "SELECT count(*) AS n FROM drafts WHERE id NOT LIKE 'current:%' AND updated_at >= ?",
+    [now - DRAFT_TTL_MS],
+  );
+  const n = row?.n ?? 0;
+  if (n > 0) throw new ParkedSalesError(n);
+}
 const DRAFT_DEBOUNCE_MS = 150;
 
 export interface SellModelDeps {

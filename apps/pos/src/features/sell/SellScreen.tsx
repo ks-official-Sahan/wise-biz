@@ -37,6 +37,7 @@ import { ReceiveSheet } from "../transfers/ui/ReceiveSheet.tsx";
 
 import { toQty4 } from "./model/qty.ts";
 import { permissionsOf } from "./model/rules.ts";
+import { ParkedSalesError } from "./model/sell-model.ts";
 import { Catalog, SellView } from "./ui/SellView.tsx";
 import { useSell } from "./useSell.ts";
 import { useWedgeScanner } from "./useWedge.ts";
@@ -539,7 +540,9 @@ export function SellScreen({
                 say(
                   e instanceof UnsyncedWorkError
                     ? "Sales are still waiting to sync. Connect to the network and try again."
-                    : "Could not sign out. Enter your PIN, then try again.",
+                    : e instanceof ParkedSalesError
+                      ? `${String(e.count)} parked ${e.count === 1 ? "sale is" : "sales are"} on this till. Finish or clear ${e.count === 1 ? "it" : "them"}, then sign out.`
+                      : "Could not sign out. Enter your PIN, then try again.",
                   "danger",
                 );
               });

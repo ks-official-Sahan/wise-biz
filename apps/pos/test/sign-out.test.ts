@@ -3,6 +3,7 @@ import { createHlc, uuidv7 } from "@wise-biz/ids";
 import { createOutbox, openLocalDb, StorageClosedError } from "@wise-biz/sync";
 import { describe, expect, it } from "vitest";
 
+import { assertNoParkedSales, ParkedSalesError } from "../src/features/sell/model/sell-model.ts";
 import { signOutDevice, singleFlight } from "../src/runtime/sign-out.ts";
 
 import { betterSqliteAdapter } from "./support/better-sqlite.ts";
@@ -100,6 +101,39 @@ describe("sign-out", () => {
     const s = steps();
     await signOutDevice({ ...s, outbox, db: t.db });
     await expect(late).rejects.toBeInstanceOf(StorageClosedError);
+    expect(s.calls).toEqual(["stop", "wipe", "vault"]);
+  });
+
+  it("parked sales stop sign-out: they live only in the database it would delete", async () => {
+    const t = await till();
+    const now = 1_000_000_000_000;
+    await t.db.run("INSERT INTO drafts (id, operator_id, updated_at, body) VALUES (?, ?, ?, ?)", [
+      "park-1",
+      "u1",
+      now - 60_000,
+      JSON.stringify({ lines: [] }),
+    ]);
+    // A cart parked over 12 hours ago is expired and never shown, so it does not block.
+    await t.db.run("INSERT INTO drafts (id, operator_id, updated_at, body) VALUES (?, ?, ?, ?)", [
+      "park-old",
+      "u1",
+      now - 13 * 60 * 60 * 1000,
+      JSON.stringify({ lines: [] }),
+    ]);
+    const outbox = {
+      assertSafeToSignOut: () =>
+        Promise.all([t.outbox.assertSafeToSignOut(), assertNoParkedSales(t.db, now)]).then(
+          () => undefined,
+        ),
+    };
+    const s = steps();
+    const err = await signOutDevice({ ...s, outbox, db: t.db }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ParkedSalesError);
+    expect((err as ParkedSalesError).count).toBe(1);
+    expect(s.calls).toEqual([]);
+
+    await t.db.run("DELETE FROM drafts WHERE id = ?", ["park-1"]);
+    await signOutDevice({ ...s, outbox, db: t.db });
     expect(s.calls).toEqual(["stop", "wipe", "vault"]);
   });
 

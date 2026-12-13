@@ -199,6 +199,19 @@ test("sign-out is refused while a sale waits to sync", async ({ page }) => {
   await expect(page.getByTestId("sell-search")).toBeVisible();
 });
 
+test("sign-out is refused while a sale is parked: the till would delete it", async ({ page }) => {
+  await signIn(page);
+  await scan(page, TEA);
+  await page.getByRole("button", { name: "Park sale" }).click();
+  await expect(page.getByText("Cart is empty")).toBeVisible();
+
+  await page.getByTestId("sign-out").click();
+  await expect(
+    page.getByText("1 parked sale is on this till. Finish or clear it, then sign out."),
+  ).toBeVisible();
+  await expect(page.getByTestId("sell-search")).toBeVisible();
+});
+
 test("shift: a short count is reported, and a return without permission asks for a supervisor", async ({
   page,
 }) => {

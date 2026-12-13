@@ -80,6 +80,7 @@ Terminals in one branch discover each other (mDNS/Bonjour, or a designated "hub"
 ## Durability guarantees
 
 - SQLite WAL + `synchronous=FULL` for the outbox table writes.
+- Sign-out deletes the till's database, so it is blocked while parked sales exist (they are local only); the till shows how many to finish or clear.
 - App uninstall/clear warning: if unsynced commands exist, the app blocks sign-out and shows the count; owner can export an encrypted outbox file for manual upload.
 - Device health heartbeat reports `unsynced_count`, `oldest_unsynced_at`; console alerts after threshold.
 - Retention: after a heartbeat (server time) and at most every 6 hours, the till drops acked commands older than 31 days (past the longest loyalty hold), count scans and transfer receipts the server no longer lists, and the sales, returns, cash moves and shifts of closed shifts older than the 30-day return window. Pending and rejected commands, and the open shift's rows, are never pruned. Sale and return numbers live in `kv`, so pruning never reuses one. A server that later asks for a pruned seq sees the till as diverged.

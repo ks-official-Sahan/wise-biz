@@ -16,6 +16,7 @@ import {
   withPending,
   lookupQuote,
 } from "../features/orders/model/orders.ts";
+import { assertNoParkedSales } from "../features/sell/model/sell-model.ts";
 import {
   createKeyStore,
   createPullTransport,
@@ -391,7 +392,14 @@ export function createController(deps: ControllerDeps) {
       const opened = storage;
       const live = client;
       await signOutDevice({
-        outbox: live?.outbox,
+        // Both checks are queued on the database together, so the final pair still lands before the close.
+        outbox: live && {
+          assertSafeToSignOut: () =>
+            Promise.all([
+              live.outbox.assertSafeToSignOut(),
+              assertNoParkedSales(live.db, clock.now()),
+            ]).then(() => undefined),
+        },
         // The queued database when sync runs. When sync failed to start after opening the file, close the bare adapter
         // (best effort: it may already be closed) so the next enrollment can open its own file.
         db: live?.db ?? (opened && { close: () => opened.adapter.close().catch(report) }),
