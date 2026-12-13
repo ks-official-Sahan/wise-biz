@@ -73,7 +73,7 @@ Fat payloads of ids and integers only (no PII, no free text). Every one carries 
 | `loyalty.points.redeemed` | An online redemption, or a sale's loyalty tender settled after the fact (`mode`, `flags`) |
 | `loyalty.points.reversed` | A void or return took earned points back, or a voided or abandoned redemption was restored |
 | `loyalty.points.expired` | The expiry sweep wrote an `expire` row |
-| `loyalty.points.adjusted` | A manager adjustment (`POST /v1/loyalty/adjustments`); the reason is in the audit row only |
+| `loyalty.points.adjusted` | A manager adjustment (`POST /v1/loyalty/adjustments`; the reason is in the audit row only), or change kept as points on a sale (ledger kind `roundup`, ADR 0037) |
 | `loyalty.tier.changed` | `lifetime_earned` crossed a tier threshold, up or down |
 | `loyalty.redemption.flagged` | A post-hoc settlement was recorded with `over_cap`, `insufficient_balance`, `account_closed`, `tender_mismatch`, `currency_mismatch` or `no_customer` (a loyalty tender on a sale with no customer: `customerId` is null, nobody debited) |
 | `loyalty.redemption.resolved` | A manager closed a flagged redemption (`POST /v1/loyalty/redemptions/{id}/resolve`, `loyalty:adjust`). Moves no points; the note is in the audit row only |

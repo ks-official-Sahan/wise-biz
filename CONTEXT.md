@@ -58,6 +58,7 @@ A **user** is global (one login). A user can hold memberships in several tenants
 | **Order** | Sale not settled at the counter: online, pickup, delivery, reservation. |
 | **Invoice** | Legal sale document with tenant prefix and gapless per-branch number. |
 | **Loyalty account** | Points ledger per customer per tenant. |
+| **Change to points** | Cash change the customer chooses to keep as loyalty points instead of taking it. Needs a customer on the sale; earns no tier credit; a void takes it back, a return keeps it. Part of a point waits as the account's pending change (ADR 0037). |
 | **Loyalty card** | Physical or digital card design bound to a loyalty account. |
 | **Operator points** | Staff reward ledger (opt-in). Separate from customer loyalty. |
 | **Entitlement** | A feature or limit a tenant may use, from plan or pay-as-you-go grant. |
