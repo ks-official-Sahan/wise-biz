@@ -832,6 +832,15 @@ describe("gateway (QR) tenders", () => {
     expect(calls).toEqual([]);
   });
 
+  it("a void that gets back less than the sale's QR tenders is flagged", async () => {
+    reset();
+    const k = await till();
+    const s = await sell(k, { ...qr, gatewayIntentId: uuidv7() }, gateway);
+    queued = 200;
+    const v = await tx((x) => voidSale(x, gateway, k.t, voidCmd(k, s.id)));
+    expect(v.body.flags).toEqual(["gateway_refund_short"]);
+  });
+
   it("a return refunds its QR tender through the gateway and flags any shortfall", async () => {
     reset();
     const k = await till();

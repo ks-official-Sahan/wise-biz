@@ -108,6 +108,23 @@ export async function voidSale(
     };
     for (const f of await overrideFlags(tx, t, cmd.overrideId, need)) flags.add(f);
   }
+  // Every QR capture the sale claimed goes back to the shopper, in this transaction (payments queues the refunds).
+  // Less than the sale's QR tenders (capture unclaimed, or no gateway) is flagged, as a return does.
+  const qr = await tx.query<{ total: string }>(
+    `select coalesce(sum(amount_minor), 0)::text as total from sales.sale_tenders
+      where tenant_id = $1 and sale_id = $2 and gateway_intent_id is not null`,
+    [t.tenantId, cmd.saleId],
+  );
+  const qrTotal = Number(one(qr.rows).total);
+  if (qrTotal > 0) {
+    const queued =
+      (await ports.gateway?.refund(tx, t, {
+        saleId: cmd.saleId,
+        currency: sale.currency,
+        reason: "sale_voided",
+      })) ?? 0;
+    if (queued < qrTotal) flags.add("gateway_refund_short");
+  }
   const flagList = [...flags].sort();
   // Reverse exactly what the sale recorded (after its FEFO re-allocation), line for line.
   const reversal: StockMovement[] = sale.stock.map((m) => ({
@@ -143,12 +160,6 @@ export async function voidSale(
       t.tenantId,
       cmd.saleId,
     ]);
-    // Every QR capture the sale claimed goes back to the shopper, in this transaction (payments queues the refunds).
-    await ports.gateway?.refund(tx, t, {
-      saleId: cmd.saleId,
-      currency: sale.currency,
-      reason: "sale_voided",
-    });
     const stock = await ports.inventory.recordMovements(
       tx,
       commandContext(t, cmd.operatorId),
