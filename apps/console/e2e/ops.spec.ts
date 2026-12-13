@@ -297,6 +297,24 @@ test("adds a terminal with a one-time code and suspends it after a confirmation"
   expect(devices[0]?.status).toBe("suspended");
 });
 
+test("revokes a terminal after a confirmation and lists it as removed", async ({ page }) => {
+  const { calls, devices } = await mockApi(page);
+  await page.goto("/devices");
+  await expect(page.getByRole("rowheader", { name: "Front counter" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Revoke Front counter" }).click();
+  const confirm = page.getByRole("dialog");
+  await expect(confirm).toContainText("removed for good");
+  await a11y(page);
+  expect(calls.filter((c) => c.method === "PATCH")).toHaveLength(0);
+  await confirm.getByRole("button", { name: "Revoke", exact: true }).click();
+  await expect.poll(() => calls.filter((c) => c.method === "PATCH").length).toBe(1);
+  expect(calls.find((c) => c.method === "PATCH")?.body).toEqual({ status: "revoked" });
+  expect(devices[0]?.status).toBe("revoked");
+  await expect(page.getByRole("rowheader", { name: "Front counter" })).toHaveCount(0);
+  await expect(page.getByText("1 removed terminal(s): Front counter (revoked)")).toBeVisible();
+});
+
 test("shows a terminal's recent health reports", async ({ page }) => {
   await mockApi(page);
   await page.goto("/devices");
