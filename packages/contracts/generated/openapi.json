@@ -11204,7 +11204,7 @@
             "description": "CSV"
           }
         },
-        "summary": "CSV export of the filtered log (at most 10000 rows; the export is itself audited)",
+        "summary": "CSV export of the filtered log (at most 1000000 rows; the export is itself audited)",
         "tags": ["audit"]
       }
     },
