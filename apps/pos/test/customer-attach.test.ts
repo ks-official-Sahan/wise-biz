@@ -176,15 +176,21 @@ describe("joinByPhone (ADR 0037)", () => {
     }
   });
 
-  it("does not wait on a lookup that never answers", async () => {
-    const c = await joinByPhone(
-      {
-        lookup: () => new Promise(() => undefined),
-        quickCreate: (i) => Promise.resolve({ id: cid, displayName: i.displayName }),
-      },
-      "+10000000000",
-      10,
-    );
-    expect(c).toEqual({ id: cid, displayName: "Loyalty member" });
+  it("gives up on a slow, limited or failed lookup without joining anyone", async () => {
+    const created: unknown[] = [];
+    const quick = (i: { displayName: string }) => {
+      created.push(i);
+      return Promise.resolve({ id: cid, displayName: i.displayName });
+    };
+    const never = { lookup: () => new Promise<never>(() => undefined), quickCreate: quick };
+    await expect(joinByPhone(never, "+10000000000", 10)).rejects.toThrow("error");
+    for (const reason of ["limited", "error"] as const)
+      await expect(
+        joinByPhone(
+          { lookup: () => Promise.resolve({ ok: false, reason }), quickCreate: quick },
+          "+1",
+        ),
+      ).rejects.toThrow(reason);
+    expect(created).toHaveLength(0);
   });
 });

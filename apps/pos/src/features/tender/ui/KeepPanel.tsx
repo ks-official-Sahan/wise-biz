@@ -1,5 +1,5 @@
 import { Button, Chip, Text, TextField, createStyles } from "@wise-biz/ui";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { View } from "react-native";
 
 import { formatMinor } from "../../sell/model/view.ts";
@@ -33,6 +33,8 @@ export function KeepPanel(p: KeepPanelProps) {
   const [phone, setPhone] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  // A second tap before the re-render must not look the customer up (or join them) twice.
+  const inFlight = useRef(false);
   const fmt = (m: number) => formatMinor(m, p.currency, p.locale);
 
   const typed = other.trim() === "" ? undefined : parseMajor(other, p.currency);
@@ -41,14 +43,16 @@ export function KeepPanel(p: KeepPanelProps) {
   const ready = amountOk && (p.customerAttached || phone.trim() !== "") && !busy;
 
   const keep = () => {
-    if (!ready) return;
+    if (!ready || inFlight.current) return;
+    inFlight.current = true;
     setBusy(true);
     setError(undefined);
     p.onKeep(amount, p.customerAttached ? undefined : phone.trim())
       .catch(() => {
-        setError("Could not add the customer. Check the mobile number.");
+        setError("Could not find or add the customer. Try again, or give all the change.");
       })
       .finally(() => {
+        inFlight.current = false;
         setBusy(false);
       });
   };
@@ -65,6 +69,7 @@ export function KeepPanel(p: KeepPanelProps) {
             key={m}
             label={m === p.keepableMinor ? `All ${fmt(m)}` : fmt(m)}
             selected={other.trim() === "" && picked === m}
+            kind="radio"
             onPress={() => {
               setOther("");
               setPicked(m);

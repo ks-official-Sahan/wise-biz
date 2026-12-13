@@ -524,9 +524,9 @@ describe("change to points (ADR 0037)", () => {
   it("ignores amounts over the change or not above zero, and no thanks saves as it was", async () => {
     const { session, committed, joined } = setup(undefined, { keepOffer: true });
     await session.addCash(2000);
-    await session.keep(16, "c1");
-    await session.keep(0, "c1");
-    await session.keep(5, "");
+    expect(await session.keep(16, "c1")).toBe(false);
+    expect(await session.keep(0, "c1")).toBe(false);
+    expect(await session.keep(5, "")).toBe(false);
     expect(session.state().phase).toBe("keep");
     await session.skipKeep();
     expect(session.state()).toMatchObject({ phase: "done", changeMinor: 15 });

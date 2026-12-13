@@ -121,23 +121,26 @@ export interface CustomerPort {
 
 /**
  * The customer behind a mobile number, for keeping change as points (ADR 0037): found online, or joined as a new
- * loyalty member (queued, so it works offline; the server flags a phone that clashes instead of losing the sale).
+ * loyalty member when not found or offline (queued; the server flags a phone that clashes instead of losing the sale).
+ * Throws when the lookup is limited, fails or is slow: joining then could split an existing member's points.
  */
 export async function joinByPhone(
   port: Pick<CustomerPort, "lookup" | "quickCreate">,
   phone: string,
   waitMs = 3000,
 ): Promise<RecentCustomer> {
-  // A paid sale never waits long on the network: a slow lookup counts as offline.
+  // A paid sale never waits long on the network: a slow lookup gives up.
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<LookupResult>((resolve) => {
     timer = setTimeout(() => {
-      resolve({ ok: false, reason: "offline" });
+      resolve({ ok: false, reason: "error" });
     }, waitMs);
   });
   const found = await Promise.race([port.lookup({ phone }), late]).finally(() => {
     clearTimeout(timer);
   });
   if (found.ok) return found.customer;
+  if (found.reason !== "not_found" && found.reason !== "offline")
+    throw new Error(`customer lookup: ${found.reason}`);
   return port.quickCreate({ displayName: "Loyalty member", phone });
 }

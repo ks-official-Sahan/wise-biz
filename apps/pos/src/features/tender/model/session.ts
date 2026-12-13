@@ -268,8 +268,8 @@ export function createTenderSession(d: TenderDeps) {
      * The customer keeps `minor` of the change as points (ADR 0037): it comes off the cash tender's change and the sale
      * is saved for `customerId`. Ignored outside the keep phase or above the change.
      */
-    async keep(minor: number, customerId: string): Promise<void> {
-      if (phase !== "keep" || customerId === "") return;
+    async keep(minor: number, customerId: string): Promise<boolean> {
+      if (phase !== "keep" || customerId === "") return false;
       const k = Math.trunc(minor);
       let i = tenders.length - 1;
       while (
@@ -282,7 +282,7 @@ export function createTenderSession(d: TenderDeps) {
       )
         i--;
       const t = tenders[i];
-      if (t === undefined || !(k > 0)) return;
+      if (t === undefined || !(k > 0)) return false;
       const { changeMinor = 0, ...rest } = t;
       tenders = tenders.map((x, j) =>
         j !== i ? x : changeMinor > k ? { ...rest, changeMinor: changeMinor - k } : rest,
@@ -291,6 +291,7 @@ export function createTenderSession(d: TenderDeps) {
       keptFor = customerId;
       keptOn = t.id;
       await finish();
+      return true;
     },
 
     /** The customer takes all the change: the sale is saved as it was. */

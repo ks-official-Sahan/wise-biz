@@ -633,7 +633,9 @@ export function SellScreen({
                 phone === undefined
                   ? tender.customerId
                   : (await joinByPhone(controller.customers, phone)).id;
-              if (id !== null) await tender.session.keep(minor, id);
+              // A refused keep (amount over the change, phase moved on) must show, not leave the panel waiting.
+              if (id === null || !(await tender.session.keep(minor, id)))
+                throw new Error("change not kept");
             },
             onSkip: () => {
               tender.session.skipKeep().catch(reportError);
