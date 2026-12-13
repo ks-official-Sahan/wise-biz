@@ -248,6 +248,8 @@ Started 2026-11-08 at the owner's instruction, before the P1-16 gate passed (the
 - [x] (pos) Tenant barcode rules never reach the till — done 2026-12-13: `catalog.barcode_rules` (migration catalog 0004, `GET`/`PUT /v1/catalog/barcode-rules`, event `catalog.barcode_rules.updated@v1`) b456100; sync carries it in the `catalog` dataset d909783; till sell, count and receive decode with it b3a1242; console Settings → Barcode labels ab95921. Not built: label printing, per-branch layouts, a price check digit inside the value.
 - [ ] (P1-14) The 1M-row report p95 test (200 ms) fails when the machine runs other suites; run it serially in CI. (`packages/sync` budgets fixed 2026-12-13: asserted in a second, uninstrumented run, `vitest run --mode timed`; the coverage run had measured p95 21.5 ms against 5.7 ms uninstrumented) — owner: P1-15 CI
 - [x] (P0-08b) Upstream gaps found in Sahan packages (auth-kit IDs, Upstash limiter, Next peers, WebAuthn UV, email-kit generic SMTP) — see `docs/research/sahan-packages.md` #15–20 — owner: P0-11
+- [x] (customers) `normalizePhone` stripped the trunk 0 after the tenant's own code on every call, so `+9400000000` changed on a second pass and the lookup hash could miss — done 2026-12-13 (6a13937): strip only when the 0 makes the number too long and it fits without it. Found by the property test in full check 24
+- [x] (checks) Full check 2026-12-13: check23 179/180 (stale `openapi.json` after the export summary changed, regenerated 43dcedb); check24 179/180 (the phone bug above)
 
 ## Decisions taken during build
 
