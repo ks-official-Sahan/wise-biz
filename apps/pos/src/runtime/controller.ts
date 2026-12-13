@@ -34,7 +34,7 @@ import { bodyFontLoader } from "../ui/body-font.ts";
 import { applyTenantTheme, setBodyFont } from "../ui/theme.ts";
 
 import { HOUSEKEEP_MS, housekeep } from "./housekeeping.ts";
-import { signOutDevice } from "./sign-out.ts";
+import { signOutDevice, singleFlight } from "./sign-out.ts";
 
 import type { QrIntent, QrPort } from "../features/tender/model/session.ts";
 import type {
@@ -386,8 +386,8 @@ export function createController(deps: ControllerDeps) {
       dispatch(sessionSlice.actions.locked());
       if (signed !== undefined) await pinLogout(signed).catch(report);
     },
-    /** Refused while commands are unsynced: signing out would strand them. */
-    async signOut(): Promise<void> {
+    /** Refused while commands are unsynced: signing out would strand them. A second tap joins the first. */
+    signOut: singleFlight(async (): Promise<void> => {
       const opened = storage;
       const live = client;
       await signOutDevice({
@@ -408,7 +408,7 @@ export function createController(deps: ControllerDeps) {
       });
       storage = undefined;
       dispatch(sessionSlice.actions.reset());
-    },
+    }),
     health: (): Promise<SyncHealth> =>
       client === undefined
         ? Promise.resolve({

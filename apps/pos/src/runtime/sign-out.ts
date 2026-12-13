@@ -27,3 +27,12 @@ export async function signOutDevice(s: {
   }
   await s.clearVault();
 }
+
+/** Overlapping calls share the running call's promise; a call after it settles runs again. */
+export function singleFlight(fn: () => Promise<void>): () => Promise<void> {
+  let running: Promise<void> | undefined;
+  return () =>
+    (running ??= fn().finally(() => {
+      running = undefined;
+    }));
+}

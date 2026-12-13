@@ -1,5 +1,6 @@
 import { uuidv7 } from "@wise-biz/ids";
 import { encodeEscPos } from "@wise-biz/receipt";
+import { UnsyncedWorkError } from "@wise-biz/sync";
 import { Button, ListRow, Sheet, Text, createStyles, useToast } from "@wise-biz/ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ScrollView, View } from "react-native";
@@ -515,7 +516,9 @@ export function SellScreen({
               controller.signOut().catch((e: unknown) => {
                 reportError(e);
                 say(
-                  "Sales are still waiting to sync. Connect to the network and try again.",
+                  e instanceof UnsyncedWorkError
+                    ? "Sales are still waiting to sync. Connect to the network and try again."
+                    : "Could not sign out. Enter your PIN, then try again.",
                   "danger",
                 );
               });

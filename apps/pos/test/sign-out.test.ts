@@ -3,7 +3,7 @@ import { createHlc, uuidv7 } from "@wise-biz/ids";
 import { createOutbox, openLocalDb, StorageClosedError } from "@wise-biz/sync";
 import { describe, expect, it } from "vitest";
 
-import { signOutDevice } from "../src/runtime/sign-out.ts";
+import { signOutDevice, singleFlight } from "../src/runtime/sign-out.ts";
 
 import { betterSqliteAdapter } from "./support/better-sqlite.ts";
 
@@ -125,5 +125,13 @@ describe("sign-out", () => {
     });
     expect(closed).toBe(true);
     expect(s.calls).toEqual(["stop", "vault"]);
+  });
+
+  it("a second tap while signing out joins the first: one delete, no reopen", async () => {
+    const t = await till();
+    const s = steps();
+    const signOut = singleFlight(() => signOutDevice({ ...s, outbox: t.outbox, db: t.db }));
+    await Promise.all([signOut(), signOut()]);
+    expect(s.calls).toEqual(["stop", "wipe", "vault"]);
   });
 });
