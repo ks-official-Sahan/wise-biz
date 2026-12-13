@@ -103,7 +103,7 @@ export function createModules(
     refs: { tenantCountry },
   });
   return [
-    createAuditModule(),
+    createAuditModule(sessions),
     createTenancyModule(sessions, tenancy),
     createDevicesModule({
       branchExists,

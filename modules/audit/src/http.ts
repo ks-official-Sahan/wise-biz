@@ -54,7 +54,12 @@ const ListQuery = FilterQuery.extend({
   cursor: z.string().max(200).optional(),
 });
 
-const Actor = z.object({ type: z.string(), id: z.string() });
+/** `name`: the user's display name for `user` actors (null when unknown); absent for other actor types. */
+const Actor = z.object({
+  type: z.string(),
+  id: z.string(),
+  name: z.string().nullable().optional(),
+});
 const EntryRow = z
   .object({
     id: z.string(),
@@ -162,7 +167,34 @@ const exportRoute = createRoute({
   responses: { 200: { description: "CSV", content: { "text/csv": { schema: z.string() } } } },
 });
 
-export function mountAuditRoutes(app: OpenAPIHono<AppEnv>, deps: ModuleDeps): void {
+/** Port to identity: display names for user ids in ONE lookup (the kernel injects it; identity <- audit). */
+export interface AuditNames {
+  displayNames(userIds: readonly string[]): Promise<ReadonlyMap<string, string>>;
+}
+
+/**
+ * Adds `actor.name` to user actors with one batched lookup. Runs after the tx: the ids come from this tenant's own
+ * audit rows (RLS), so identity only names people who acted in this business.
+ */
+async function withNames<T extends { actor: { type: string; id: string } }>(
+  names: AuditNames,
+  entries: T[],
+): Promise<T[]> {
+  const ids = [...new Set(entries.filter((e) => e.actor.type === "user").map((e) => e.actor.id))];
+  if (ids.length === 0) return entries;
+  const found = await names.displayNames(ids);
+  return entries.map((e) =>
+    e.actor.type === "user"
+      ? { ...e, actor: { ...e.actor, name: found.get(e.actor.id) ?? null } }
+      : e,
+  );
+}
+
+export function mountAuditRoutes(
+  app: OpenAPIHono<AppEnv>,
+  deps: ModuleDeps,
+  names: AuditNames,
+): void {
   app.openapi(listRoute, async (c) => {
     const tenant = requireTenant(c);
     const q = c.req.valid("query");
@@ -174,7 +206,7 @@ export function mountAuditRoutes(app: OpenAPIHono<AppEnv>, deps: ModuleDeps): vo
     const page = rows.slice(0, limit);
     const last = page[page.length - 1];
     return json(c, {
-      entries: page.map(toDto),
+      entries: await withNames(names, page.map(toDto)),
       nextCursor: rows.length > limit && last !== undefined ? encodeCursor(last.cursor) : null,
     });
   });
@@ -184,8 +216,9 @@ export function mountAuditRoutes(app: OpenAPIHono<AppEnv>, deps: ModuleDeps): vo
     const { id } = c.req.valid("param");
     const row = await withTenantTx(deps.pool, tenant, (tx) => findAuditEntry(tx, id));
     if (row === null) throw new DomainError("NOT_FOUND", "Not found");
+    const [entry] = await withNames(names, [toDto(row)]);
     return json(c, {
-      ...toDto(row),
+      ...entry,
       before: row.before,
       after: row.after,
       reason: row.reason,

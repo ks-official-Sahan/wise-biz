@@ -77,7 +77,8 @@ export interface Role {
 export interface AuditEntry {
   readonly id: string;
   readonly at: string;
-  readonly actor: { readonly type: string; readonly id: string };
+  /** `name`: display name of a `user` actor (null when unknown); absent for other actor types. */
+  readonly actor: { readonly type: string; readonly id: string; readonly name?: string | null };
   readonly action: string;
   readonly entity: { readonly type: string; readonly id: string | null };
   readonly requestId: string;

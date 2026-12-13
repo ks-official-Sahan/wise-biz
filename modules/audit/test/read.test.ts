@@ -60,9 +60,22 @@ function appAs(tenantId: string, roles: string[]) {
     const p = toProblem(err, "r");
     return c.json(p, p.status as 404);
   });
-  mountAuditRoutes(app, { pool: db.app, clock: { now: () => NOW }, ids: { uuidv7 }, catalog });
+  mountAuditRoutes(
+    app,
+    { pool: db.app, clock: { now: () => NOW }, ids: { uuidv7 }, catalog },
+    names,
+  );
   return app;
 }
+
+/** Identity fake: knows alice only; records each lookup so a test can count round trips. */
+const lookups: string[][] = [];
+const names = {
+  displayNames(ids: readonly string[]) {
+    lookups.push([...ids]);
+    return Promise.resolve(new Map(ids.filter((i) => i === "alice").map((i) => [i, "Alice A"])));
+  },
+};
 
 /** Writes rows with distinct actors/actions; rows of one call share `at` (transaction time). */
 async function seed(
@@ -97,6 +110,33 @@ interface ListBody {
 }
 
 describe("GET /v1/audit/entries", () => {
+  it("names user actors with one lookup per page; an unknown user has a null name", async () => {
+    const t = uuidv7();
+    await seed(t, [
+      { actorId: "alice", action: "x.created" },
+      { actorId: "bob", action: "x.created" },
+      { actorId: "alice", action: "x.updated" },
+    ]);
+    const app = appAs(t, ["viewer"]);
+    lookups.length = 0;
+    const page = (await (await app.request("/v1/audit/entries")).json()) as {
+      entries: { id: string; actor: { id: string; name: string | null } }[];
+    };
+    expect(page.entries.map((e) => [e.actor.id, e.actor.name]).sort()).toEqual([
+      ["alice", "Alice A"],
+      ["alice", "Alice A"],
+      ["bob", null],
+    ]);
+    expect(lookups).toHaveLength(1);
+    expect([...(lookups[0] ?? [])].sort()).toEqual(["alice", "bob"]);
+
+    const one = page.entries.find((e) => e.actor.id === "alice");
+    const detail = (await (await app.request(`/v1/audit/entries/${one?.id ?? ""}`)).json()) as {
+      actor: { name: string | null };
+    };
+    expect(detail.actor.name).toBe("Alice A");
+  });
+
   it("lists newest first, filters, and pages with a stable keyset cursor", async () => {
     const t = uuidv7();
     for (let i = 0; i < 5; i += 1) {

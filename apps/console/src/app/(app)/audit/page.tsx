@@ -72,6 +72,7 @@ function Entry({ id, onClose }: { id: string | null; onClose: () => void }) {
             <dd className={s.detailValue}>{new Date(entry.data.at).toLocaleString()}</dd>
             <dt className="muted">Who</dt>
             <dd className={`num ${s.detailValue ?? ""}`}>
+              {entry.data.actor.name ? `${entry.data.actor.name} · ` : ""}
               {entry.data.actor.type} {entry.data.actor.id}
             </dd>
             <dt className="muted">Action</dt>
@@ -275,7 +276,11 @@ function AuditView() {
                   <td className="num">{new Date(r.at).toLocaleString()}</td>
                   <td>{r.action}</td>
                   <td>{r.entity.type}</td>
-                  <td className="num">{r.actor.id.slice(-8)}</td>
+                  {r.actor.name ? (
+                    <td title={r.actor.id}>{r.actor.name}</td>
+                  ) : (
+                    <td className="num">{r.actor.id.slice(-8)}</td>
+                  )}
                   <td>
                     <Button
                       variant="ghost"

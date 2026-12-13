@@ -131,6 +131,9 @@
               "id": {
                 "type": "string"
               },
+              "name": {
+                "type": ["string", "null"]
+              },
               "type": {
                 "type": "string"
               }
@@ -172,6 +175,9 @@
             "properties": {
               "id": {
                 "type": "string"
+              },
+              "name": {
+                "type": ["string", "null"]
               },
               "type": {
                 "type": "string"
