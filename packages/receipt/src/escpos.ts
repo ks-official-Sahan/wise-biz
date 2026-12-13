@@ -282,6 +282,8 @@ export function encodeEscPos(doc: ReceiptDoc, options: EscPosOptions = {}): Uint
         for (const r of row("Change", money(doc.changeMinor), cols)) text(r);
         bold(false);
       }
+      const kept = doc.changeToPointsMinor ?? 0;
+      if (kept > 0) for (const r of row("Kept as points", money(kept), cols)) text(r);
       if (doc.loyalty !== undefined) text(`Loyalty balance: ${doc.loyalty.balance}`);
       if (doc.note !== undefined) {
         rule();

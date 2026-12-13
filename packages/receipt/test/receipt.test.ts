@@ -199,6 +199,18 @@ describe("ESC/POS", () => {
   });
 });
 
+describe("change kept as points (ADR 0037)", () => {
+  it("prints the kept change under the change, on paper and on the web", () => {
+    const kept = { ...doc, changeMinor: 300, changeToPointsMinor: 75 };
+    const paper = view(encodeEscPos(kept, { timeZone: "UTC" }));
+    expect(paper).toMatch(/Change\s+3\.00/);
+    expect(paper).toMatch(/Kept as points\s+0\.75/);
+    expect(renderHtml(kept, { timeZone: "UTC" })).toContain("Kept as points");
+    expect(view(encodeEscPos(doc, { timeZone: "UTC" }))).not.toContain("Kept as points");
+    expect(renderHtml(doc, { timeZone: "UTC" })).not.toContain("Kept as points");
+  });
+});
+
 describe("layout helpers", () => {
   it("puts the amount on the right and wraps long names", () => {
     expect(row("Tea", "1.00", 16)).toEqual(["Tea         1.00"]);

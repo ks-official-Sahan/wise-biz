@@ -42,6 +42,8 @@ export interface ReceiptDoc {
   readonly totalMinor: number;
   readonly tenders: readonly { readonly label: string; readonly amountMinor: number }[];
   readonly changeMinor: number;
+  /** Change the customer kept as loyalty points instead of taking it (ADR 0037). */
+  readonly changeToPointsMinor?: number | undefined;
   readonly loyalty?: { readonly balance: string } | undefined;
   /** Special note for this sale. */
   readonly note?: string | undefined;

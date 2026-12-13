@@ -17,6 +17,7 @@ import { PointsPanel } from "../../loyalty/ui/PointsPanel.tsx";
 import { formatMinor } from "../../sell/model/view.ts";
 import { foreignCash, parseMajor, suggestedAmounts } from "../model/tender.ts";
 
+import { KeepPanel } from "./KeepPanel.tsx";
 import { QrCode } from "./QrCode.tsx";
 
 import type { LoyaltyView } from "../../loyalty/model/loyalty.ts";
@@ -65,6 +66,14 @@ export interface TenderSheetProps {
         readonly view: LoyaltyView;
         readonly customerId: string;
         readonly onRedeem: (amountMinor: number) => void;
+      }
+    | undefined;
+  /** Change to points (ADR 0037): used in the keep phase, after cash with change. */
+  readonly keep?:
+    | {
+        readonly customerAttached: boolean;
+        readonly onKeep: (minor: number, phone: string | undefined) => Promise<void>;
+        readonly onSkip: () => void;
       }
     | undefined;
 }
@@ -136,6 +145,11 @@ export function TenderSheet(p: TenderSheetProps) {
           ) : (
             <Text variant="heading">Paid in full</Text>
           )}
+          {(state.keptMinor ?? 0) > 0 ? (
+            <Text tone="muted" testID="tender-kept">
+              {`${formatMinor(state.keptMinor ?? 0, p.currency, p.locale)} kept as points`}
+            </Text>
+          ) : null}
           {state.printed === "failed" ? (
             <View role="alert" style={s.done}>
               <Text tone="danger" testID="tender-print-failed">
@@ -199,7 +213,16 @@ export function TenderSheet(p: TenderSheetProps) {
           </View>
         )}
 
-        {state.phase === "qr" ? (
+        {state.phase === "keep" && p.keep !== undefined ? (
+          <KeepPanel
+            keepableMinor={state.keepableMinor ?? 0}
+            currency={p.currency}
+            locale={p.locale}
+            customerAttached={p.keep.customerAttached}
+            onKeep={p.keep.onKeep}
+            onSkip={p.keep.onSkip}
+          />
+        ) : state.phase === "qr" ? (
           <View style={s.done}>
             {state.qr === undefined ? (
               <Badge tone="info" label="Getting the QR code" />
@@ -428,6 +451,7 @@ export function TenderSheet(p: TenderSheetProps) {
           disabled={
             state.phase === "card" ||
             state.phase === "qr" ||
+            state.phase === "keep" ||
             state.phase === "committing" ||
             captured
           }

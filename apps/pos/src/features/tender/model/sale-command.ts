@@ -1,6 +1,7 @@
 import { ENGINE_VERSION } from "@wise-biz/pricing-engine";
 
-import type { TenderEntry } from "./tender.ts";
+import { keptChange, type TenderEntry } from "./tender.ts";
+
 import type { Approval, CartLine } from "../../../state/slices.ts";
 import type { PricingContext } from "../../sell/model/context.ts";
 import type { PricedCart } from "@wise-biz/pricing-engine";
@@ -46,6 +47,7 @@ export function buildCompleteSale(
   f: SaleFacts,
 ): Record<string, unknown> {
   const byId = new Map(cart.map((l) => [l.id, l]));
+  const kept = keptChange(tenders);
   const lines = priced.lines.map((p) => {
     const l = byId.get(p.id);
     const discountMinor = [...p.lineDiscounts, ...p.cartDiscounts].reduce(
@@ -93,7 +95,12 @@ export function buildCompleteSale(
       kind: t.kind,
       amountMinor: t.amountMinor,
       ...(t.receivedMinor === undefined ? {} : { receivedMinor: t.receivedMinor }),
-      ...(t.changeMinor === undefined ? {} : { changeMinor: t.changeMinor }),
+      // With change kept, every domestic cash tender states its change, 0 too: the server checks the sum (ADR 0037).
+      ...(t.changeMinor !== undefined
+        ? { changeMinor: t.changeMinor }
+        : kept > 0 && t.kind === "cash" && t.foreign === undefined
+          ? { changeMinor: 0 }
+          : {}),
       ...(t.card === undefined ? {} : { card: t.card }),
       ...(t.foreign === undefined ? {} : { foreign: t.foreign }),
       ...(t.gateway === undefined ? {} : { gateway: t.gateway }),
@@ -112,6 +119,7 @@ export function buildCompleteSale(
     totalMinor: priced.totalMinor,
     cashRoundingMinor: priced.cashRoundingMinor,
     payableMinor: priced.payableMinor,
+    ...(kept > 0 ? { changeToPointsMinor: kept } : {}),
   };
 }
 

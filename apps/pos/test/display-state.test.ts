@@ -73,6 +73,11 @@ describe("customer display state", () => {
     expect(displayStateFor({ lines: [], totals, tender: done })).toMatchObject({
       message: "Thank you",
     });
+    const kept = { phase: "done", changeMinor: 5, keptMinor: 10 } as unknown as TenderState;
+    expect(displayStateFor({ lines: [], totals, tender: kept })).toMatchObject({
+      changeMinor: 5,
+      message: "Thank you. Change kept as points.",
+    });
     const paying = { phase: "tendering", changeMinor: 0 } as unknown as TenderState;
     expect(
       displayStateFor({ lines: [line("Tea", 1, 503)], totals, tender: paying })?.message,

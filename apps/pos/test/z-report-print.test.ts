@@ -26,6 +26,7 @@ const closed: CloseResult = {
     payOutMinor: 200,
     floatAddedMinor: 0,
     dropsMinor: 1000,
+    changeToPointsMinor: 0,
     expectedCashMinor: 12770,
     foreignCash: [{ currency: "EUR", salesMinor: 2000, voidedMinor: 500 }],
   },

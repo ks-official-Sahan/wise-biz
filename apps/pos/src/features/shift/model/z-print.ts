@@ -22,6 +22,9 @@ export function zReportDoc(
     { label: "Pay out", amountMinor: r.payOutMinor },
     { label: "Float added", amountMinor: r.floatAddedMinor },
     { label: "Drops", amountMinor: r.dropsMinor },
+    ...(r.changeToPointsMinor === 0
+      ? []
+      : [{ label: "Change kept as points", amountMinor: r.changeToPointsMinor }]),
     { label: "Expected cash", amountMinor: r.expectedCashMinor },
     { label: "Counted cash", amountMinor: closed.countedMinor },
     { label: v === 0 ? "Drawer matches" : v > 0 ? "Over" : "Short", amountMinor: Math.abs(v) },

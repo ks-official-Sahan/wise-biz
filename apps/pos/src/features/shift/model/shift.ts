@@ -191,7 +191,12 @@ export interface ZReport {
   readonly payOutMinor: number;
   readonly floatAddedMinor: number;
   readonly dropsMinor: number;
-  /** What the drawer should hold: float + cash sales + pay in + float added - cash refunds - pay out - drops. */
+  /** Change kept as loyalty points, net of voids in this shift: it stays in the drawer (ADR 0037). */
+  readonly changeToPointsMinor: number;
+  /**
+   * What the drawer should hold: float + cash sales + change kept as points + pay in + float added - cash refunds -
+   * pay out - drops.
+   */
   readonly expectedCashMinor: number;
   /** Foreign cash by currency, in its own minor units: counted apart from the base drawer. */
   readonly foreignCash: readonly { currency: string; salesMinor: number; voidedMinor: number }[];
@@ -205,6 +210,7 @@ interface SaleTender {
 }
 interface SaleBody {
   readonly payableMinor: number;
+  readonly changeToPointsMinor?: number;
   readonly tenders: readonly SaleTender[];
 }
 
@@ -241,6 +247,7 @@ export async function zReport(q: Queryable, shiftId: string): Promise<ZReport> {
   let salesMinor = 0;
   let voidedCount = 0;
   let cashSales = 0;
+  let kept = 0;
   const foreign = new Map<string, { salesMinor: number; voidedMinor: number }>();
   const foreignOf = (c: string) => {
     let f = foreign.get(c);
@@ -251,6 +258,7 @@ export async function zReport(q: Queryable, shiftId: string): Promise<ZReport> {
     const b = JSON.parse(s.body) as SaleBody;
     salesCount++;
     salesMinor += b.payableMinor;
+    kept += b.changeToPointsMinor ?? 0;
     for (const t of b.tenders) {
       byTender[t.kind] = (byTender[t.kind] ?? 0) + t.amountMinor;
       if (t.kind === "cash") cashSales += baseCash(t);
@@ -262,6 +270,7 @@ export async function zReport(q: Queryable, shiftId: string): Promise<ZReport> {
     const b = JSON.parse(v.body) as SaleBody;
     voidedCount++;
     salesMinor -= b.payableMinor;
+    kept -= b.changeToPointsMinor ?? 0;
     for (const t of b.tenders) {
       byTender[t.kind] = (byTender[t.kind] ?? 0) - t.amountMinor;
       if (t.kind === "cash") cashSales -= baseCash(t);
@@ -300,8 +309,16 @@ export async function zReport(q: Queryable, shiftId: string): Promise<ZReport> {
     payOutMinor: payOut,
     floatAddedMinor: floatAdded,
     dropsMinor: drops,
+    changeToPointsMinor: kept,
     expectedCashMinor:
-      shift.openingFloatMinor + cashSales + payIn + floatAdded - cashRefunds - payOut - drops,
+      shift.openingFloatMinor +
+      cashSales +
+      kept +
+      payIn +
+      floatAdded -
+      cashRefunds -
+      payOut -
+      drops,
     foreignCash: [...foreign]
       .map(([currency, f]) => ({ currency, ...f }))
       .sort((a, b) => a.currency.localeCompare(b.currency)),

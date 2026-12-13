@@ -39,6 +39,17 @@ interface SaleBody {
   tenders?: { kind: string; amountMinor: number }[];
 }
 
+const SETTINGS_SQL =
+  "SELECT payload FROM entities WHERE dataset = 'loyalty' AND entity = 'settings' AND entity_id = 'settings'";
+
+/** Whether change can be kept as points on a sale in `currency` (ADR 0037): loyalty synced, on, and in that currency. */
+export async function keepsChange(db: Queryable, currency: string): Promise<boolean> {
+  const r = await db.get<{ payload: string }>(SETTINGS_SQL);
+  if (r === undefined) return false;
+  const s = JSON.parse(r.payload) as Settings;
+  return s.enabled && s.currency === currency && s.pointValueMinor > 0;
+}
+
 /**
  * The synced loyalty state for one customer: settings, balance and the points this device already redeemed that the
  * pulled balance may not show yet. Three reads, no per-row lookups. Undefined until settings have been pulled.
@@ -49,9 +60,7 @@ export async function readLoyalty(
   now: number,
 ): Promise<LoyaltyView | undefined> {
   const [settingsRow, accountRow] = await Promise.all([
-    db.get<{ payload: string }>(
-      "SELECT payload FROM entities WHERE dataset = 'loyalty' AND entity = 'settings' AND entity_id = 'settings'",
-    ),
+    db.get<{ payload: string }>(SETTINGS_SQL),
     db.get<{ payload: string }>(
       "SELECT payload FROM entities WHERE dataset = 'loyalty' AND entity = 'account' AND entity_id = ?",
       [customerId],

@@ -1,13 +1,13 @@
 import { takeCardPayment } from "@wise-biz/payments-adapters";
 import { TransportError } from "@wise-biz/sync";
 
-import { cashTender, foreignCash, paid, remaining } from "./tender.ts";
+import { cashTender, foreignCash, keepableChange, paid, remaining } from "./tender.ts";
 
 import type { CommittedSale } from "./commit.ts";
 import type { TenderEntry } from "./tender.ts";
 import type { CardOutcome, IntentState, PaymentAdapter } from "@wise-biz/payments-adapters";
 
-export type TenderPhase = "tendering" | "card" | "qr" | "committing" | "done";
+export type TenderPhase = "tendering" | "card" | "qr" | "keep" | "committing" | "done";
 
 /** A gateway QR payment intent as the API answers it (`/v1/payments/terminal/intents`). */
 export interface QrIntent {
@@ -66,6 +66,10 @@ export interface TenderState {
   readonly qr?: { readonly payload: string; readonly amountMinor: number };
   /** A QR result is unknown: no new QR attempt until the cashier checks the payment. */
   readonly qrBlocked?: boolean;
+  /** In the keep phase: the most change the customer can keep as points (ADR 0037). */
+  readonly keepableMinor?: number;
+  /** Change the customer kept as points on this sale. */
+  readonly keptMinor?: number;
 }
 
 export interface TenderDeps {
@@ -76,14 +80,23 @@ export interface TenderDeps {
   readonly adapter: PaymentAdapter | undefined;
   readonly online: () => boolean;
   readonly newId: () => string;
-  /** Commits the sale locally with these tenders (one transaction). */
-  readonly commit: (tenders: readonly TenderEntry[], saleId: string) => Promise<CommittedSale>;
+  /**
+   * Commits the sale locally with these tenders (one transaction). `customerId` is set when the customer was found or
+   * joined while keeping change as points, and replaces the cart's (which was empty or the same).
+   */
+  readonly commit: (
+    tenders: readonly TenderEntry[],
+    saleId: string,
+    customerId?: string,
+  ) => Promise<CommittedSale>;
   /** Prints the receipt of a committed sale; rejects when the printer fails. Undefined: no printer set up. */
   readonly print:
     ((sale: CommittedSale, tenders: readonly TenderEntry[]) => Promise<void>) | undefined;
   readonly onChange: (state: TenderState) => void;
   /** QR payments through the gateway; undefined hides them. */
   readonly qr?: QrPort;
+  /** Offer change to points after cash with change (loyalty on in the sale's currency; ADR 0037). */
+  readonly keepOffer?: boolean;
   readonly sleep?: (ms: number) => Promise<void>;
   readonly now?: () => number;
 }
@@ -106,6 +119,10 @@ export function createTenderSession(d: TenderDeps) {
   let qr: TenderState["qr"];
   let qrCancel = false;
   let qrBlocked = false;
+  // Change to points: the amount, the customer it is for, and the cash tender whose change it came off.
+  let kept = 0;
+  let keptFor: string | undefined;
+  let keptOn: string | undefined;
   const qrCancelled = () => qrCancel; // set by cancelQr while takeQr awaits
   const sleep = d.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const now = d.now ?? Date.now;
@@ -125,6 +142,8 @@ export function createTenderSession(d: TenderDeps) {
     ...(cardBlocked ? { cardBlocked } : {}),
     ...(qr === undefined ? {} : { qr }),
     ...(qrBlocked ? { qrBlocked } : {}),
+    ...(phase === "keep" ? { keepableMinor: keepableChange(tenders) } : {}),
+    ...(kept > 0 ? { keptMinor: kept } : {}),
   });
   const emit = () => {
     d.onChange(snapshot());
@@ -192,7 +211,7 @@ export function createTenderSession(d: TenderDeps) {
     message = undefined;
     emit();
     try {
-      sale = await d.commit(tenders, d.saleRef);
+      sale = await d.commit(tenders, d.saleRef, keptFor);
     } catch (e) {
       phase = "tendering";
       message = {
@@ -238,8 +257,45 @@ export function createTenderSession(d: TenderDeps) {
         },
       ];
       message = undefined;
-      if (remaining(d.payableMinor, tenders) === 0) await finish();
-      else emit();
+      if (remaining(d.payableMinor, tenders) > 0) emit();
+      else if (d.keepOffer === true && keepableChange(tenders) > 0) {
+        phase = "keep"; // the customer may keep some change as points before the sale is saved
+        emit();
+      } else await finish();
+    },
+
+    /**
+     * The customer keeps `minor` of the change as points (ADR 0037): it comes off the cash tender's change and the sale
+     * is saved for `customerId`. Ignored outside the keep phase or above the change.
+     */
+    async keep(minor: number, customerId: string): Promise<void> {
+      if (phase !== "keep" || customerId === "") return;
+      const k = Math.trunc(minor);
+      let i = tenders.length - 1;
+      while (
+        i >= 0 &&
+        !(
+          tenders[i]?.kind === "cash" &&
+          tenders[i]?.foreign === undefined &&
+          (tenders[i]?.changeMinor ?? 0) >= k
+        )
+      )
+        i--;
+      const t = tenders[i];
+      if (t === undefined || !(k > 0)) return;
+      const { changeMinor = 0, ...rest } = t;
+      tenders = tenders.map((x, j) =>
+        j !== i ? x : changeMinor > k ? { ...rest, changeMinor: changeMinor - k } : rest,
+      );
+      kept = k;
+      keptFor = customerId;
+      keptOn = t.id;
+      await finish();
+    },
+
+    /** The customer takes all the change: the sale is saved as it was. */
+    async skipKeep(): Promise<void> {
+      if (phase === "keep") await finish();
     },
 
     /** Cash in another currency at a synced rate; change is given in the sale currency. */
@@ -442,6 +498,14 @@ export function createTenderSession(d: TenderDeps) {
       if (phase !== "tendering") return;
       const t = tenders.find((x) => x.id === id);
       if (t === undefined || t.kind === "card" || t.gateway !== undefined) return;
+      // A failed save after a keep: hand the kept change back to its tender, so no sale keeps change it no longer has.
+      if (kept > 0)
+        tenders = tenders.map((x) =>
+          x.id !== keptOn ? x : { ...x, changeMinor: (x.changeMinor ?? 0) + kept },
+        );
+      kept = 0;
+      keptFor = undefined;
+      keptOn = undefined;
       tenders = tenders.filter((x) => x.id !== id);
       emit();
     },

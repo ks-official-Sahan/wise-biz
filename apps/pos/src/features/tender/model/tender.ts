@@ -114,6 +114,41 @@ export function suggestedAmounts(remainingMinor: number, currency: string, max =
   return [...out].sort((a, b) => a - b).slice(0, max);
 }
 
+/** Change the customer can keep as points (ADR 0037): domestic cash change only, the rule the server checks. */
+/** Change the customer kept as points: domestic cash handed over but neither applied nor given back (ADR 0037). */
+export const keptChange = (tenders: readonly TenderEntry[]): number =>
+  tenders.reduce(
+    (n, t) =>
+      t.kind === "cash" && t.foreign === undefined && t.receivedMinor !== undefined
+        ? n + t.receivedMinor - t.amountMinor - (t.changeMinor ?? 0)
+        : n,
+    0,
+  );
+
+/** Change the customer can still keep as points: the domestic cash change (foreign change is never kept). */
+export const keepableChange = (tenders: readonly TenderEntry[]): number =>
+  tenders.reduce(
+    (n, t) => (t.kind === "cash" && t.foreign === undefined ? n + (t.changeMinor ?? 0) : n),
+    0,
+  );
+
+/**
+ * Quick picks for change to points: the amounts that leave round change (to 0.10, 0.50, 1, 5, 10 … of the currency),
+ * smallest first, and all of it last. The cashier can still type any amount up to the change.
+ */
+export function keepPicks(changeMinor: number, currency: string, max = 4): number[] {
+  if (changeMinor <= 0) return [];
+  const unit = minorPerMajor(currency);
+  const out = new Set<number>();
+  for (const step of [unit / 10, unit / 2, unit, unit * 5, unit * 10, unit * 50, unit * 100]) {
+    if (!Number.isInteger(step)) continue;
+    const k = changeMinor % step;
+    if (k > 0) out.add(k);
+  }
+  out.delete(changeMinor);
+  return [...[...out].sort((a, b) => a - b).slice(0, max - 1), changeMinor];
+}
+
 /** "19.85" -> 1985 in USD, "500" -> 500 in JPY. Undefined for text that is not an amount in this currency. */
 export function parseMajor(text: string, currency: string): number | undefined {
   const digits = Math.round(Math.log10(minorPerMajor(currency)));

@@ -2,8 +2,9 @@ import { receiptCode } from "@wise-biz/receipt";
 
 import { formatMinor } from "../../sell/model/view.ts";
 
+import { keptChange, type TenderEntry } from "./tender.ts";
+
 import type { CommittedSale } from "./commit.ts";
-import type { TenderEntry } from "./tender.ts";
 import type { CartLine } from "../../../state/slices.ts";
 import type { CartPricing } from "../../sell/model/view.ts";
 import type { ReceiptDoc } from "@wise-biz/receipt";
@@ -93,6 +94,7 @@ export function buildReceiptDoc(o: {
           : (t.receivedMinor ?? t.amountMinor),
     })),
     changeMinor: change,
+    ...(keptChange(o.tenders) > 0 ? { changeToPointsMinor: keptChange(o.tenders) } : {}),
     ...(o.note === null || o.note === undefined ? {} : { note: o.note }),
     ...(o.store.footer === undefined ? {} : { footer: o.store.footer }),
     ...(o.store.blocks === undefined ? {} : { blocks: o.store.blocks }),

@@ -20,10 +20,12 @@ function setup(
     printFails?: boolean;
     noPrinter?: boolean;
     qr?: QrPort;
+    keepOffer?: boolean;
   } = {},
 ) {
   let t = 1_000;
   const committed: TenderEntry[][] = [];
+  const joined: (string | undefined)[] = [];
   const printed: number[] = [];
   const states: TenderState[] = [];
   let n = 0;
@@ -41,10 +43,11 @@ function setup(
     adapter: scenario === undefined ? undefined : createMockAdapter({ scenario, now: clock.now }),
     online: () => over.online ?? true,
     newId: () => `t${String(++n)}`,
-    commit: (tenders) => {
+    commit: (tenders, _id, customerId) => {
       if (over.commitFails === true)
         return Promise.reject(new Error("The sale could not be saved."));
       committed.push([...tenders]);
+      joined.push(customerId);
       return Promise.resolve(sale);
     },
     print:
@@ -57,9 +60,10 @@ function setup(
           },
     onChange: (s) => states.push(s),
     ...(over.qr === undefined ? {} : { qr: over.qr }),
+    ...(over.keepOffer === undefined ? {} : { keepOffer: over.keepOffer }),
     ...clock,
   });
-  return { session, committed, printed, states };
+  return { session, committed, printed, states, joined };
 }
 
 describe("cash", () => {
@@ -491,5 +495,68 @@ describe("qr", () => {
     const none = setup(undefined);
     await none.session.takeQr();
     expect(none.session.state().phase).toBe("tendering");
+  });
+});
+
+describe("change to points (ADR 0037)", () => {
+  it("offers the cash change before saving and takes the kept part off the change", async () => {
+    const { session, committed, joined } = setup(undefined, { keepOffer: true });
+    await session.addCash(2000);
+    expect(session.state()).toMatchObject({ phase: "keep", keepableMinor: 15, changeMinor: 15 });
+    expect(committed).toHaveLength(0);
+    await session.keep(10, "c1");
+    expect(session.state()).toMatchObject({ phase: "done", changeMinor: 5, keptMinor: 10 });
+    expect(committed[0]).toEqual([
+      { id: "t1", kind: "cash", amountMinor: 1985, receivedMinor: 2000, changeMinor: 5 },
+    ]);
+    expect(joined).toEqual(["c1"]);
+  });
+
+  it("keeps all of the change: no change left on the tender, the cash handed over stays", async () => {
+    const { session, committed } = setup(undefined, { keepOffer: true });
+    await session.addCash(2000);
+    await session.keep(15, "c1");
+    expect(committed[0]).toEqual([
+      { id: "t1", kind: "cash", amountMinor: 1985, receivedMinor: 2000 },
+    ]);
+  });
+
+  it("ignores amounts over the change or not above zero, and no thanks saves as it was", async () => {
+    const { session, committed, joined } = setup(undefined, { keepOffer: true });
+    await session.addCash(2000);
+    await session.keep(16, "c1");
+    await session.keep(0, "c1");
+    await session.keep(5, "");
+    expect(session.state().phase).toBe("keep");
+    await session.skipKeep();
+    expect(session.state()).toMatchObject({ phase: "done", changeMinor: 15 });
+    expect(session.state().keptMinor).toBeUndefined();
+    expect(committed[0]?.[0]?.changeMinor).toBe(15);
+    expect(joined).toEqual([undefined]);
+  });
+
+  it("makes no offer without change, without loyalty, or outside the keep phase", async () => {
+    const exact = setup(undefined, { keepOffer: true });
+    await exact.session.addCash(1985);
+    expect(exact.session.state().phase).toBe("done");
+    const off = setup(undefined);
+    await off.session.addCash(2000);
+    expect(off.session.state().phase).toBe("done");
+    await off.session.keep(5, "c1");
+    expect(off.committed).toHaveLength(1);
+  });
+
+  it("hands the kept change back when a failed save is undone", async () => {
+    const { session } = setup(undefined, { keepOffer: true, commitFails: true });
+    await session.addCash(1000);
+    await session.addCash(1000);
+    expect(session.state()).toMatchObject({ phase: "keep", keepableMinor: 15 });
+    await session.keep(10, "c1");
+    expect(session.state()).toMatchObject({ phase: "tendering", keptMinor: 10, changeMinor: 5 });
+    const [first, second] = session.state().tenders;
+    session.removeTender(first!.id);
+    const s = session.state();
+    expect(s.keptMinor).toBeUndefined();
+    expect(s.tenders).toEqual([{ ...second, changeMinor: 15 }]);
   });
 });

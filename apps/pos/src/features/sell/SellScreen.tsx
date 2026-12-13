@@ -14,10 +14,11 @@ import { useController } from "../../ui/context.tsx";
 import { useAppSelector } from "../../ui/hooks.ts";
 import { COUNT_PERMISSION } from "../counts/model/counts.ts";
 import { CountSheet } from "../counts/ui/CountSheet.tsx";
-import { customerLabel } from "../customers/model/attach.ts";
+import { customerLabel, joinByPhone } from "../customers/model/attach.ts";
 import { CustomerSheet } from "../customers/ui/CustomerSheet.tsx";
 import { DevicesSheet } from "../devices/DevicesSheet.tsx";
 import { displayStateFor } from "../devices/model/display-state.ts";
+import { keepsChange } from "../loyalty/model/loyalty.ts";
 import { OperationsSheet } from "../operations/OperationsSheet.tsx";
 import { OrderQueueSheet } from "../orders/ui/OrderQueueSheet.tsx";
 import { QuoteSheet } from "../orders/ui/QuoteSheet.tsx";
@@ -152,6 +153,8 @@ export function SellScreen({
     state: TenderState;
     payable: number;
     fx: readonly FxOption[];
+    /** The cart's customer when payment started; keeping change as points without one asks for a mobile number. */
+    customerId: string | null;
   }>();
 
   const tenderState = tender?.state;
@@ -294,8 +297,10 @@ export function SellScreen({
       })),
       // Foreign cash is optional: a bad rate row must never block taking payment.
       loadFxRates(deps.db, pricing.totals.currency, Date.now()).catch((): FxOption[] => []),
+      // Change to points is optional too (ADR 0037): a bad settings row only hides the offer.
+      keepsChange(deps.db, pricing.totals.currency).catch(() => false),
     ])
-      .then(([locations, layout, fx]) => {
+      .then(([locations, layout, fx, keepOffer]) => {
         if (!locations.ready) {
           say(
             "This branch has no stock location yet. Wait for the first sync to finish.",
@@ -314,7 +319,8 @@ export function SellScreen({
           online: browserOnline,
           newId: uuidv7,
           qr: controller.qr,
-          commit: (tenders, id) =>
+          keepOffer,
+          commit: (tenders, id, joined) =>
             commitSale(
               {
                 transaction: deps.transaction,
@@ -324,7 +330,15 @@ export function SellScreen({
                 locationOf: locations.locationOf,
                 operatorId: operator,
               },
-              { pricing, cart: lines, tenders, customerId, approvals, saleId: id, quoteId },
+              {
+                pricing,
+                cart: lines,
+                tenders,
+                customerId: joined ?? customerId,
+                approvals,
+                saleId: id,
+                quoteId,
+              },
             ),
           print:
             printer === undefined
@@ -360,7 +374,13 @@ export function SellScreen({
             setTender((t) => (t?.session !== session ? t : { ...t, state }));
           },
         });
-        setTender({ session, state: session.state(), payable: pricing.totals.totalMinor, fx });
+        setTender({
+          session,
+          state: session.state(),
+          payable: pricing.totals.totalMinor,
+          fx,
+          customerId,
+        });
       })
       .catch(reportError);
   }, [controller, device, devices, locale, model, say, store]);
@@ -605,6 +625,19 @@ export function SellScreen({
           }
           onCash={(m) => {
             tender.session.addCash(m).catch(reportError);
+          }}
+          keep={{
+            customerAttached: tender.customerId !== null,
+            onKeep: async (minor, phone) => {
+              const id =
+                phone === undefined
+                  ? tender.customerId
+                  : (await joinByPhone(controller.customers, phone)).id;
+              if (id !== null) await tender.session.keep(minor, id);
+            },
+            onSkip: () => {
+              tender.session.skipKeep().catch(reportError);
+            },
           }}
           fx={tender.fx}
           onForeignCash={(f) => {

@@ -396,6 +396,40 @@ describe("returns", () => {
   });
 });
 
+describe("change to points (ADR 0037)", () => {
+  it("counts kept change in the drawer and hands it back on a void", async () => {
+    const fx = await setup();
+    const s = await openShift(shiftDeps(fx), { floatMinor: 5000, currency: "USD" });
+    const ring = async () => {
+      await fx.model.addVariant(ids.tea, "2");
+      await fx.model.addVariant(ids.rice, "1");
+      const pricing = fx.model.pricing()!;
+      const sale = await commitSale(fx.deps, {
+        pricing,
+        cart: linesOf(fx.store),
+        tenders: [
+          { id: uuidv7(), kind: "cash", amountMinor: 1985, receivedMinor: 2000, changeMinor: 5 },
+        ],
+        customerId: uuidv7(),
+        approvals: [],
+      });
+      await fx.model.finish();
+      return sale;
+    };
+    await ring();
+    const b = await ring();
+    expect(await zReport(fx.db, s.id)).toMatchObject({
+      changeToPointsMinor: 20,
+      expectedCashMinor: 5000 + 2 * 1985 + 20,
+    });
+    await voidSale(voidDeps(fx), { saleId: b.saleId, reason: "left" });
+    expect(await zReport(fx.db, s.id)).toMatchObject({
+      changeToPointsMinor: 10,
+      expectedCashMinor: 5000 + 1985 + 10,
+    });
+  });
+});
+
 describe("void", () => {
   it("voids in the window: stock back, drawer cash out, valid command", async () => {
     const fx = await setup();

@@ -67,6 +67,9 @@ export function renderHtml(
   const paid = [
     ...doc.tenders.map((t) => ({ label: t.label, value: m(t.amountMinor) })),
     ...(doc.changeMinor > 0 ? [{ label: "Change", value: m(doc.changeMinor), strong: true }] : []),
+    ...((doc.changeToPointsMinor ?? 0) > 0
+      ? [{ label: "Kept as points", value: m(doc.changeToPointsMinor ?? 0) }]
+      : []),
   ];
   const link = doc.qrUrl === undefined ? undefined : safeUrl(doc.qrUrl);
   const para = (items: readonly string[] | undefined) =>

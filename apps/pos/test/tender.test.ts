@@ -367,3 +367,82 @@ describe("review fixes", () => {
     expect(types).toEqual(["open_shift", "complete_sale", "open_shift", "complete_sale"]);
   });
 });
+
+describe("change to points (ADR 0037)", () => {
+  const card = { provider: "terminal", providerRef: "mock_sale", last4: "4242" } as const;
+  const cases: { name: string; tenders: (c: string) => TenderEntry[]; kept: number }[] = [
+    {
+      name: "keeps all of the change (no change left on the tender)",
+      tenders: () => [{ id: uuidv7(), kind: "cash", amountMinor: 1985, receivedMinor: 2000 }],
+      kept: 15,
+    },
+    {
+      name: "keeps part of the change over two cash tenders",
+      tenders: () => [
+        { id: uuidv7(), kind: "cash", amountMinor: 1000, receivedMinor: 1000 },
+        { id: uuidv7(), kind: "cash", amountMinor: 985, receivedMinor: 1000, changeMinor: 5 },
+      ],
+      kept: 10,
+    },
+    {
+      name: "keeps only cash change on a card and cash sale",
+      tenders: () => [
+        { id: uuidv7(), kind: "card", amountMinor: 985, card },
+        { id: uuidv7(), kind: "cash", amountMinor: 1000, receivedMinor: 1500, changeMinor: 200 },
+      ],
+      kept: 300,
+    },
+    {
+      name: "keeps only domestic change after foreign cash",
+      tenders: () => [
+        {
+          id: uuidv7(),
+          kind: "cash",
+          amountMinor: 1100,
+          changeMinor: 0,
+          foreign: { currency: "EUR", amountMinor: 1000, fxRate: "1.1" },
+        },
+        { id: uuidv7(), kind: "cash", amountMinor: 885, receivedMinor: 1000, changeMinor: 15 },
+      ],
+      kept: 100,
+    },
+  ];
+  for (const c of cases)
+    it(c.name, async () => {
+      const { outbox, model, store, deps } = await setup();
+      await model.addVariant(ids.tea, "2");
+      await model.addVariant(ids.rice, "1");
+      const customerId = uuidv7();
+      await commitSale(deps, {
+        pricing: model.pricing()!,
+        cart: linesOf(store),
+        tenders: c.tenders(customerId),
+        customerId,
+        approvals: [],
+      });
+      const body = (await outbox.allPending()).find((p) => p.command.type === "complete_sale")
+        ?.command.body;
+      const parsed = CompleteSaleSchema.safeParse(body);
+      expect(parsed.success, JSON.stringify(parsed.error?.issues)).toBe(true);
+      expect(parsed.data).toMatchObject({ customerId, changeToPointsMinor: c.kept });
+    });
+
+  it("sends no kept change when the change is all given back", async () => {
+    const { outbox, model, store, deps } = await setup();
+    await model.addVariant(ids.tea, "2");
+    await model.addVariant(ids.rice, "1");
+    await commitSale(deps, {
+      pricing: model.pricing()!,
+      cart: linesOf(store),
+      tenders: [
+        { id: uuidv7(), kind: "cash", amountMinor: 1985, receivedMinor: 2000, changeMinor: 15 },
+      ],
+      customerId: null,
+      approvals: [],
+    });
+    const body = (await outbox.allPending()).find((p) => p.command.type === "complete_sale")
+      ?.command.body as Record<string, unknown>;
+    expect(body).not.toHaveProperty("changeToPointsMinor");
+    expect(CompleteSaleSchema.parse(body).changeToPointsMinor).toBe(0);
+  });
+});

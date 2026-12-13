@@ -25,7 +25,12 @@ export function displayStateFor(o: {
     totalMinor: Math.max(0, Math.round(o.totals.totalMinor)),
     changeMinor: done ? Math.max(0, o.tender?.changeMinor ?? 0) : 0,
     currency: o.totals.currency,
-    ...(done ? { message: "Thank you" } : {}),
+    ...(done
+      ? {
+          message:
+            (o.tender?.keptMinor ?? 0) > 0 ? "Thank you. Change kept as points." : "Thank you",
+        }
+      : {}),
     ...(o.tender?.phase === "qr" && o.tender.qr !== undefined
       ? { qr: { ...qrRuns(o.tender.qr.payload), amountMinor: o.tender.qr.amountMinor } }
       : {}),

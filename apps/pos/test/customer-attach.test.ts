@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   attachFromScan,
+  joinByPhone,
   lookupCustomer,
   quickCreate,
   recentCustomers,
@@ -137,5 +138,41 @@ describe("scan attach", () => {
     expect(store.getState().cart.customerId).toBe(cid);
     store.dispatch(cartSlice.actions.customerSet(null));
     expect(store.getState().cart.customerId).toBeNull();
+  });
+});
+
+describe("joinByPhone (ADR 0037)", () => {
+  const found = { id: cid, displayName: "Ann" };
+  it("uses the customer found online and creates no one", async () => {
+    const created: unknown[] = [];
+    const c = await joinByPhone(
+      {
+        lookup: () => Promise.resolve({ ok: true, customer: found }),
+        quickCreate: (i) => {
+          created.push(i);
+          return Promise.resolve(found);
+        },
+      },
+      "+10000000000",
+    );
+    expect(c).toEqual(found);
+    expect(created).toHaveLength(0);
+  });
+
+  it("joins a new loyalty member when not found or offline, named without the number", async () => {
+    for (const reason of ["not_found", "offline"] as const) {
+      const created: { displayName: string; phone?: string }[] = [];
+      await joinByPhone(
+        {
+          lookup: () => Promise.resolve({ ok: false, reason }),
+          quickCreate: (i) => {
+            created.push(i);
+            return Promise.resolve({ id: cid, displayName: i.displayName });
+          },
+        },
+        "+10000000000",
+      );
+      expect(created).toEqual([{ displayName: "Loyalty member", phone: "+10000000000" }]);
+    }
   });
 });

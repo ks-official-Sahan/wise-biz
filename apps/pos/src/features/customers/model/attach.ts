@@ -118,3 +118,16 @@ export interface CustomerPort {
     email?: string;
   }) => Promise<RecentCustomer>;
 }
+
+/**
+ * The customer behind a mobile number, for keeping change as points (ADR 0037): found online, or joined as a new
+ * loyalty member (queued, so it works offline; the server flags a phone that clashes instead of losing the sale).
+ */
+export async function joinByPhone(
+  port: Pick<CustomerPort, "lookup" | "quickCreate">,
+  phone: string,
+): Promise<RecentCustomer> {
+  const found = await port.lookup({ phone });
+  if (found.ok) return found.customer;
+  return port.quickCreate({ displayName: "Loyalty member", phone });
+}

@@ -122,6 +122,9 @@ export async function commitSale(deps: CommitDeps, input: CommitInput): Promise<
           payableMinor: priced.payableMinor,
           lines: command.lines,
           tenders: command.tenders,
+          ...(command.changeToPointsMinor === undefined
+            ? {}
+            : { changeToPointsMinor: command.changeToPointsMinor }),
         }),
       ],
     );
