@@ -251,6 +251,9 @@ Started 2026-11-08 at the owner's instruction, before the P1-16 gate passed (the
 - [x] (customers) `normalizePhone` stripped the trunk 0 after the tenant's own code on every call, so `+9400000000` changed on a second pass and the lookup hash could miss — done 2026-12-13 (6a13937): strip only when the 0 makes the number too long and it fits without it. Found by the property test in full check 24
 - [x] (checks) Full check 2026-12-13: check23 179/180 (stale `openapi.json` after the export summary changed, regenerated 43dcedb); check24 179/180 (the phone bug above)
 - [x] (2026-12-13) nginx sent `/p/:code` pay links to the console (404 behind nginx). Both configs now proxy `^/p/` to the API, uncached, `limit_req zone=api burst=20`; `nginx -t` passes on both (0ef9079).
+- [x] (2026-12-13 review) Invite limiter counted members without `tenancy:manage` (their 404s could exhaust the per-business bucket for an hour); both buckets now gate on `permits` (d3c9c01, e2e fails without it). Audit names sent non-UUID actor ids to a `uuid[]` cast (one bad row = 500 page); only UUIDv7 ids are looked up now (5ae6d18).
+- [x] (2026-12-13) check25 at 5c46347: 180/180 green, 13m55s. Haiku security review (invite limiter, `disabledPaths`, subject sanitiser): no findings. Haiku DB review (0018, coupon uses): 2 low, coupon note widened (9a8658a).
+- [ ] (2026-12-13 DB review, low) Tenancy grant backfills (0016-0018) run in one transaction and the version trigger row-locks each changed tenant until commit; batch per tenant in a no-transaction migration if tenant count grows large — owner: P1-15
 
 ## Decisions taken during build
 
