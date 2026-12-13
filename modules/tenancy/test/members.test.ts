@@ -20,6 +20,7 @@ import {
   setup,
 } from "./helpers.ts";
 
+import type { TenancyRepository } from "../src/ports/tenancy-repository.ts";
 import type pg from "pg";
 
 let pool: pg.Pool;
@@ -231,6 +232,49 @@ describe("PUT /v1/tenancy/members/:id/roles", () => {
       key(),
     );
     expect(demoteCo.status).toBe(409);
+  });
+
+  it("two owners demoting themselves at the same moment: one wins, one gets 409, an owner stays", async () => {
+    const b = await business();
+    const app = await ownerApp(pool, b.owner, b.tenantId);
+    const second = await inviteAndAccept(pool, b.owner, b.tenantId, "twin@example.com", [
+      b.ownerRoleId,
+    ]);
+    const members = await listMembers(app);
+    const idOf = (userId: string): string =>
+      members.find((m) => m.userId === userId)?.membershipId ?? "";
+    // Each request waits at the owner count until the other arrives (or 500 ms pass), so without the
+    // per-tenant lock both would count the other as an owner and both demotions would pass.
+    let arrived = 0;
+    let release = (): void => undefined;
+    const both = new Promise<void>((r) => (release = r));
+    const gated: TenancyRepository = {
+      ...drizzleTenancyRepository,
+      async countOtherActiveOwners(...args) {
+        if (++arrived === 2) release();
+        await Promise.race([both, new Promise((r) => setTimeout(r, 500))]);
+        return drizzleTenancyRepository.countOtherActiveOwners(...args);
+      },
+    };
+    const gatedApp = (userId: string) =>
+      memberAuth(pool, userId, b.tenantId).then((auth) =>
+        appFor(pool, auth, fakeSessions(), gated),
+      );
+    const [mine, theirs] = await Promise.all([gatedApp(b.owner), gatedApp(second.userId)]);
+    const statuses = await Promise.all([
+      put(mine, `/v1/tenancy/members/${idOf(b.owner)}/roles`, { roleIds: [b.cashierId] }, key()),
+      put(
+        theirs,
+        `/v1/tenancy/members/${idOf(second.userId)}/roles`,
+        { roleIds: [b.cashierId] },
+        key(),
+      ),
+    ]).then((rs) => rs.map((r) => r.status).sort());
+    expect(statuses).toEqual([200, 409]);
+    const owners = await inTenant(migrator, b.tenantId, (q) =>
+      q("select 1 from tenancy.membership_roles where role_id = $1", [b.ownerRoleId]),
+    );
+    expect(owners).toHaveLength(1);
   });
 
   it("only an owner may add or remove the owner role: a manager gets 404", async () => {
