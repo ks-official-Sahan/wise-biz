@@ -80,6 +80,13 @@ export interface DisplayState {
   readonly currency: string;
   readonly message?: string | undefined;
   readonly qrUrl?: string | undefined;
+  /** The payment QR as dark-module runs per row (`[start, length]`), drawn by the display without a QR encoder. */
+  readonly qr?: DisplayQr | undefined;
+}
+export interface DisplayQr {
+  readonly size: number;
+  readonly rows: readonly (readonly (readonly [number, number])[])[];
+  readonly amountMinor: number;
 }
 export interface ScreenInfo {
   readonly id: number;

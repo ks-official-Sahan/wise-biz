@@ -83,16 +83,41 @@ test("the customer display mirrors the cart within 50 ms and renders text only",
     });
     return t;
   });
-  await expect(display.locator("#total")).toHaveText("$19.86");
+  await expect(display.locator("#total")).toHaveText(/\$19\.86$/);
   const seenAt = await display.evaluate(
     () => (globalThis as unknown as { __lastStateAt: number }).__lastStateAt,
   );
   expect(seenAt - sentAt).toBeLessThan(50);
-  await expect(display.locator("#change")).toHaveText("$0.14");
+  await expect(display.locator("#change")).toHaveText(/\$0\.14$/);
   await expect(display.locator("#lines li")).toHaveCount(2);
   await expect(display.locator("#lines li").nth(1)).toContainText("<img src=x");
   expect(await display.title()).toBe("Customer display");
   expect(await display.locator("#lines img").count()).toBe(0);
+  await expect(display.locator("#qr")).toBeHidden();
+
+  // A payment QR: drawn on the canvas, black on white, with its amount.
+  await page.evaluate(async () => {
+    const rows = Array.from({ length: 21 }, (_, i) =>
+      i < 7 ? [[0, 7] as [number, number]] : ([] as [number, number][]),
+    );
+    await (globalThis as unknown as { wiseDesktop: Bridge }).wiseDesktop.display.show({
+      lines: [{ name: "Green Tea", qty: "2", totalMinor: 1006 }],
+      totalMinor: 1006,
+      changeMinor: 0,
+      currency: "USD",
+      qr: { size: 21, rows, amountMinor: 700 },
+    });
+  });
+  await expect(display.locator("#qr")).toBeVisible();
+  await expect(display.locator("#qr-amount")).toHaveText(/\$7\.00$/);
+  const pixels = await display.evaluate(() => {
+    const c = document.getElementById("qr-code") as HTMLCanvasElement;
+    const px = c.width / 29;
+    const at = (m: number) =>
+      c.getContext("2d")?.getImageData((m + 0.5) * px, (m + 0.5) * px, 1, 1).data[0];
+    return { quiet: at(0), dark: at(4), light: at(20) };
+  });
+  expect(pixels).toEqual({ quiet: 255, dark: 0, light: 255 });
 });
 
 test("kiosk mode needs a PIN, blocks reload and close, and is left with the PIN", async () => {

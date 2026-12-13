@@ -1,4 +1,4 @@
-import type { DisplayState, ScreenInfo } from "../shared/channels.ts";
+import type { DisplayQr, DisplayState, ScreenInfo } from "../shared/channels.ts";
 
 export class DisplayError extends Error {
   override readonly name = "DisplayError";
@@ -11,6 +11,44 @@ const MAX_MINOR = Number.MAX_SAFE_INTEGER;
 const isMinor = (n: unknown): n is number =>
   typeof n === "number" && Number.isSafeInteger(n) && n >= 0 && n <= MAX_MINOR;
 const text = (v: unknown, max = MAX_TEXT): v is string => typeof v === "string" && v.length <= max;
+
+/** QR versions 1 to 40: 21 to 177 modules a side, in steps of 4. */
+const isQrSize = (n: unknown): n is number =>
+  typeof n === "number" && Number.isInteger(n) && n >= 21 && n <= 177 && (n - 17) % 4 === 0;
+
+/** Each row: ordered, non-overlapping runs of dark modules inside the code. */
+function parseQr(raw: unknown): DisplayQr {
+  const q = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
+  const size = q.size;
+  if (
+    !isQrSize(size) ||
+    !Array.isArray(q.rows) ||
+    q.rows.length !== size ||
+    !isMinor(q.amountMinor)
+  )
+    throw new DisplayError("Invalid QR code.");
+  const rows = (q.rows as unknown[]).map((row) => {
+    if (!Array.isArray(row)) throw new DisplayError("Invalid QR code.");
+    let end = 0;
+    return (row as unknown[]).map((run): [number, number] => {
+      if (!Array.isArray(run) || run.length !== 2) throw new DisplayError("Invalid QR code.");
+      const [start, len] = run as unknown[];
+      if (
+        typeof start !== "number" ||
+        typeof len !== "number" ||
+        !Number.isInteger(start) ||
+        !Number.isInteger(len) ||
+        start < end ||
+        len < 1 ||
+        start + len > size
+      )
+        throw new DisplayError("Invalid QR code.");
+      end = start + len;
+      return [start, len];
+    });
+  });
+  return { size, rows, amountMinor: q.amountMinor };
+}
 
 /** Validates what the till pushes to the second screen: bounded, plain data. The page renders it with textContent only. */
 export function parseDisplayState(raw: unknown): DisplayState {
@@ -37,6 +75,7 @@ export function parseDisplayState(raw: unknown): DisplayState {
     currency: r.currency,
     ...(r.message === undefined ? {} : { message: r.message }),
     ...(r.qrUrl === undefined ? {} : { qrUrl: r.qrUrl }),
+    ...(r.qr === undefined ? {} : { qr: parseQr(r.qr) }),
   };
 }
 

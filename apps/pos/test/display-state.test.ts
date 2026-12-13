@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { displayStateFor } from "../src/features/devices/model/display-state.ts";
+import { qrRuns } from "../src/features/tender/model/qr.ts";
 
 import type { SellLine, SellTotals } from "../src/features/sell/ui/types.ts";
 import type { TenderState } from "../src/features/tender/model/session.ts";
@@ -22,6 +23,22 @@ const totals: SellTotals = {
 };
 
 describe("customer display state", () => {
+  it("shows the payment QR and its amount while the customer scans, then drops it", () => {
+    const payload = "000201010212wise-biz-test";
+    const scanning = {
+      phase: "qr",
+      changeMinor: 0,
+      qr: { payload, amountMinor: 700 },
+    } as unknown as TenderState;
+    const shown = displayStateFor({ lines: [line("Tea", 1, 503)], totals, tender: scanning });
+    expect(shown?.qr).toEqual({ ...qrRuns(payload), amountMinor: 700 });
+    expect(shown?.qr?.size).toBe(25);
+    const back = { phase: "tendering", changeMinor: 0 } as unknown as TenderState;
+    expect(
+      displayStateFor({ lines: [line("Tea", 1, 503)], totals, tender: back })?.qr,
+    ).toBeUndefined();
+  });
+
   it("shows the welcome screen for an empty cart", () => {
     expect(displayStateFor({ lines: [], totals })).toBeNull();
   });

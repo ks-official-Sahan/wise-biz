@@ -25,6 +25,45 @@ describe("display state", () => {
     expect(parseDisplayState({ ...state, extra: "dropped" })).toEqual(state);
   });
 
+  it("accepts a payment QR as ordered runs inside the code", () => {
+    const rows = Array.from({ length: 21 }, (_, i) =>
+      i % 2 === 0
+        ? [
+            [0, 7],
+            [14, 7],
+          ]
+        : [[3, 1]],
+    );
+    const qr = { size: 21, rows, amountMinor: 700 };
+    expect(parseDisplayState({ ...state, qr })).toEqual({ ...state, qr });
+  });
+
+  it("refuses a QR that is not a QR", () => {
+    const rows = (r: unknown) => Array.from({ length: 21 }, () => r);
+    const bad: unknown[] = [
+      { size: 20, rows: rows([]), amountMinor: 1 },
+      { size: 181, rows: rows([]), amountMinor: 1 },
+      { size: 21, rows: rows([]).slice(1), amountMinor: 1 },
+      { size: 21, rows: rows([]), amountMinor: -1 },
+      { size: 21, rows: rows([[20, 2]]), amountMinor: 1 },
+      { size: 21, rows: rows([[0, 0]]), amountMinor: 1 },
+      {
+        size: 21,
+        rows: rows([
+          [5, 2],
+          [6, 1],
+        ]),
+        amountMinor: 1,
+      },
+      { size: 21, rows: rows([[1.5, 1]]), amountMinor: 1 },
+      { size: 21, rows: rows([[1]]), amountMinor: 1 },
+      { size: 21, rows: rows("x"), amountMinor: 1 },
+      "qr",
+    ];
+    for (const qr of bad)
+      expect(() => parseDisplayState({ ...state, qr }), JSON.stringify(qr).slice(0, 60)).toThrow();
+  });
+
   it("refuses anything else", () => {
     const bad: unknown[] = [
       null,
