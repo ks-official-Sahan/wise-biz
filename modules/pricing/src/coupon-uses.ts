@@ -29,7 +29,8 @@ export interface CouponUsesConsumer {
 /**
  * Counts one use per coupon on each completed sale and gives it back when the sale is voided (never below 0). A return
  * keeps the use: the coupon was spent on a sale that stands. Shortcut: a voided sale whose use was never counted (sold
- * offline past the cap) still gives one back, so `uses` can read one low; exact needs a per-sale use row.
+ * offline past the cap, completed before this consumer existed, or its completed event dead-lettered) still gives one
+ * back, so `uses` can read low; exact needs a per-sale use row.
  * Each completed sale counts once; the bus runs it once per event (processed_events). The quote refuses
  * an exhausted coupon, but an offline till can still sell past the cap: that sale already happened, so it is never
  * rejected or retried. Its coupon stays at max_uses and the overrun is logged. Index: coupons_code_key.
