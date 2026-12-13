@@ -914,11 +914,11 @@ describe("coupon uses (sales.sale.completed consumer)", () => {
       )
     ).rows[0]?.uses;
   const warn = vi.fn();
-  const completed = (coupons: string[]) =>
+  const completed = (coupons: string[], type = "sales.sale.completed") =>
     withTenantTx(worker, { tenantId, requestId: "consumer" }, (client) =>
       createCouponUsesConsumer().handle(
         {
-          type: "sales.sale.completed",
+          type,
           payload: { tenantId, data: { saleId: uuidv7(), coupons } },
         },
         { client: client as never, logger: { warn } },
@@ -957,5 +957,15 @@ describe("coupon uses (sales.sale.completed consumer)", () => {
     expect(await uses("FREE1")).toBe(2);
     expect(warn).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(warn.mock.calls[0])).not.toContain("ONCE1");
+  });
+
+  it("a voided sale gives its coupon uses back, never below zero", async () => {
+    await completed(["Once1", "FREE1"], "sales.sale.voided");
+    expect(await uses("Once1")).toBe(0);
+    expect(await uses("FREE1")).toBe(1);
+    await completed(["ONCE1"], "sales.sale.voided");
+    expect(await uses("Once1")).toBe(0);
+    await completed(["once1"]);
+    expect(await uses("Once1")).toBe(1);
   });
 });

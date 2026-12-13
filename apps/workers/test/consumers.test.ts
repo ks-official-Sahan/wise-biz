@@ -30,7 +30,7 @@ describe("consumer set", () => {
       ["tenancy.invite-email", ["tenancy.member.invited@v1"]],
       ["search.catalog-projection", ["catalog.variant.upserted@v1"]],
       ["pricing.variant-facts", ["catalog.variant.upserted@v1"]],
-      ["pricing.coupon-uses", ["sales.sale.completed@v1"]],
+      ["pricing.coupon-uses", ["sales.sale.completed@v1", "sales.sale.voided@v1"]],
       ["inventory.variant-facts", ["catalog.variant.upserted@v1"]],
       [
         "sync.changes",

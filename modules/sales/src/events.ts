@@ -105,6 +105,8 @@ export const SaleVoidedV1 = defineEvent(
     occurredAt: z.string(),
     flags: z.array(z.string()),
     stock: z.array(stockLine),
+    /** The sale's coupon codes, so pricing gives their uses back. Absent on events written before it. */
+    coupons: z.array(z.string()).default([]),
   }),
 );
 

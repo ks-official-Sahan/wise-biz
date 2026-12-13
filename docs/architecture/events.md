@@ -78,7 +78,7 @@ Fat payloads of ids and integers only (no PII, no free text). Every one carries 
 | `loyalty.redemption.flagged` | A post-hoc settlement was recorded with `over_cap`, `insufficient_balance`, `account_closed`, `tender_mismatch`, `currency_mismatch` or `no_customer` (a loyalty tender on a sale with no customer: `customerId` is null, nobody debited) |
 | `loyalty.redemption.resolved` | A manager closed a flagged redemption (`POST /v1/loyalty/redemptions/{id}/resolve`, `loyalty:adjust`). Moves no points; the note is in the audit row only |
 
-Consumed by pricing (consumer `pricing.coupon-uses`): `sales.sale.completed` (increments `coupons.uses` per code, never past `max_uses`; voids and returns do not give uses back).
+Consumed by pricing (consumer `pricing.coupon-uses`): `sales.sale.completed` (increments `coupons.uses` per code, never past `max_uses`) and `sales.sale.voided` (gives each use back, never below 0; `coupons` field added to the void payload, default `[]`). A return keeps the use.
 
 Consumed by loyalty (consumer `loyalty.earn`): `sales.sale.completed`, `sales.sale.voided`, `sales.return.completed`, `customers.customer.erased`, `customers.customer.merged` (moves the source's balance and lifetime to the target with `merge_out` / `merge_in` ledger rows and records an alias; the two accounts each get a `loyalty.points.adjusted`).
 

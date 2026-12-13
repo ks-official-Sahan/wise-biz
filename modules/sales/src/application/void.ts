@@ -73,8 +73,9 @@ export async function voidSale(
       qty: string;
       sourceLine: number;
     }[];
+    coupons: string[];
   }>(
-    `select s.status, s.branch_id, s.invoice_no, s.payable_minor, s.currency, s.completed_at, s.stock
+    `select s.status, s.branch_id, s.invoice_no, s.payable_minor, s.currency, s.completed_at, s.stock, s.coupons
      from sales.sales s where s.tenant_id = $1 and s.id = $2 for update of s`,
     [t.tenantId, cmd.saleId],
   );
@@ -184,6 +185,7 @@ export async function voidSale(
           currency: sale.currency,
           occurredAt: occurredAt.toISOString(),
           flags: flagList,
+          coupons: sale.coupons,
           stock: reversal.map((m) => ({
             variantId: m.variantId,
             locationId: m.locationId,
