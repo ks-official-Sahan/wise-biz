@@ -179,6 +179,30 @@ describe("pay link issuer", () => {
       ]),
     );
     expect(r.rows).toEqual([{ revoked_by: by }]);
+    // The app role may UPDATE the revoke columns, so the database itself refuses to un-revoke.
+    await expect(
+      withTenantTx(fx.pool, { tenantId: T, requestId: uuidv7() }, (tx) =>
+        tx.query(
+          "update shortlinks.pay_links set revoked_at = null, revoked_by = null where id = $1",
+          [link.id],
+        ),
+      ),
+    ).rejects.toMatchObject({ code: "23514" });
+  });
+
+  it("lists an order's links from pay_links_order_idx without a sort", async () => {
+    await issue();
+    const r = await withTenantTx(fx.pool, { tenantId: T, requestId: uuidv7() }, async (tx) => {
+      await tx.query("set local enable_seqscan = off");
+      return tx.query<{ "QUERY PLAN": string }>(
+        `explain select id from shortlinks.pay_links
+          where tenant_id = $1 and order_id = $2 order by created_at desc, id desc limit 100`,
+        [T, ORDER],
+      );
+    });
+    const plan = r.rows.map((row) => row["QUERY PLAN"]).join("\n");
+    expect(plan).toContain("pay_links_order_idx");
+    expect(plan).not.toMatch(/\bSort\b/);
   });
 });
 

@@ -4,16 +4,29 @@
 --   * Revoke is a timestamp, never a delete: the audit trail and the order's link history stay readable.
 --   * pay_link_by_code skips revoked links, so the public page shows the same "not found" as for an unknown code.
 --   * wb_app reads every column except `code`: the code is a bearer secret, shown once when the link is made.
---   * expires_at must come after created_at (swapped NOT VALID, then validated: no long lock on existing rows).
+--   * expires_at must come after created_at. Both checks are added NOT VALID here and validated in 0005, a separate
+--     transaction, so this file's ACCESS EXCLUSIVE lock does not wait on a scan of existing rows.
+--   * A revoked link stays revoked: wb_app may UPDATE the revoke columns, so a trigger, not only the WHERE clause,
+--     refuses to un-revoke or re-stamp it.
+--   * The order-page index is built CONCURRENTLY in 0006.
 ALTER TABLE shortlinks.pay_links ADD COLUMN revoked_at timestamptz, ADD COLUMN revoked_by uuid;
 ALTER TABLE shortlinks.pay_links ADD CONSTRAINT pay_links_revoked_check
   CHECK ((revoked_at IS NULL) = (revoked_by IS NULL)) NOT VALID;
-ALTER TABLE shortlinks.pay_links VALIDATE CONSTRAINT pay_links_revoked_check;
 ALTER TABLE shortlinks.pay_links ADD CONSTRAINT pay_links_expiry_check CHECK (expires_at > created_at) NOT VALID;
-ALTER TABLE shortlinks.pay_links VALIDATE CONSTRAINT pay_links_expiry_check;
 
--- The order page lists its links, newest first.
-CREATE INDEX pay_links_order_idx ON shortlinks.pay_links (tenant_id, order_id, created_at DESC);
+CREATE FUNCTION shortlinks.pay_links_revoke_guard() RETURNS trigger
+  LANGUAGE plpgsql
+  SET search_path = pg_catalog, pg_temp
+AS $$
+BEGIN
+  IF OLD.revoked_at IS NOT NULL THEN
+    RAISE EXCEPTION 'pay link % is already revoked', OLD.id USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+CREATE TRIGGER pay_links_revoke_guard BEFORE UPDATE ON shortlinks.pay_links
+  FOR EACH ROW EXECUTE FUNCTION shortlinks.pay_links_revoke_guard();
 
 CREATE OR REPLACE FUNCTION shortlinks.pay_link_by_code(p_code text)
   RETURNS TABLE (tenant_id uuid, id uuid, order_id uuid, amount_minor bigint, expires_at timestamptz)
