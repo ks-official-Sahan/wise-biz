@@ -59,7 +59,12 @@ export function normalizePhone(raw: string, defaultCallingCode: string | null): 
     s = hasCode ? `+${s}` : `+${defaultCallingCode}${s.startsWith("0") ? s.slice(1) : s}`;
   }
   if (defaultCallingCode !== null && s.startsWith(`+${defaultCallingCode}0`)) {
-    s = `+${defaultCallingCode}${s.slice(defaultCallingCode.length + 2)}`;
+    // strip only when the 0 makes the number too long, so a second pass never strips again
+    const nsn = NSN[defaultCallingCode];
+    const rest = s.length - defaultCallingCode.length - 1;
+    if (!fits(rest, nsn) && fits(rest - 1, nsn)) {
+      s = `+${defaultCallingCode}${s.slice(defaultCallingCode.length + 2)}`;
+    }
   }
   return /^\+[1-9][0-9]{7,14}$/.test(s) ? s : null;
 }

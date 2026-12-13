@@ -40,6 +40,13 @@ describe("normalizePhone", () => {
   it("accepts + numbers without a country code", () => {
     expect(normalizePhone("+94770000001", null)).toBe("+94770000001");
   });
+  it("strips the trunk 0 only once, so normalizing again is a no-op", () => {
+    for (const raw of ["+9400000000", "+94000000000", "+940770000001"]) {
+      const n = normalizePhone(raw, "94");
+      expect(n).not.toBeNull();
+      expect(normalizePhone(n ?? "", "94")).toBe(n);
+    }
+  });
   it("is idempotent and format-insensitive", () => {
     fc.assert(
       fc.property(fc.stringMatching(/^[0-9]{9,12}$/), (d) => {
