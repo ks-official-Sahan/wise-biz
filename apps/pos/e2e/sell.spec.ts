@@ -146,6 +146,22 @@ test("shift: open with a float, sell, void inside the window, close with a match
   await page.getByTestId("ops-counted").fill("50.00");
   await page.getByTestId("ops-close").click();
   await expect(page.getByTestId("ops-variance")).toContainText("Drawer matches");
+  await page.getByTestId("ops-print-z").click();
+  await expect(page.getByText("Z-report sent to the printer.")).toBeVisible();
+});
+
+test("sign-out is refused while a sale waits to sync", async ({ page }) => {
+  await signIn(page);
+  await scan(page, TEA);
+  await page.getByTestId("sell-pay").click();
+  await page.getByTestId("tender-suggest-0").click();
+  await page.getByTestId("tender-new-sale").click();
+
+  await page.getByTestId("sign-out").click();
+  await expect(
+    page.getByText("Sales are still waiting to sync. Connect to the network and try again."),
+  ).toBeVisible();
+  await expect(page.getByTestId("sell-search")).toBeVisible();
 });
 
 test("shift: a short count is reported, and a return without permission asks for a supervisor", async ({
