@@ -1,4 +1,3 @@
-import { createServer } from "node:net";
 import { join } from "node:path";
 
 import { createPool, migrate } from "@wise-biz/db";
@@ -7,6 +6,8 @@ import { startRedis, testDatabase } from "@wise-biz/testing/containers";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { startServer } from "../src/server.ts";
+
+import { onFreePort } from "./helpers.ts";
 
 import type { RunningServer } from "../src/server.ts";
 import type { RedisHarness, TestDatabase } from "@wise-biz/testing/containers";
@@ -17,18 +18,6 @@ import type { RedisHarness, TestDatabase } from "@wise-biz/testing/containers";
  */
 const modulesDir = join(import.meta.dirname, "..", "..", "..", "modules");
 const ORIGIN = "http://localhost:3000";
-
-const freePort = (): Promise<number> =>
-  new Promise((resolve, reject) => {
-    const s = createServer();
-    s.once("error", reject);
-    s.listen(0, () => {
-      const { port } = s.address() as { port: number };
-      s.close(() => {
-        resolve(port);
-      });
-    });
-  });
 
 let redis: RedisHarness;
 let db: TestDatabase;
@@ -46,27 +35,29 @@ beforeAll(async () => {
     })),
   );
   identityPool = createPool(db.url("identity"), { max: 2 });
-  server = await startServer({
-    NODE_ENV: "test",
-    LOG_LEVEL: "fatal",
-    DATABASE_URL: db.url("app"),
-    DATABASE_IDENTITY_URL: db.url("identity"),
-    AUTH_SECRET: "wiring-test-secret-".padEnd(40, "x"),
-    AUTH_URL: "http://localhost:3001",
-    MAIL_FROM: "no-reply@wise-biz.local",
-    INVITE_SECRET: "wiring-invite-secret-".padEnd(40, "x"),
-    PIN_PEPPER: "wiring-pin-pepper-".padEnd(40, "x"),
-    CUSTOMER_KEK: "wiring-customer-kek-".padEnd(43, "x"),
-    STOREFRONT_SHOPPER_SECRET: "wiring-shopper-secret-".padEnd(40, "x"),
-    STORAGE_BUCKET: "test-bucket",
-    STORAGE_ACCESS_KEY_ID: "test-access",
-    STORAGE_SECRET_ACCESS_KEY: "test-secret-not-real",
-    CONSOLE_URL: "http://localhost:3001",
-    CORS_ORIGINS: ORIGIN,
-    REDIS_URL: redis.url,
-    PAYMENT_LINK_BASE_URL: "https://pay.example.test/",
-    PORT: String(await freePort()),
-  });
+  server = await onFreePort((port) =>
+    startServer({
+      NODE_ENV: "test",
+      LOG_LEVEL: "fatal",
+      DATABASE_URL: db.url("app"),
+      DATABASE_IDENTITY_URL: db.url("identity"),
+      AUTH_SECRET: "wiring-test-secret-".padEnd(40, "x"),
+      AUTH_URL: "http://localhost:3001",
+      MAIL_FROM: "no-reply@wise-biz.local",
+      INVITE_SECRET: "wiring-invite-secret-".padEnd(40, "x"),
+      PIN_PEPPER: "wiring-pin-pepper-".padEnd(40, "x"),
+      CUSTOMER_KEK: "wiring-customer-kek-".padEnd(43, "x"),
+      STOREFRONT_SHOPPER_SECRET: "wiring-shopper-secret-".padEnd(40, "x"),
+      STORAGE_BUCKET: "test-bucket",
+      STORAGE_ACCESS_KEY_ID: "test-access",
+      STORAGE_SECRET_ACCESS_KEY: "test-secret-not-real",
+      CONSOLE_URL: "http://localhost:3001",
+      CORS_ORIGINS: ORIGIN,
+      REDIS_URL: redis.url,
+      PAYMENT_LINK_BASE_URL: "https://pay.example.test/",
+      PORT: port,
+    }),
+  );
   base = `http://127.0.0.1:${String(server.port)}`;
 });
 afterAll(async () => {

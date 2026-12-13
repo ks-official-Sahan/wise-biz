@@ -12,6 +12,8 @@ import { SoftAuthenticator } from "../../../modules/identity/test/support/soft-a
 import { LIMITS } from "../src/kernel/auth/index.ts";
 import { startServer } from "../src/server.ts";
 
+import { onFreePort } from "./helpers.ts";
+
 import type { RunningServer } from "../src/server.ts";
 import type { AddressInfo, Socket } from "node:net";
 import type pg from "pg";
@@ -42,18 +44,6 @@ const MIGRATIONS = ["infra", "audit", "identity", "tenancy", "_template"].map((m
   module,
   dir: join(modulesDir, module, "migrations"),
 }));
-
-const freePort = (): Promise<number> =>
-  new Promise((resolve, reject) => {
-    const s = createServer();
-    s.once("error", reject);
-    s.listen(0, () => {
-      const { port } = s.address() as { port: number };
-      s.close(() => {
-        resolve(port);
-      });
-    });
-  });
 
 const stopQuietly = async (fn: () => Promise<unknown>): Promise<void> => {
   try {
@@ -262,29 +252,31 @@ async function bootStack(): Promise<Stack> {
   };
   try {
     await migrate(db.url("migrator"), MIGRATIONS);
-    const running: RunningServer = await startServer({
-      NODE_ENV: "test",
-      LOG_LEVEL: "fatal",
-      DATABASE_URL: db.url("app"),
-      DATABASE_IDENTITY_URL: db.url("identity"),
-      AUTH_SECRET: "e2e-identity-tenancy-secret".padEnd(40, "x"),
-      AUTH_URL,
-      AUTH_RP_ID: RP_ID,
-      CORS_ORIGINS: ORIGIN,
-      CONSOLE_URL,
-      INVITE_SECRET,
-      PIN_PEPPER: "test-pin-pepper-".padEnd(40, "x"),
-      CUSTOMER_KEK: "test-customer-kek-".padEnd(43, "x"),
-      STOREFRONT_SHOPPER_SECRET: "test-shopper-secret-".padEnd(40, "x"),
-      STORAGE_BUCKET: "test-bucket",
-      STORAGE_ACCESS_KEY_ID: "test-access",
-      STORAGE_SECRET_ACCESS_KEY: "test-secret-not-real",
-      MAIL_FROM,
-      MAIL_SMTP_HOST: "127.0.0.1",
-      MAIL_SMTP_PORT: String(mail.port),
-      REDIS_URL: redis.url,
-      PORT: String(await freePort()),
-    });
+    const running: RunningServer = await onFreePort((port) =>
+      startServer({
+        NODE_ENV: "test",
+        LOG_LEVEL: "fatal",
+        DATABASE_URL: db.url("app"),
+        DATABASE_IDENTITY_URL: db.url("identity"),
+        AUTH_SECRET: "e2e-identity-tenancy-secret".padEnd(40, "x"),
+        AUTH_URL,
+        AUTH_RP_ID: RP_ID,
+        CORS_ORIGINS: ORIGIN,
+        CONSOLE_URL,
+        INVITE_SECRET,
+        PIN_PEPPER: "test-pin-pepper-".padEnd(40, "x"),
+        CUSTOMER_KEK: "test-customer-kek-".padEnd(43, "x"),
+        STOREFRONT_SHOPPER_SECRET: "test-shopper-secret-".padEnd(40, "x"),
+        STORAGE_BUCKET: "test-bucket",
+        STORAGE_ACCESS_KEY_ID: "test-access",
+        STORAGE_SECRET_ACCESS_KEY: "test-secret-not-real",
+        MAIL_FROM,
+        MAIL_SMTP_HOST: "127.0.0.1",
+        MAIL_SMTP_PORT: String(mail.port),
+        REDIS_URL: redis.url,
+        PORT: port,
+      }),
+    );
     return {
       base: `http://127.0.0.1:${String(running.port)}`,
       mail,

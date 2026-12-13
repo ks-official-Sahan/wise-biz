@@ -1,3 +1,4 @@
+import { createServer } from "node:net";
 import { Writable } from "node:stream";
 
 import { createRoute, z } from "@hono/zod-openapi";
@@ -153,4 +154,29 @@ export function build(over: Partial<CreateAppOptions> = {}): {
     ...over,
   });
   return { app, logs };
+}
+
+/** A port the OS says is free right now. Another process can take it before you bind: use `onFreePort`. */
+export const freePort = (): Promise<number> =>
+  new Promise((resolve, reject) => {
+    const s = createServer();
+    s.once("error", reject);
+    s.listen(0, () => {
+      const { port } = s.address() as { port: number };
+      s.close(() => {
+        resolve(port);
+      });
+    });
+  });
+
+/** Starts on a free port and picks another when the port was taken in between (EADDRINUSE). */
+export async function onFreePort<T>(start: (port: string) => Promise<T>, tries = 3): Promise<T> {
+  for (let i = 1; ; i++) {
+    try {
+      return await start(String(await freePort()));
+    } catch (e) {
+      const taken = e instanceof Error && (e as NodeJS.ErrnoException).code === "EADDRINUSE";
+      if (!taken || i >= tries) throw e;
+    }
+  }
 }
