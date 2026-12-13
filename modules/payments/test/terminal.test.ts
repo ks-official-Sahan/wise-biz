@@ -349,7 +349,25 @@ describe("unclaimed captures", () => {
     expect(issues.rowCount).toBe(0);
   });
 
-  it("discovery: worker only, window capped at two days, partial index", async () => {
+  it("catches up a capture missed while the worker was down for ten days", async () => {
+    const w = world();
+    const id = uuidv7();
+    await w.open(w.app, { id, amountMinor: 900, currency: "USD" });
+    await w.capture(id);
+    await f.admin.query(
+      "update payments.intents set captured_at = now() - interval '10 days' where id = $1",
+      [id],
+    );
+    const jobs = { pool: f.worker, gateway: w.gateway, ids, now: () => new Date() };
+    expect(await runUnclaimed(jobs)).toBeGreaterThanOrEqual(1);
+    const issues = await f.admin.query(
+      "select 1 from payments.recon_issues where tenant_id = $1 and kind = 'unclaimed_capture' and subject_id = $2",
+      [w.T, id],
+    );
+    expect(issues.rowCount).toBe(1);
+  });
+
+  it("discovery: worker only, window capped at 30 days, partial index", async () => {
     const T = uuidv7();
     await f.admin.query(
       `insert into payments.intents (tenant_id, id, amount_minor, currency, method, provider, state, expires_at, created_by,
@@ -367,7 +385,8 @@ describe("unclaimed captures", () => {
         [fromH, toH],
       );
     expect((await due(120, 72)).rows.map((r) => r.t)).toContain(T);
-    expect((await due(121, 72)).rows).toEqual([]); // over two days: nothing
+    expect((await due(72 + 30 * 24, 72)).rows.map((r) => r.t)).toContain(T); // 30-day catch-up
+    expect((await due(72 + 30 * 24 + 1, 72)).rows).toEqual([]); // over 30 days: nothing
     expect((await due(72, 72)).rows).toEqual([]);
     await expect(
       f.pool.query("select payments.tenants_with_unclaimed(now() - interval '1 day', now())"),

@@ -490,7 +490,8 @@ describe("database", () => {
       [uuidv7()],
     );
     await f.admin.query("analyze payments.intents");
-    const c = await f.admin.connect();
+    // As the worker that runs it: its RLS policy and column grant are part of the plan.
+    const c = await f.worker.connect();
     try {
       await c.query("set random_page_cost = 1.1");
       const r = await c.query(`explain (format json) ${EXPIRY_SCAN_SQL}`, [
@@ -503,6 +504,25 @@ describe("database", () => {
     } finally {
       c.release();
     }
+  });
+});
+
+describe("grants", () => {
+  it("wb_app has column UPDATE only; wb_worker never reads QR payloads, hosted URLs or card details", async () => {
+    const r = await f.admin.query<{
+      app_update: boolean;
+      refunds_update: boolean;
+      hidden: string[];
+    }>(
+      `select has_table_privilege('wb_app', 'payments.intents', 'UPDATE') as app_update,
+              has_table_privilege('wb_app', 'payments.refunds', 'UPDATE') as refunds_update,
+              array(select c from unnest(array['qr_payload', 'redirect_url', 'card_brand', 'card_last4', 'auth_code']) c
+                     where has_column_privilege('wb_worker', 'payments.intents', c, 'SELECT') order by c) as hidden`,
+    );
+    expect(r.rows[0]).toEqual({ app_update: false, refunds_update: false, hidden: [] });
+    await expect(f.worker.query("select qr_payload from payments.intents limit 1")).rejects.toThrow(
+      /permission denied/,
+    );
   });
 });
 

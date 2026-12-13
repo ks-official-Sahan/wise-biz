@@ -385,17 +385,18 @@ export async function runSettlement(deps: JobDeps, opts: { day?: string } = {}):
 
 /** Offline window (offline-sync.md): a terminal capture no sale claimed by then is a reconciliation issue. */
 export const UNCLAIMED_AFTER_MS = 72 * 3_600_000;
+const UNCLAIMED_CATCH_UP_DAYS = 30;
 
 /**
- * Opens one `unclaimed_capture` issue per terminal capture no sale claimed within 72 h (captured 72 h–5 days ago;
- * the hourly run overlaps, and the unique key makes it idempotent). Never refunds: the shopper may have the goods.
- * Returns how many issues it opened.
- * shortcut: a worker down for more than two days skips older captures; add a catch-up cursor if that happens.
+ * Opens one `unclaimed_capture` issue per terminal capture no sale claimed within 72 h (captured 72 h–33 days ago,
+ * so a worker outage up to 30 days is caught up; the hourly run overlaps, and the unique key makes it idempotent).
+ * Never refunds: the shopper may have the goods. Returns how many issues it opened.
  */
 export async function runUnclaimed(deps: JobDeps): Promise<number> {
   const log = deps.logger ?? defaultLogger;
   const to = new Date(deps.now().getTime() - UNCLAIMED_AFTER_MS);
-  const from = new Date(to.getTime() - 2 * DAY_MS);
+  // 30 days back (the definer's cap), so captures missed while the worker was down still get an issue.
+  const from = new Date(to.getTime() - UNCLAIMED_CATCH_UP_DAYS * DAY_MS);
   // Tenant ids only (SECURITY DEFINER, intents_unclaimed_idx); outside any tx (it sets a tx-local setting).
   const due = await deps.pool.query<{ tenant_id: string }>(
     "select t as tenant_id from payments.tenants_with_unclaimed($1, $2) t",
