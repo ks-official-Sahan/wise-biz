@@ -2,6 +2,7 @@ import { createRoute, z } from "@hono/zod-openapi";
 import { defineEvent } from "@wise-biz/contracts";
 import { appendAudit, appendOutbox, withTenantTx } from "@wise-biz/db";
 import { DomainError } from "@wise-biz/errors";
+import { isUuidv7 } from "@wise-biz/ids";
 import { asRouteResponse, authorize, requireTenant, requireUser } from "@wise-biz/module-kit";
 
 import { csvLine } from "./csv.ts";
@@ -180,7 +181,12 @@ async function withNames<T extends { actor: { type: string; id: string } }>(
   names: AuditNames,
   entries: T[],
 ): Promise<T[]> {
-  const ids = [...new Set(entries.filter((e) => e.actor.type === "user").map((e) => e.actor.id))];
+  // actor_id is free text; identity ids are UUIDv7, and its lookup casts to uuid[], so other ids are never sent.
+  const ids = [
+    ...new Set(
+      entries.filter((e) => e.actor.type === "user" && isUuidv7(e.actor.id)).map((e) => e.actor.id),
+    ),
+  ];
   if (ids.length === 0) return entries;
   const found = await names.displayNames(ids);
   return entries.map((e) =>

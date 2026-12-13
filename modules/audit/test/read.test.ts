@@ -68,12 +68,14 @@ function appAs(tenantId: string, roles: string[]) {
   return app;
 }
 
-/** Identity fake: knows alice only; records each lookup so a test can count round trips. */
+/** Identity fake: knows ALICE only; records each lookup so a test can count round trips. */
+const ALICE = uuidv7();
+const BOB = uuidv7();
 const lookups: string[][] = [];
 const names = {
   displayNames(ids: readonly string[]) {
     lookups.push([...ids]);
-    return Promise.resolve(new Map(ids.filter((i) => i === "alice").map((i) => [i, "Alice A"])));
+    return Promise.resolve(new Map(ids.filter((i) => i === ALICE).map((i) => [i, "Alice A"])));
   },
 };
 
@@ -113,24 +115,29 @@ describe("GET /v1/audit/entries", () => {
   it("names user actors with one lookup per page; an unknown user has a null name", async () => {
     const t = uuidv7();
     await seed(t, [
-      { actorId: "alice", action: "x.created" },
-      { actorId: "bob", action: "x.created" },
-      { actorId: "alice", action: "x.updated" },
+      { actorId: ALICE, action: "x.created" },
+      { actorId: BOB, action: "x.created" },
+      { actorId: ALICE, action: "x.updated" },
+      // Not a user id identity could hold: never sent to the lookup (it casts to uuid[]), named null.
+      { actorId: "legacy-import", action: "x.created" },
     ]);
     const app = appAs(t, ["viewer"]);
     lookups.length = 0;
     const page = (await (await app.request("/v1/audit/entries")).json()) as {
       entries: { id: string; actor: { id: string; name: string | null } }[];
     };
-    expect(page.entries.map((e) => [e.actor.id, e.actor.name]).sort()).toEqual([
-      ["alice", "Alice A"],
-      ["alice", "Alice A"],
-      ["bob", null],
-    ]);
+    expect(page.entries.map((e) => [e.actor.id, e.actor.name]).sort()).toEqual(
+      [
+        [ALICE, "Alice A"],
+        [ALICE, "Alice A"],
+        [BOB, null],
+        ["legacy-import", null],
+      ].sort(),
+    );
     expect(lookups).toHaveLength(1);
-    expect([...(lookups[0] ?? [])].sort()).toEqual(["alice", "bob"]);
+    expect([...(lookups[0] ?? [])].sort()).toEqual([ALICE, BOB].sort());
 
-    const one = page.entries.find((e) => e.actor.id === "alice");
+    const one = page.entries.find((e) => e.actor.id === ALICE);
     const detail = (await (await app.request(`/v1/audit/entries/${one?.id ?? ""}`)).json()) as {
       actor: { name: string | null };
     };
