@@ -39,7 +39,8 @@ PIN rules: per-tenant unique, hashed with Argon2id + pepper, 5 tries → lockout
 - Email verification: `requireEmailVerification`, no auto sign-in, and a uniform sign-up response (same body for a new
   and an existing email), so sign-up no longer reveals registered addresses. Links point at `CONSOLE_URL`.
 - Second factor: emailed 6-digit OTP (Better Auth `twoFactor`), stored hashed, limited attempts per challenge; enabling
-  is confirmed by an emailed code. Backup codes are encrypted by the plugin.
+  is confirmed by an emailed code. The plugin's TOTP and backup-code routes are switched off (`disabledPaths`, 404):
+  the emailed code is the only second factor.
 - Passkeys (WebAuthn, `@better-auth/passkey`): RP ID `AUTH_RP_ID`, origins = the CORS allowlist. Registration needs a
   fresh session. A passkey is a full sign-in on its own, so user verification (PIN or biometrics) is required: an
   assertion without the UV flag is rejected (401 `USER_VERIFICATION_REQUIRED`) before the plugin verifies it.

@@ -53,6 +53,13 @@ export interface CreateIdentityOptions {
 
 export const SESSION_COOKIE_NAME = "__Host-wb_session";
 export const AUTH_BASE_PATH = "/v1/auth";
+/** Two-factor routes the email-OTP-only design does not use (relative to AUTH_BASE_PATH). */
+export const DISABLED_TWO_FACTOR_PATHS = [
+  "/two-factor/get-totp-uri",
+  "/two-factor/verify-totp",
+  "/two-factor/generate-backup-codes",
+  "/two-factor/verify-backup-code",
+] as const;
 /**
  * The ONLY header Better Auth reads the client IP from (sessions.ip_address). The API kernel overwrites it with the
  * IP it derived under TRUST_PROXY_HOPS and strips any client-sent value, so the stored address is not spoofable.
@@ -179,6 +186,9 @@ export function createIdentity(opts: CreateIdentityOptions): IdentityPort {
     },
     // The kernel rate-limits sign-in/sign-up (Redis, fail closed).
     rateLimit: { enabled: false },
+    // The second factor is an emailed code only. The plugin's TOTP and backup-code routes have no UI, so they answer
+    // 404 instead of offering a factor (or a bypass of the emailed code) nobody set up.
+    disabledPaths: [...DISABLED_TWO_FACTOR_PATHS],
     // Pinned: Better Auth's info/debug lines include email addresses (PII never reaches logs).
     logger: { level: "warn" },
     advanced: {

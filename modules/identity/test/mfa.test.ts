@@ -1,7 +1,7 @@
 import { isUuidv7 } from "@wise-biz/ids";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { SESSION_COOKIE_NAME } from "../src/index.ts";
+import { DISABLED_TWO_FACTOR_PATHS, SESSION_COOKIE_NAME } from "../src/index.ts";
 
 import {
   call,
@@ -201,6 +201,21 @@ describe("email OTP second factor", () => {
     });
     expect(ok.status).toBe(200);
     expect((await userRow(EMAIL)).two_factor_enabled).toBe(false);
+  });
+});
+
+describe("unused two-factor routes", () => {
+  it("TOTP and backup-code routes answer 404, even for an enrolled, signed-in user", async () => {
+    const jar = await enrol("mfa-unused@example.com");
+    for (const path of DISABLED_TWO_FACTOR_PATHS) {
+      for (const p of [path, `${path}/`]) {
+        const res = await call(h.identity, "POST", p, {
+          body: { password: PASSWORD, code: "123456" },
+          jar,
+        });
+        expect(res.status, p).toBe(404);
+      }
+    }
   });
 });
 
