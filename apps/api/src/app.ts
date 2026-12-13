@@ -376,6 +376,31 @@ export function createApp(opts: CreateAppOptions): OpenAPIHono<AppEnv> {
       limited,
     ),
   );
+  // Sending invites (exact path, so accept and revoke are not counted here): per admin and per business.
+  app.use(
+    "/v1/tenancy/invites",
+    rateLimit(
+      [
+        {
+          name: "invite:user",
+          ...LIMITS.invitePerUser,
+          subject: (c) => {
+            const auth = c.get("auth");
+            return auth.kind === "user" ? auth.userId : null;
+          },
+        },
+        {
+          name: "invite:tenant",
+          ...LIMITS.invitePerTenant,
+          subject: (c) => {
+            const auth = c.get("auth");
+            return auth.kind === "user" ? auth.tenantId : null;
+          },
+        },
+      ],
+      limited,
+    ),
+  );
   // Invite acceptance: per signed-in user (guessing tokens needs a session first), fail closed like the others.
   app.use(
     "/v1/tenancy/invites/accept",

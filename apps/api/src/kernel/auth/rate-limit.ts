@@ -153,6 +153,12 @@ export const LIMITS = {
   createBusinessPerUser: { limit: 5, windowMs: MINUTE },
   /** Invite acceptance per signed-in user (token guessing; fails closed like the others). */
   acceptInvitePerUser: { limit: 10, windowMs: MINUTE },
+  /**
+   * Sending invites: each one mails an address the sender chose, so cap how much mail one admin, or one business with
+   * several admins, can send. Re-inviting an expired invite counts too.
+   */
+  invitePerUser: { limit: 30, windowMs: 60 * MINUTE },
+  invitePerTenant: { limit: 100, windowMs: 60 * MINUTE },
   /** Every other unsafe /v1/auth/* route (change-password, update-user, revoke-*, sign-out...). */
   authWritePerSession: { limit: 10, windowMs: MINUTE },
   /** Same routes per client IP, whatever cookie is sent: a varied junk cookie must not buy a fresh bucket. */

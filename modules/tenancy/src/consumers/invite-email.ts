@@ -24,6 +24,18 @@ export interface InviteEmailDeps {
 
 export const INVITE_EMAIL_CONSUMER = "tenancy.invite-email";
 
+/** One line for a mail header: control characters become spaces, runs collapse, and the name is cut to 80 characters. */
+const graphemes = new Intl.Segmenter("en", { granularity: "grapheme" });
+const headerSafe = (s: string): string => {
+  const one = s
+    .replace(/[\p{Cc}\u2028\u2029]+/gu, " ")
+    .replace(/ {2,}/g, " ")
+    .trim();
+  return Array.from(graphemes.segment(one), (g) => g.segment)
+    .slice(0, 80)
+    .join("");
+};
+
 const escapeHtml = (s: string): string =>
   s
     .replace(/&/g, "&amp;")
@@ -65,7 +77,7 @@ export function createInviteEmailConsumer(deps: InviteEmailDeps): InviteEmailCon
       const { inviteId, tenantId, email, tenantName, expiresAt } = parsed.data;
       const token = inviteToken(deps.inviteSecret, tenantId, inviteId);
       const link = inviteAcceptLink(deps.consoleUrl, tenantId, inviteId, token);
-      const subject = `You are invited to ${tenantName} on wise-biz`;
+      const subject = `You are invited to ${headerSafe(tenantName)} on wise-biz`;
       const text = [
         `You have been invited to join ${tenantName} on wise-biz.`,
         "",

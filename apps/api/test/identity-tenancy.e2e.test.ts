@@ -1184,6 +1184,40 @@ describe("sign-in rate limit (Redis, per IP and per email)", () => {
   });
 });
 
+describe("invite rate limit (Redis, per admin and per business)", () => {
+  let stack: Stack;
+
+  beforeAll(async () => {
+    stack = await bootStack();
+  }, BOOT_TIMEOUT_MS);
+
+  afterAll(async () => {
+    await stack.close();
+  }, CLOSE_TIMEOUT_MS);
+
+  it("an admin's invites past the hourly cap get 429, and accepting an invite is not counted", async () => {
+    const owner = await enroll(stack, "Owner Ivo");
+    await createBusiness(stack, owner.cookie, "Mailer Co");
+    const roles = await roleIdsOf(stack, owner.cookie);
+    const roleIds = [must(roles.cashier, "cashier role")];
+    for (let i = 0; i < LIMITS.invitePerUser.limit; i++) {
+      const { reply } = await createInvite(stack, owner.cookie, { email: newEmail(), roleIds });
+      expect(reply.status).toBe(201);
+    }
+    const { reply: refused } = await createInvite(stack, owner.cookie, {
+      email: newEmail(),
+      roleIds,
+    });
+    expect(refused.status).toBe(429);
+    expect(problemOf(refused).code).toBe("RATE_LIMITED");
+    const accept = await send(stack, "POST", "/v1/tenancy/invites/accept", {
+      cookie: owner.cookie,
+      body: { tenantId: uuidv7(), inviteId: uuidv7(), token: "x" },
+    });
+    expect(accept.status).not.toBe(429);
+  });
+});
+
 describe("Redis outage fails closed for sign-in only", () => {
   let stack: Stack;
 

@@ -148,6 +148,22 @@ describe("invite consumer", () => {
     expect(mailer.sent[0]?.html).not.toContain("<Traders>");
   });
 
+  it("puts no line breaks or control characters from the tenant name in the subject, and caps its length", async () => {
+    const mailer = captureMailer();
+    const consumer = createInviteEmailConsumer({
+      mailer,
+      consoleUrl: "http://x",
+      inviteSecret: SECRET,
+    });
+    await consumer.handle({
+      payload: event({ tenantName: `Acme\r\nBcc: evil@example.com\u0007${"x".repeat(300)}` }),
+    });
+    const subject = mailer.sent[0]?.subject ?? "";
+    expect(subject).not.toMatch(/\p{Cc}/u);
+    expect(subject.length).toBeLessThanOrEqual(120);
+    expect(subject).toContain("Acme Bcc: evil@example.com");
+  });
+
   it("an event that does not match the schema throws (the bus retries, then dead-letters)", async () => {
     const consumer = createInviteEmailConsumer({
       mailer: captureMailer(),
