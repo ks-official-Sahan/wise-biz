@@ -46,13 +46,28 @@ test("the renderer has no Node and only the allowlisted bridge", async () => {
       null,
     keys: Object.keys((globalThis as { wiseDesktop?: object }).wiseDesktop ?? {}).sort(),
     db: Object.keys((globalThis as { wiseDesktop?: { db: object } }).wiseDesktop?.db ?? {}).sort(),
+    keyring: Object.keys(
+      (globalThis as { wiseDesktop?: { keyring: object } }).wiseDesktop?.keyring ?? {},
+    ).sort(),
   }));
   expect(facts.require).toBe("undefined");
   // The bundle shims `process.env` for Expo; real Node (versions.node) must not be there.
   expect(facts.nodeVersion).toBeNull();
-  expect(facts.keys).toEqual(["db", "display", "hw", "kiosk", "platform", "vault", "version"]);
+  expect(facts.keys).toEqual([
+    "db",
+    "display",
+    "hw",
+    "keyring",
+    "kiosk",
+    "platform",
+    "vault",
+    "version",
+  ]);
+  // Signing happens in the main process: the renderer can ask for a signature, never for the key.
+  expect(facts.keyring).toEqual(["generate", "open", "remove", "sign"]);
   expect(facts.db).toEqual(
-    ["all", "begin", "close", "commit", "exec", "get", "open", "rollback", "run"].sort(),
+    // wipe deletes this device's database on sign-out and takes no argument from the renderer.
+    ["all", "begin", "close", "commit", "exec", "get", "open", "rollback", "run", "wipe"].sort(),
   );
 });
 
