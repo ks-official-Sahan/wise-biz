@@ -37,13 +37,15 @@ interface Seed {
   earnMinorPerPoint?: number;
   tiers?: { name: string; rank: number; min: number; bps: number }[];
   enabled?: boolean;
+  /** Money minor units one point is worth (default 1). */
+  pointValue?: number;
 }
 async function tenant(seed: Seed = {}): Promise<string> {
   const t = uuidv7();
   await admin.query(
     `insert into loyalty.settings (tenant_id, enabled, currency, earn_minor_per_point, point_value_minor)
-     values ($1, $2, 'LKR', $3, 1)`,
-    [t, seed.enabled ?? true, seed.earnMinorPerPoint ?? 1],
+     values ($1, $2, 'LKR', $3, $4)`,
+    [t, seed.enabled ?? true, seed.earnMinorPerPoint ?? 1, seed.pointValue ?? 1],
   );
   for (const x of seed.tiers ?? [])
     await admin.query(
@@ -75,6 +77,8 @@ interface SaleOpts {
   variants?: string[];
   promotionIds?: string[];
   completedAt?: string;
+  /** Change kept as points (ADR 0037). */
+  keep?: number;
 }
 function sale(tenantId: string, o: SaleOpts = {}) {
   const saleId = o.saleId ?? uuidv7();
@@ -94,6 +98,7 @@ function sale(tenantId: string, o: SaleOpts = {}) {
         discountMinor: 7, // already inside totalMinor: must not be subtracted again
       })),
       tenders: o.tenders ?? [{ kind: "cash", amountMinor: 1000 }],
+      ...(o.keep === undefined ? {} : { changeToPointsMinor: o.keep }),
     }),
   };
 }
@@ -187,7 +192,133 @@ const pending = async (tenantId: string) =>
     ).rows[0]?.n,
   );
 
+const pendingOf = async (tenantId: string, customerId: string) =>
+  Number(
+    (
+      await admin.query<{ n: string }>(
+        "select pending_minor::text n from loyalty.accounts where tenant_id = $1 and customer_id = $2",
+        [tenantId, customerId],
+      )
+    ).rows[0]?.n ?? -1,
+  );
+const kinds = async (tenantId: string, customerId: string) =>
+  (
+    await admin.query<{ k: string; p: string }>(
+      `select entry_kind k, points::text p from loyalty.points_ledger
+        where tenant_id = $1 and customer_id = $2 and entry_kind in ('roundup', 'reverse_roundup') order by id`,
+      [tenantId, customerId],
+    )
+  ).rows.map((r) => `${r.k}:${r.p}`);
+
 describe("the loyalty consumer", () => {
+  describe("change to points (ADR 0037)", () => {
+    // One point is worth 100 minor units; the sales earn nothing (lines of 0) so only the round-up moves points.
+    const seed = { pointValue: 100, earnMinorPerPoint: 1_000_000 };
+
+    it("carries the part of a point and credits whole points, once, without moving lifetime", async () => {
+      const t = await tenant(seed);
+      const c = uuidv7();
+      await deliver(t, sale(t, { customerId: c, keep: 63 }).event);
+      expect(await pendingOf(t, c)).toBe(63);
+      expect(await snap(t, c)).toMatchObject({ balance: 0, lifetime: 0 });
+      const second = sale(t, { customerId: c, keep: 250 }).event;
+      await deliver(t, second);
+      await deliver(t, second);
+      // 63 + 250 = 313: three points, 13 carried.
+      expect(await pendingOf(t, c)).toBe(13);
+      expect(await snap(t, c)).toMatchObject({ balance: 3, lifetime: 0, sum: 3 });
+      expect(await kinds(t, c)).toEqual(["roundup:3"]);
+      const adj = (await outbox(t)).filter((e) => e.type === "loyalty.points.adjusted");
+      expect(adj.map((e) => e.payload.data.points)).toEqual([3]);
+    });
+
+    it("a void hands the kept change back: pending first, then whole points, once", async () => {
+      const t = await tenant(seed);
+      const c = uuidv7();
+      await deliver(t, sale(t, { customerId: c, keep: 63 }).event);
+      const s = sale(t, { customerId: c, keep: 250 });
+      await deliver(t, s.event);
+      await deliver(t, voided(t, s.saleId));
+      await deliver(t, voided(t, s.saleId));
+      // 13 - 250 = -237: borrow three points, 63 carried again: as if the sale never kept anything.
+      expect(await pendingOf(t, c)).toBe(63);
+      expect(await snap(t, c)).toMatchObject({ balance: 0, sum: 0, lifetime: 0 });
+      expect(await kinds(t, c)).toEqual(["roundup:3", "reverse_roundup:-3"]);
+    });
+
+    it("a void parked before its sale cancels the credit when the sale lands", async () => {
+      const t = await tenant(seed);
+      const c = uuidv7();
+      const s = sale(t, { customerId: c, keep: 250 });
+      await deliver(t, voided(t, s.saleId));
+      await deliver(t, s.event);
+      expect(await pendingOf(t, c)).toBe(0);
+      expect(await snap(t, c)).toMatchObject({ balance: 0, sum: 0 });
+    });
+
+    it("a void after the points were spent takes the balance into debt", async () => {
+      const t = await tenant(seed);
+      const c = uuidv7();
+      const s = sale(t, { customerId: c, keep: 200 });
+      await deliver(t, s.event);
+      await admin.query(
+        `with l as (insert into loyalty.points_ledger (tenant_id, id, customer_id, entry_kind, points, source_type, source_id, occurred_at)
+           values ($1, $2, $3, 'redeem', -2, 'test', $4, now()) returning points)
+         update loyalty.accounts set balance = balance + (select points from l) where tenant_id = $1 and customer_id = $3`,
+        [t, uuidv7(), c, uuidv7()],
+      );
+      await deliver(t, voided(t, s.saleId));
+      expect(await snap(t, c)).toMatchObject({ balance: -2, sum: -2 });
+      expect(await pendingOf(t, c)).toBe(0);
+    });
+
+    it("a return keeps the points", async () => {
+      const t = await tenant(seed);
+      const c = uuidv7();
+      const s = sale(t, { customerId: c, keep: 200 });
+      await deliver(t, s.event);
+      await deliver(t, returned(t, s.saleId, [{ saleLine: 0, refundMinor: 1000 }]));
+      expect(await snap(t, c)).toMatchObject({ balance: 2 });
+      expect(await kinds(t, c)).toEqual(["roundup:2"]);
+    });
+
+    it("credits nothing when the program is off, in another currency, or the account is closed", async () => {
+      const off = await tenant({ ...seed, enabled: false });
+      const c1 = uuidv7();
+      await deliver(off, sale(off, { customerId: c1, keep: 300 }).event);
+      expect(await snap(off, c1)).toBeNull();
+      const t = await tenant(seed);
+      const c2 = uuidv7();
+      await deliver(t, sale(t, { customerId: c2, keep: 300, currency: "USD" }).event);
+      expect(await snap(t, c2)).toBeNull();
+      const c3 = uuidv7();
+      await deliver(t, erased(t, c3));
+      await deliver(t, sale(t, { customerId: c3, keep: 300 }).event);
+      expect(await snap(t, c3)).toMatchObject({ balance: 0, status: "closed" });
+      expect(await pendingOf(t, c3)).toBe(0);
+    });
+
+    it("erasure zeroes the carried part; a merge moves it to the target", async () => {
+      const t = await tenant(seed);
+      const [a, b, x] = [uuidv7(), uuidv7(), uuidv7()];
+      await deliver(t, sale(t, { customerId: a, keep: 40 }).event);
+      await deliver(t, sale(t, { customerId: b, keep: 70 }).event);
+      await deliver(
+        t,
+        envelope(t, "customers.customer.merged", {
+          customerId: a,
+          intoId: b,
+          mergedAt: "2026-03-01T10:00:00.000Z",
+        }),
+      );
+      expect(await pendingOf(t, a)).toBe(0);
+      expect(await pendingOf(t, b)).toBe(110);
+      await deliver(t, sale(t, { customerId: x, keep: 99 }).event);
+      await deliver(t, erased(t, x));
+      expect(await pendingOf(t, x)).toBe(0);
+    });
+  });
+
   it("subscribes to the six events and ignores anything else", async () => {
     expect(consumer.name).toBe("loyalty.earn");
     expect(consumer.maxAttempts).toBe(8);

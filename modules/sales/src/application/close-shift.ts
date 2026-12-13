@@ -30,6 +30,8 @@ interface Totals {
   cash_sales: string;
   cash_voided: string;
   cash_refunds: string;
+  kept: string;
+  kept_voided: string;
   pay_in: string;
   pay_out: string;
   float_add: string;
@@ -69,6 +71,9 @@ async function shiftTotals(tx: TxHandle, tenantId: string, shiftId: string) {
        (select coalesce(sum(t.amount_minor), 0) from sales.return_tenders t join sales.returns r
           on r.tenant_id = t.tenant_id and r.id = t.return_id
           where t.tenant_id = $1 and r.shift_id = $2 and t.kind = 'cash') as cash_refunds,
+       (select coalesce(sum(change_to_points_minor), 0) from sales.sales where tenant_id = $1 and shift_id = $2) as kept,
+       (select coalesce(sum(s.change_to_points_minor), 0) from sales.voids v join sales.sales s
+          on s.tenant_id = v.tenant_id and s.id = v.sale_id where v.tenant_id = $1 and v.shift_id = $2) as kept_voided,
        (select coalesce(sum(amount_minor) filter (where kind = 'pay_in'), 0) from sales.cash_movements
           where tenant_id = $1 and shift_id = $2) as pay_in,
        (select coalesce(sum(amount_minor) filter (where kind = 'pay_out'), 0) from sales.cash_movements
@@ -136,8 +141,11 @@ export async function closeShift(
   const { totals: x, tenders, foreign } = await shiftTotals(tx, t.tenantId, cmd.id);
   const n = Number;
   const opening = n(shift.opening_float_minor);
+  // Change kept as points stays in the drawer; a void hands it back with the sale (ADR 0037).
+  const kept = n(x.kept) - n(x.kept_voided);
   const expected =
     opening +
+    kept +
     n(x.cash_sales) -
     n(x.cash_voided) -
     n(x.cash_refunds) +
@@ -169,6 +177,7 @@ export async function closeShift(
       payOutMinor: n(x.pay_out),
       floatAddMinor: n(x.float_add),
       dropsMinor: n(x.drops),
+      changeToPointsMinor: kept,
       expectedMinor: expected,
       countedMinor: cmd.countedCashMinor,
       overShortMinor: overShort,

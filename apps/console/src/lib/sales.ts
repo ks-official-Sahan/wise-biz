@@ -87,6 +87,8 @@ export interface ZReport {
     payOutMinor: number;
     floatAddMinor: number;
     dropsMinor: number;
+    /** Change kept as loyalty points (ADR 0037), net of voids; absent on Z-reports before it. */
+    changeToPointsMinor?: number;
     expectedMinor: number;
     countedMinor: number;
     overShortMinor: number;
@@ -278,6 +280,7 @@ export function cashWalk(z: ZReport): { label: string; minor: number }[] {
   return [
     { label: "Opening float", minor: c.openingFloatMinor },
     { label: "Cash sales", minor: c.salesMinor },
+    { label: "Change kept as points", minor: c.changeToPointsMinor ?? 0 },
     { label: "Pay in", minor: c.payInMinor },
     { label: "Float added", minor: c.floatAddMinor },
     { label: "Cash refunds", minor: -c.refundsMinor },

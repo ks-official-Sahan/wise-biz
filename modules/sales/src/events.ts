@@ -45,6 +45,8 @@ export const SaleCompletedV1 = defineEvent(
     totalMinor: int,
     cashRoundingMinor: int,
     payableMinor: int,
+    /** Change kept as loyalty points (ADR 0037); cash in the drawer outside the payable. 0 on older events. */
+    changeToPointsMinor: int.default(0),
     promotionIds: z.array(z.string()),
     coupons: z.array(z.string()),
     flags: z.array(z.string()),
@@ -158,6 +160,8 @@ export const ZReport = z.object({
     payOutMinor: int,
     floatAddMinor: int,
     dropsMinor: int,
+    /** Change kept as loyalty points, net of voids in the shift (ADR 0037). 0 on reports frozen before it. */
+    changeToPointsMinor: int.default(0),
     expectedMinor: int,
     countedMinor: int,
     overShortMinor: int,

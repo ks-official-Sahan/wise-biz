@@ -52,6 +52,8 @@ export const SaleSchema = z
     totalMinor: int,
     cashRoundingMinor: int,
     payableMinor: int,
+    /** Cash change the customer kept as loyalty points (ADR 0037); in the drawer, outside the payable. */
+    changeToPointsMinor: int,
     businessDate: date,
     flags: z.array(z.string()),
     completedAt: z.string(),

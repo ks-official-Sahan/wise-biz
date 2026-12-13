@@ -11,6 +11,8 @@ export const ENTRY_KINDS = [
   "erase",
   "merge_out",
   "merge_in",
+  "roundup",
+  "reverse_roundup",
 ] as const;
 export type EntryKind = (typeof ENTRY_KINDS)[number];
 
@@ -129,6 +131,26 @@ export async function post(
       status: x.status,
     })),
   };
+}
+
+/**
+ * Sets an account's carried part of a point (ADR 0037), creating the account when the change credited no whole point
+ * yet. Call under the customer lock, with the value computed from the locked read; the ledger never holds money.
+ */
+export async function setPending(
+  tx: TxHandle,
+  tenantId: string,
+  customerId: string,
+  pendingMinor: number,
+): Promise<void> {
+  await tx.query(
+    `insert into loyalty.accounts (tenant_id, customer_id, status, balance, lifetime_earned, pending_minor)
+     values ($1, $2, 'active', 0, 0, $3)
+     on conflict (tenant_id, customer_id) do update
+       set pending_minor = excluded.pending_minor, version = loyalty.accounts.version + 1, updated_at = now()
+       where loyalty.accounts.pending_minor <> excluded.pending_minor`,
+    [tenantId, customerId, pendingMinor],
+  );
 }
 
 /**

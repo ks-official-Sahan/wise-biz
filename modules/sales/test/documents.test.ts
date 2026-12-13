@@ -168,6 +168,8 @@ async function sell(
     gatewayIntentId?: string;
     /** Foreign cash for the whole total at 1.1 sale units per foreign unit (change in the sale currency). */
     eur?: boolean;
+    /** Change the customer keeps as points (ADR 0037): the cash tender gets 2000 and gives the rest back. */
+    keep?: number;
   } = {},
   salePorts: SalesPorts = ports,
 ) {
@@ -214,8 +216,12 @@ async function sell(
         ...(over.gatewayIntentId === undefined
           ? {}
           : { gateway: { intentId: over.gatewayIntentId } }),
+        ...(over.keep === undefined
+          ? {}
+          : { receivedMinor: 2000, changeMinor: 2000 - total - over.keep }),
       },
     ],
+    ...(over.keep === undefined ? {} : { customerId: uuidv7(), changeToPointsMinor: over.keep }),
     subtotalMinor: total,
     discountMinor: 0,
     feeMinor: 0,
@@ -726,6 +732,38 @@ describe("CloseShift", () => {
     expect(row.rows[0]?.z.foreignCash).toEqual([
       { currency: "EUR", salesMinor: 2000, voidedMinor: 1000 },
     ]);
+  });
+
+  it("change kept as points: stored, on the event, in the drawer, and handed back by a void", async () => {
+    const k = await till(5000);
+    const kept = await sell(k, { keep: 63 }); // 2000 in, 937 change out, 63 kept
+    const gone = await sell(k, { keep: 40 });
+    await tx((x) => voidSale(x, ports, k.t, voidCmd(k, gone.id))); // 1000 + 40 back to the customer
+    const ev = await admin.query<{ payload: { data: { changeToPointsMinor: number } } }>(
+      "select payload from infra.outbox where type = $1 and payload->>'subject' = $2",
+      ["sales.sale.completed", `sale/${kept.id}`],
+    );
+    expect(ev.rows[0]?.payload.data.changeToPointsMinor).toBe(63);
+    const view = await admin.query<{ c: string }>(
+      "select change_to_points_minor::text as c from sales.sales where id = $1",
+      [kept.id],
+    );
+    expect(view.rows[0]?.c).toBe("63");
+    const close = CloseShiftSchema.parse({
+      id: k.shiftId,
+      operatorId: CASHIER,
+      closedAt: iso(),
+      countedCashMinor: 6063,
+      meta: meta(k.t),
+    });
+    await tx((x) => closeShift(x, ports, k.t, close));
+    const row = await admin.query<{ expected: string; z: { cash: Record<string, number> } }>(
+      "select expected_cash_minor::text as expected, z_report as z from sales.shifts where id = $1",
+      [k.shiftId],
+    );
+    // 5000 float + 2000 sales - 1000 voided + 63 kept (the voided sale's 40 went back)
+    expect(row.rows[0]?.expected).toBe("6063");
+    expect(row.rows[0]?.z.cash).toMatchObject({ changeToPointsMinor: 63, overShortMinor: 0 });
   });
 
   it("no document joins a closed shift, and a sale racing the close is either in the report or refused", async () => {

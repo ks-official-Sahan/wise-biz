@@ -40,6 +40,8 @@ export interface Account {
   lifetimeEarned: number;
   tierId: string | null;
   version: number;
+  /** Carried part of a point, in money minor units (change to points, ADR 0037). */
+  pendingMinor: number;
 }
 
 const lockSql = "select pg_advisory_xact_lock(hashtextextended($1, 0))";
@@ -163,8 +165,10 @@ export async function loadAccount(
     lifetime: string;
     tier: string | null;
     version: number;
+    pending: string;
   }>(
-    `select status, balance::text, lifetime_earned::text as lifetime, tier_id as tier, version
+    `select status, balance::text, lifetime_earned::text as lifetime, tier_id as tier, version,
+       pending_minor::text as pending
        from loyalty.accounts where tenant_id = $1 and customer_id = $2${forUpdate ? " for update" : ""}`,
     [tenantId, customerId],
   );
@@ -177,6 +181,7 @@ export async function loadAccount(
         lifetimeEarned: Number(a.lifetime),
         tierId: a.tier,
         version: a.version,
+        pendingMinor: Number(a.pending),
       };
 }
 

@@ -243,6 +243,8 @@ const ENTRY_LABEL: Readonly<Record<string, string>> = {
   expire: "Expired",
   adjust: "Adjusted",
   erase: "Erased",
+  roundup: "Change to points",
+  reverse_roundup: "Change to points voided",
 };
 
 export function entryKindText(kind: string): string {

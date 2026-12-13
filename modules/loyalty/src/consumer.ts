@@ -31,6 +31,7 @@ import {
   reversalTarget,
   tierFor,
 } from "./domain/index.ts";
+import { setPending } from "./ledger.ts";
 import {
   findBySale,
   restoreForReturn,
@@ -86,6 +87,8 @@ const SaleCompleted = z.object({
     branchId: uuid.nullish(),
     lines: z.array(z.object({ variantId: z.string().optional(), taxMinor: int, totalMinor: int })),
     tenders: z.array(tender),
+    /** Change the customer kept as points (ADR 0037); absent on older events. */
+    changeToPointsMinor: int.min(0).default(0),
   }),
 });
 const VariantUpserted = z.object({
@@ -305,10 +308,31 @@ async function onSaleCompleted(c: Ctx, payload: unknown, settings: Settings | nu
       earnBps = effectiveBps(lines);
     }
   }
+  // Change to points (ADR 0037): pending + kept, split into whole points and the carried remainder. Credited only while
+  // the program is on in the sale's currency and the account is open; otherwise the drawer keeps the cash, nothing more.
+  let roundup: { minor: number; points: number; pending: number } | null = null;
+  if (
+    d.changeToPointsMinor > 0 &&
+    customerId !== null &&
+    settings?.enabled === true &&
+    settings.currency === d.currency
+  ) {
+    // resolveLocked above holds the customer lock, so the pending read and write below cannot interleave.
+    account ??= await loadAccount(c.q, c.tenantId, customerId);
+    if (account?.status !== "closed") {
+      const total = (account?.pendingMinor ?? 0) + d.changeToPointsMinor;
+      roundup = {
+        minor: d.changeToPointsMinor,
+        points: Math.floor(total / settings.pointValueMinor),
+        pending: total % settings.pointValueMinor,
+      };
+    }
+  }
   await c.q.query(
     `insert into loyalty.sale_postings
-       (tenant_id, sale_id, customer_id, currency, occurred_at, base_minor, points_earned, redeem_points, redeem_value_minor, earn_bps)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) on conflict do nothing`,
+       (tenant_id, sale_id, customer_id, currency, occurred_at, base_minor, points_earned, redeem_points, redeem_value_minor, earn_bps,
+        roundup_minor, roundup_points)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) on conflict do nothing`,
     [
       c.tenantId,
       d.saleId,
@@ -320,6 +344,8 @@ async function onSaleCompleted(c: Ctx, payload: unknown, settings: Settings | nu
       redeemPoints,
       redeemValue,
       earnBps,
+      roundup?.minor ?? 0,
+      roundup?.points ?? 0,
     ],
   );
 
@@ -348,6 +374,33 @@ async function onSaleCompleted(c: Ctx, payload: unknown, settings: Settings | nu
       );
       await syncTier(c, a, account?.tierId ?? null);
     }
+  }
+
+  if (roundup !== null && customerId !== null) {
+    if (roundup.points > 0) {
+      const id = uuidv7();
+      const r = await postEntries(c, [
+        {
+          id,
+          customerId,
+          kind: "roundup",
+          points: roundup.points,
+          sourceType: "sale",
+          sourceId: d.saleId,
+          occurredAt,
+        },
+      ]);
+      const a = r.accounts[0];
+      if (a !== undefined)
+        emit(
+          c,
+          PointsAdjustedV1,
+          customerId,
+          { customerId, adjustmentId: id, points: roundup.points, ...view(a) },
+          occurredAt,
+        );
+    }
+    await setPending(c.q, c.tenantId, customerId, roundup.pending);
   }
 
   // A void or return that arrived first was parked: apply it now, so delivery order never changes the result.
@@ -384,6 +437,59 @@ async function onSaleCompleted(c: Ctx, payload: unknown, settings: Settings | nu
 // ---- void / return ----
 
 /**
+ * A void hands the kept change back (ADR 0037; a return keeps it). The same money comes off: from pending_minor first,
+ * then whole points rounded up, the leftover back into pending_minor. Exactly once by the posting's roundup_voided flag.
+ * Runs under the customer lock applyReversal took; the balance may go into debt like any reversal.
+ */
+async function reverseRoundup(
+  c: Ctx,
+  voidId: string,
+  saleId: string,
+  customerId: string | null,
+  at: Date,
+): Promise<void> {
+  const g = await c.q.query<{ minor: string }>(
+    `update loyalty.sale_postings set roundup_voided = true
+      where tenant_id = $1 and sale_id = $2 and roundup_minor > 0 and not roundup_voided
+      returning roundup_minor::text as minor`,
+    [c.tenantId, saleId],
+  );
+  const kept = Number(g.rows[0]?.minor ?? 0);
+  if (kept === 0 || customerId === null) return;
+  const account = await loadAccount(c.q, c.tenantId, customerId);
+  if (account === null || account.status === "closed") return;
+  const settings = await loadSettings(c.q, c.tenantId);
+  // A credit needed settings, and settings are never deleted.
+  if (settings === null) throw new Error("loyalty: settings missing for a credited round-up");
+  const left = account.pendingMinor - kept;
+  const borrow = left < 0 ? Math.ceil(-left / settings.pointValueMinor) : 0;
+  if (borrow > 0) {
+    const id = uuidv7();
+    const r = await postEntries(c, [
+      {
+        id,
+        customerId,
+        kind: "reverse_roundup",
+        points: -borrow,
+        sourceType: "void",
+        sourceId: voidId,
+        occurredAt: at,
+      },
+    ]);
+    const a = r.accounts[0];
+    if (a !== undefined)
+      emit(
+        c,
+        PointsAdjustedV1,
+        customerId,
+        { customerId, adjustmentId: id, points: -borrow, ...view(a) },
+        at,
+      );
+  }
+  await setPending(c.q, c.tenantId, customerId, left + borrow * settings.pointValueMinor);
+}
+
+/**
  * Takes points back for a void (everything not yet reversed) or a return (cumulative floor over the sale's refunded
  * basis, so partial returns in any order sum to the exact total). Gated by the earn_reversals key, so a replay is a no-op.
  * The balance may go negative (debt): never clamped, so balance still equals the ledger sum.
@@ -412,6 +518,7 @@ async function applyReversal(
     if (type === "void") await restoreRedemption(c, rd, "voided", at, settings);
     else await restoreForReturn(c, rd, sourceId, loyaltyRefundMinor, at, settings);
   }
+  if (type === "void") await reverseRoundup(c, sourceId, saleId, customerId, at);
   if (customerId === null || posting.pointsEarned === 0) return;
   const account = await loadAccount(c.q, c.tenantId, customerId);
   if (account === null || account.status === "closed") return;
@@ -710,6 +817,11 @@ async function onCustomerMerged(c: Ctx, payload: unknown): Promise<void> {
   }
   const tgt = byId.get(targetId);
   if (tgt !== undefined) await syncTier(c, tgt, target?.tierId ?? null);
+  // The carried part of a point moves as money; the target's next credit converts it (it may reach a point until then).
+  if (source.pendingMinor > 0) {
+    await setPending(c.q, c.tenantId, targetId, (target?.pendingMinor ?? 0) + source.pendingMinor);
+    await setPending(c.q, c.tenantId, sourceId, 0);
+  }
 }
 
 /** Open lots of an account (credits less what was consumed oldest-expiry first), each with its root origin. */
@@ -757,6 +869,7 @@ async function onCustomerErased(c: Ctx, payload: unknown, at: Date): Promise<voi
       occurredAt: at,
     },
   ]);
+  if ((account?.pendingMinor ?? 0) > 0) await setPending(c.q, c.tenantId, customerId, 0);
   const a = r.accounts[0];
   if (a === undefined || balance === 0) return;
   emit(

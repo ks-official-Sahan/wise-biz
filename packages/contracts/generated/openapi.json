@@ -3206,7 +3206,9 @@
               "adjust",
               "erase",
               "merge_out",
-              "merge_in"
+              "merge_in",
+              "roundup",
+              "reverse_roundup"
             ],
             "type": "string"
           },
@@ -7225,6 +7227,10 @@
             "properties": {
               "cash": {
                 "properties": {
+                  "changeToPointsMinor": {
+                    "default": 0,
+                    "type": "integer"
+                  },
                   "countedMinor": {
                     "type": "integer"
                   },
@@ -20012,6 +20018,10 @@
                   "properties": {
                     "cash": {
                       "properties": {
+                        "changeToPointsMinor": {
+                          "default": 0,
+                          "type": "integer"
+                        },
                         "countedMinor": {
                           "type": "integer"
                         },

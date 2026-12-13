@@ -166,7 +166,7 @@ describe("post()", () => {
           for (const step of steps) {
             const batch = step.map((o) => {
               const sign =
-                o.kind === "earn" || o.kind === "reverse_redeem"
+                o.kind === "earn" || o.kind === "reverse_redeem" || o.kind === "roundup"
                   ? 1
                   : o.kind === "adjust" || o.kind === "erase"
                     ? o.neg

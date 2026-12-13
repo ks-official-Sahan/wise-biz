@@ -104,6 +104,22 @@ const TendersSchema = z
     { message: "a gateway intent settles one tender" },
   );
 
+/**
+ * Change kept by the domestic cash tenders (ADR 0037): received - applied - returned, summed. NaN when a cash tender
+ * lacks the counts or keeps a negative amount, so it never equals a positive change-to-points.
+ */
+function keptChange(tenders: readonly z.output<typeof TenderSchema>[]): number {
+  let kept = 0;
+  for (const t of tenders) {
+    if (t.kind !== "cash" || t.foreign !== undefined) continue;
+    if (t.receivedMinor === undefined || t.changeMinor === undefined) return Number.NaN;
+    const k = t.receivedMinor - t.amountMinor - t.changeMinor;
+    if (k < 0) return Number.NaN;
+    kept += k;
+  }
+  return kept;
+}
+
 const SaleLineSchema = z.object({
   variantId: uuid7,
   /** Snapshots: reports never re-join current names or prices. */
@@ -165,6 +181,11 @@ export const CompleteSaleSchema = z
     totalMinor: minor,
     cashRoundingMinor: signedMinor,
     payableMinor: minor,
+    /**
+     * Change the customer chose to keep as loyalty points (ADR 0037). Cash in the drawer, not part of the payable:
+     * it equals what the domestic cash tenders kept, `receivedMinor - amountMinor - changeMinor` summed.
+     */
+    changeToPointsMinor: minor.default(0),
     meta: CommandMetaSchema,
   })
   .refine(
@@ -178,6 +199,14 @@ export const CompleteSaleSchema = z
   .refine((s) => s.lines.reduce((a, l) => a + l.totalMinor, 0) <= s.totalMinor, {
     path: ["lines"],
     message: "lines cannot exceed the total",
+  })
+  .refine((s) => s.changeToPointsMinor === 0 || (s.customerId ?? null) !== null, {
+    path: ["changeToPointsMinor"],
+    message: "change to points needs a customer",
+  })
+  .refine((s) => s.changeToPointsMinor === 0 || keptChange(s.tenders) === s.changeToPointsMinor, {
+    path: ["changeToPointsMinor"],
+    message: "must equal the change the cash tenders kept",
   });
 export type CompleteSale = z.output<typeof CompleteSaleSchema>;
 

@@ -73,6 +73,45 @@ describe("CompleteSale", () => {
   ])("rejects %s", (_name, over) => {
     expect(CompleteSaleSchema.safeParse({ ...sale, ...over }).success).toBe(false);
   });
+  describe("change to points (ADR 0037)", () => {
+    const cash = (received: number, change: number, amount = 1000) => ({
+      id: id(7),
+      kind: "cash",
+      amountMinor: amount,
+      receivedMinor: received,
+      changeMinor: change,
+    });
+    const keep = (over: object) =>
+      CompleteSaleSchema.safeParse({ ...sale, customerId: id(9), ...over });
+    it("defaults to 0 and accepts the change the cash kept", () => {
+      expect(CompleteSaleSchema.parse(sale).changeToPointsMinor).toBe(0);
+      expect(keep({ tenders: [cash(2000, 937)], changeToPointsMinor: 63 }).success).toBe(true);
+      // A split sale: the card is exact, only the cash keeps change.
+      const card = { id: id(8), kind: "card", amountMinor: 400, card: { provider: "acme" } };
+      expect(
+        keep({ tenders: [card, cash(1000, 300, 600)], changeToPointsMinor: 100 }).success,
+      ).toBe(true);
+    });
+    it.each([
+      ["no customer", { customerId: null, tenders: [cash(2000, 937)], changeToPointsMinor: 63 }],
+      ["more than the cash kept", { tenders: [cash(2000, 937)], changeToPointsMinor: 64 }],
+      ["less than the cash kept", { tenders: [cash(2000, 937)], changeToPointsMinor: 62 }],
+      [
+        "a cash tender without counts",
+        { tenders: [{ id: id(7), kind: "cash", amountMinor: 1000 }], changeToPointsMinor: 1 },
+      ],
+      [
+        "no cash tender",
+        {
+          tenders: [{ id: id(7), kind: "card", amountMinor: 1000, card: { provider: "acme" } }],
+          changeToPointsMinor: 1,
+        },
+      ],
+      ["a negative amount", { tenders: [cash(2000, 1000)], changeToPointsMinor: -1 }],
+    ])("rejects %s", (_name, over) => {
+      expect(keep(over).success).toBe(false);
+    });
+  });
   it("accepts taxes by rule that add up to the tax amount", () => {
     const taxes = [
       { ruleId: "vat", name: "VAT", rateBps: 1500, baseMinor: 800, amountMinor: 120 },

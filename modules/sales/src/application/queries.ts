@@ -53,13 +53,14 @@ interface SaleRow {
   total_minor: string;
   cash_rounding_minor: string;
   payable_minor: string;
+  change_to_points_minor: string;
   business_date: string;
   flags: string[];
   completed_at: Date;
 }
 const SALE_COLS = `id, branch_id, terminal_id, shift_id, operator_id, customer_id, sale_no, invoice_no, status,
   currency, subtotal_minor, discount_minor, fee_minor, tax_minor, total_minor, cash_rounding_minor, payable_minor,
-  business_date::text, flags, completed_at`;
+  change_to_points_minor, business_date::text, flags, completed_at`;
 
 const toSale = (r: SaleRow) => ({
   id: r.id,
@@ -79,6 +80,7 @@ const toSale = (r: SaleRow) => ({
   totalMinor: Number(r.total_minor),
   cashRoundingMinor: Number(r.cash_rounding_minor),
   payableMinor: Number(r.payable_minor),
+  changeToPointsMinor: Number(r.change_to_points_minor),
   businessDate: day(r.business_date),
   flags: r.flags,
   completedAt: iso(r.completed_at),

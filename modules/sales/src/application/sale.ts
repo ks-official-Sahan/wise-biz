@@ -342,9 +342,9 @@ export async function completeSale(
       `insert into sales.sales (id, tenant_id, branch_id, terminal_id, shift_id, operator_id, customer_id, sale_no,
          currency, subtotal_minor, discount_minor, fee_minor, tax_minor, total_minor, cash_rounding_minor,
          payable_minor, business_date, price_list_id, price_list_version, engine_version, policy_version,
-         promotion_ids, coupons, flags, stock, completed_at, received_at)
+         promotion_ids, coupons, flags, stock, completed_at, received_at, change_to_points_minor)
        values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22,
-         $23, $24, $25, $26, $27)
+         $23, $24, $25, $26, $27, $28)
        on conflict (tenant_id, id) do nothing
        returning id`,
       [
@@ -375,6 +375,7 @@ export async function completeSale(
         JSON.stringify(stock.movements),
         completedAt,
         t.now,
+        cmd.changeToPointsMinor,
       ],
     );
     /* v8 ignore next 4 -- defence in depth: lockDocument already serializes applies of one id */
@@ -483,6 +484,7 @@ export async function completeSale(
       totalMinor: cmd.totalMinor,
       cashRoundingMinor: cmd.cashRoundingMinor,
       payableMinor: cmd.payableMinor,
+      changeToPointsMinor: cmd.changeToPointsMinor,
       promotionIds: cmd.promotionIds,
       coupons: cmd.coupons ?? [],
       flags: flagList,

@@ -34,6 +34,8 @@ export const LoyaltyLedgerEntry = z
       "erase",
       "merge_out",
       "merge_in",
+      "roundup",
+      "reverse_roundup",
     ]),
     points: z.number().int(),
     sourceType: z.string(),
