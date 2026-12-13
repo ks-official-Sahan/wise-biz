@@ -388,16 +388,22 @@ export function createController(deps: ControllerDeps) {
     },
     /** Refused while commands are unsynced: signing out would strand them. */
     async signOut(): Promise<void> {
-      const db = storage;
+      const opened = storage;
+      const live = client;
       await signOutDevice({
-        outbox: client?.outbox,
+        outbox: live?.outbox,
+        // The queued database when sync runs. When sync failed to start after opening the file, close the bare adapter
+        // (best effort: it may already be closed) so the next enrollment can open its own file.
+        db: live?.db ?? (opened && { close: () => opened.adapter.close().catch(report) }),
         stop,
-        resume: async () => {
+        wipe: () => (opened === undefined ? Promise.resolve() : deps.wipeStorage(opened.deviceId)),
+        reopen: async () => {
+          // The sell screen holds the closed database until the operator signs in again, so lock first.
+          dispatch(sessionSlice.actions.locked());
           const id = await vault.load();
-          if (id !== undefined) await startSync(id);
+          // startSync reports and shows its own failure; the sign-out error is the one the caller needs.
+          if (id !== undefined) await startSync(id).catch(() => undefined);
         },
-        storage: db?.adapter,
-        wipe: () => (db === undefined ? Promise.resolve() : deps.wipeStorage(db.deviceId)),
         clearVault: () => vault.clear(),
       });
       storage = undefined;

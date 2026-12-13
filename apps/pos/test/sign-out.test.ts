@@ -1,89 +1,129 @@
+import { generateKeyPair, sign } from "@wise-biz/crypto";
+import { createHlc, uuidv7 } from "@wise-biz/ids";
+import { createOutbox, openLocalDb, StorageClosedError } from "@wise-biz/sync";
 import { describe, expect, it } from "vitest";
 
 import { signOutDevice } from "../src/runtime/sign-out.ts";
 
-import type { StorageAdapter } from "@wise-biz/sync";
+import { betterSqliteAdapter } from "./support/better-sqlite.ts";
 
-function harness(o: {
-  outbox?: "safe" | "unsynced" | "sale-while-stopping" | "none";
-  storage?: boolean;
-  wipeFails?: boolean;
-}) {
-  const calls: string[] = [];
-  let asserts = 0;
-  const outbox =
-    o.outbox === "none"
-      ? undefined
-      : {
-          assertSafeToSignOut: () => {
-            calls.push("assert");
-            asserts += 1;
-            return o.outbox === "unsynced" || (o.outbox === "sale-while-stopping" && asserts === 2)
-              ? Promise.reject(new Error("unsynced commands"))
-              : Promise.resolve();
-          },
-        };
-  const storage =
-    o.storage === false
-      ? undefined
-      : ({
-          close: () => {
-            calls.push("close");
-            return Promise.resolve();
-          },
-        } as unknown as StorageAdapter);
-  const run = () =>
-    signOutDevice({
-      outbox,
-      storage,
-      stop: () => {
-        calls.push("stop");
-        return Promise.resolve();
-      },
-      resume: () => {
-        calls.push("resume");
-        return Promise.resolve();
-      },
-      wipe: () => {
-        calls.push("wipe");
-        return o.wipeFails === true ? Promise.reject(new Error("disk")) : Promise.resolve();
-      },
-      clearVault: () => {
-        calls.push("vault");
-        return Promise.resolve();
-      },
+async function till() {
+  const db = await openLocalDb(betterSqliteAdapter());
+  const kp = generateKeyPair();
+  const outbox = createOutbox({
+    db,
+    keys: {
+      publicKey: () => Promise.resolve(kp.publicKey),
+      sign: (m) => Promise.resolve(sign(m, kp.secretKey)),
+    },
+    hlc: createHlc({ node: "dev-1" }),
+    ids: { uuidv7 },
+  });
+  const sale = () =>
+    outbox.transaction(async (tx) => {
+      await tx.enqueue("complete_sale", { saleId: uuidv7() });
     });
-  return { calls, run };
+  return { db, outbox, sale };
+}
+
+function steps(o: { wipeFails?: boolean; onStop?: () => void } = {}) {
+  const calls: string[] = [];
+  return {
+    calls,
+    stop: () => {
+      calls.push("stop");
+      o.onStop?.();
+      return Promise.resolve();
+    },
+    wipe: () => {
+      calls.push("wipe");
+      return o.wipeFails === true ? Promise.reject(new Error("disk")) : Promise.resolve();
+    },
+    reopen: () => {
+      calls.push("reopen");
+      return Promise.resolve();
+    },
+    clearVault: () => {
+      calls.push("vault");
+      return Promise.resolve();
+    },
+  };
 }
 
 describe("sign-out", () => {
-  it("checks the outbox, stops sync, closes and deletes the database, then forgets the identity", async () => {
-    const h = harness({ outbox: "safe" });
-    await h.run();
-    expect(h.calls).toEqual(["assert", "stop", "assert", "close", "wipe", "vault"]);
+  it("with nothing unsynced: stops sync, closes and deletes the database, then forgets the identity", async () => {
+    const t = await till();
+    const s = steps();
+    await signOutDevice({ ...s, outbox: t.outbox, db: t.db });
+    expect(s.calls).toEqual(["stop", "wipe", "vault"]);
+    await expect(t.db.all("SELECT 1")).rejects.toBeInstanceOf(StorageClosedError);
   });
 
-  it("unsynced commands stop sign-out before anything is closed or deleted", async () => {
-    const h = harness({ outbox: "unsynced" });
-    await expect(h.run()).rejects.toThrow("unsynced");
-    expect(h.calls).toEqual(["assert"]);
+  it("unsynced commands stop sign-out before anything is stopped, closed or deleted", async () => {
+    const t = await till();
+    await t.sale();
+    const s = steps();
+    await expect(signOutDevice({ ...s, outbox: t.outbox, db: t.db })).rejects.toThrow();
+    expect(s.calls).toEqual([]);
+    await expect(t.db.all("SELECT 1")).resolves.toHaveLength(1);
   });
 
-  it("a sale that lands while sync stops cancels sign-out and resumes sync", async () => {
-    const h = harness({ outbox: "sale-while-stopping" });
-    await expect(h.run()).rejects.toThrow("unsynced");
-    expect(h.calls).toEqual(["assert", "stop", "assert", "resume"]);
+  it("a sale queued while sync stops is counted: sign-out fails, nothing is deleted, the till reopens", async () => {
+    const t = await till();
+    let pending: Promise<void> | undefined;
+    const s = steps({
+      onStop: () => {
+        pending = t.sale();
+      },
+    });
+    await expect(signOutDevice({ ...s, outbox: t.outbox, db: t.db })).rejects.toThrow();
+    await pending;
+    expect(s.calls).toEqual(["stop", "reopen"]);
+  });
+
+  it("a sale that arrives right after the final check is refused, never written and deleted unseen", async () => {
+    const t = await till();
+    let checks = 0;
+    let late: Promise<void> | undefined;
+    const outbox = {
+      assertSafeToSignOut: () => {
+        const check = t.outbox.assertSafeToSignOut();
+        checks += 1;
+        // The next tick after the final check: any await before the close would let this sale in first.
+        if (checks === 2)
+          queueMicrotask(() => {
+            late = t.sale();
+          });
+        return check;
+      },
+    };
+    const s = steps();
+    await signOutDevice({ ...s, outbox, db: t.db });
+    await expect(late).rejects.toBeInstanceOf(StorageClosedError);
+    expect(s.calls).toEqual(["stop", "wipe", "vault"]);
+  });
+
+  it("a failed delete reopens the till and keeps the identity, so sign-out can be retried", async () => {
+    const t = await till();
+    const s = steps({ wipeFails: true });
+    await expect(signOutDevice({ ...s, outbox: t.outbox, db: t.db })).rejects.toThrow("disk");
+    expect(s.calls).toEqual(["stop", "wipe", "reopen"]);
   });
 
   it("keeps a database this run never checked (sync not started), closes it and still signs out", async () => {
-    const h = harness({ outbox: "none" });
-    await h.run();
-    expect(h.calls).toEqual(["stop", "close", "vault"]);
-  });
-
-  it("a failed delete keeps the identity, so sign-out can be retried", async () => {
-    const h = harness({ outbox: "safe", wipeFails: true });
-    await expect(h.run()).rejects.toThrow("disk");
-    expect(h.calls).not.toContain("vault");
+    let closed = false;
+    const s = steps();
+    await signOutDevice({
+      ...s,
+      outbox: undefined,
+      db: {
+        close: () => {
+          closed = true;
+          return Promise.resolve();
+        },
+      },
+    });
+    expect(closed).toBe(true);
+    expect(s.calls).toEqual(["stop", "vault"]);
   });
 });
