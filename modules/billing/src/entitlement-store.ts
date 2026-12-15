@@ -154,6 +154,11 @@ export function createEntitlementStore(opts: {
     async isEnabled(tenantId, key) {
       return resolve(await inputsFor(tenantId)).features.get(key)?.enabled === true;
     },
+    async limit(tenantId, key) {
+      const f = resolve(await inputsFor(tenantId)).features.get(key);
+      if (f?.enabled !== true) return 0;
+      return typeof f.limit === "number" ? f.limit : null;
+    },
     async summary(tenantId) {
       const inputs = await inputsFor(tenantId);
       return { inputs, resolved: resolve(inputs) };
