@@ -1,0 +1,32 @@
+import { describe, expect, it, vi } from "vitest";
+
+import { requireWithinLimit } from "./limit.ts";
+
+import type { TxHandle } from "@wise-biz/db";
+
+const tx = { query: vi.fn().mockResolvedValue({ rows: [] }) } as unknown as TxHandle;
+const deps = (max: number | null) => ({
+  entitlements: { isEnabled: () => Promise.resolve(true), limit: () => Promise.resolve(max) },
+});
+const run = (max: number | null, used: number, adding?: number) =>
+  requireWithinLimit(tx, deps(max), "t", "terminals.max", () => Promise.resolve(used), adding);
+
+describe("requireWithinLimit", () => {
+  it("allows up to the cap, refuses beyond with an upgrade hint", async () => {
+    await expect(run(2, 1)).resolves.toBeUndefined();
+    await expect(run(2, 2)).rejects.toMatchObject({ code: "LIMIT_REACHED", message: /Upgrade/ });
+  });
+  it("adding 0 refuses only when already over", async () => {
+    await expect(run(2, 2, 0)).resolves.toBeUndefined();
+    await expect(run(2, 3, 0)).rejects.toMatchObject({ code: "LIMIT_REACHED" });
+  });
+  it("null and negative are unlimited", async () => {
+    await expect(run(null, 999)).resolves.toBeUndefined();
+    await expect(run(-1, 999)).resolves.toBeUndefined();
+  });
+  it("no limit port fails closed", async () => {
+    await expect(
+      requireWithinLimit(tx, {}, "t", "k", () => Promise.resolve(0)),
+    ).rejects.toMatchObject({ code: "INTERNAL" });
+  });
+});

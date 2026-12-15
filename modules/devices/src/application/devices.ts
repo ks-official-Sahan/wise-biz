@@ -1,6 +1,7 @@
 import { fromBase64url } from "@wise-biz/crypto";
 import { appendAudit, appendOutbox, withLookupTx, withTenantTx } from "@wise-biz/db";
 import { DomainError } from "@wise-biz/errors";
+import { requireWithinLimit } from "@wise-biz/module-kit";
 
 import {
   CODE_TTL_MS,
@@ -19,7 +20,7 @@ import {
 import type { DeviceStatus } from "../domain/device.ts";
 import type { DeviceDto, EnrollInput, HeartbeatInput, UpdateDeviceInput } from "../schemas.ts";
 import type { TxHandle } from "@wise-biz/db";
-import type { CommandContext, CommandResult } from "@wise-biz/module-kit";
+import type { CommandContext, CommandResult, ModuleDeps } from "@wise-biz/module-kit";
 import type pg from "pg";
 
 const notFound = (): never => {
@@ -40,6 +41,9 @@ interface DeviceRow {
   enrolled_at: Date;
   last_seen_at: Date | null;
 }
+
+/** Plan limit key: active + suspended terminals (docs/features/subscriptions.md). */
+const TERMINALS_MAX = "terminals.max";
 
 const COLUMNS =
   "id, tenant_id, branch_id, name, platform, app_version, status, enrolled_at, last_seen_at";
@@ -258,6 +262,7 @@ export async function updateDeviceCommand(
   deviceId: string,
   input: UpdateDeviceInput,
   branchExists: BranchExists,
+  deps: Pick<ModuleDeps, "entitlements">,
 ): Promise<CommandResult> {
   const tenantId = ctx.tenant.tenantId;
   const r = await tx.query<DeviceRow>(
@@ -274,6 +279,24 @@ export async function updateDeviceCommand(
   }
   if (input.branchId !== undefined && !(await branchExists(tx, tenantId, input.branchId)))
     notFound();
+  if (input.status === "active" && before.status !== "active") {
+    // pending -> active adds a counted device; suspended -> active is already counted (adds 0), refused only if over.
+    await requireWithinLimit(
+      tx,
+      deps,
+      tenantId,
+      TERMINALS_MAX,
+      async (t) => {
+        const c = await t.query<{ n: number }>(
+          // devices_pkey (tenant_id, id) prefix scan: a tenant has tens of terminals.
+          "select count(*)::int as n from devices.devices where tenant_id = $1 and status in ('active', 'suspended')",
+          [tenantId],
+        );
+        return c.rows[0]?.n ?? 0;
+      },
+      before.status === "pending" ? 1 : 0,
+    );
+  }
   const statusChanged = input.status !== undefined && input.status !== before.status;
   const u = await tx.query<DeviceRow>(
     `update devices.devices set
