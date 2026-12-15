@@ -21,6 +21,7 @@ import {
   sha256Hex,
 } from "./kernel/auth/index.ts";
 import { deviceNonces } from "./kernel/device/nonces.ts";
+import { mountPlatform } from "./kernel/platform.ts";
 import { createLogger } from "./logger.ts";
 import { bodyLimit } from "./middleware/body-limit.ts";
 import { corsAllowlist } from "./middleware/cors.ts";
@@ -441,6 +442,7 @@ export function createApp(opts: CreateAppOptions): OpenAPIHono<AppEnv> {
     ...(opts.idempotencyCache && { idempotencyCache: opts.idempotencyCache }),
     ...(opts.idempotencyTtlMs !== undefined && { idempotencyTtlMs: opts.idempotencyTtlMs }),
   };
+  mountPlatform(app);
   for (const m of modules) m.routes(app, deps);
 
   if (isDevLike(env.NODE_ENV)) {
