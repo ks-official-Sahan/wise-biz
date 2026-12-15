@@ -320,6 +320,21 @@ export const PERMISSION_GROUPS: readonly { module: string; items: readonly Permi
     ],
   },
   {
+    module: "Billing",
+    items: [
+      {
+        permission: "billing:view",
+        label: "View plan",
+        allows: "See the current plan and subscription status.",
+      },
+      {
+        permission: "billing:manage",
+        label: "Manage plan",
+        allows: "Change the plan and payment details.",
+      },
+    ],
+  },
+  {
     module: "Audit log",
     items: [
       {
