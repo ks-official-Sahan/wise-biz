@@ -118,6 +118,8 @@ export interface TenancyPort {
   ): Promise<ReadonlyMap<string, OperatorFacts>>;
   /** tenancy.tenants.permissions_version: a device that declares less used a stale policy snapshot. */
   policyVersion(tx: TxHandle, tenantId: string): Promise<number>;
+  /** False when the branch is suspended (P2-09): it keeps its data but opens no new shifts. Unknown branch -> true. */
+  branchOpen(tx: TxHandle, tenantId: string, branchId: string): Promise<boolean>;
 }
 
 /** Payments (P2-08b-3): the QR intents a terminal opened, settled by the sale that names them. */

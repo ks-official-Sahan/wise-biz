@@ -78,6 +78,7 @@ const ports: SalesPorts = {
     knownFxRates: (_tx, _t, rates) => Promise.resolve(rates.map(() => true)),
   },
   tenancy: {
+    branchOpen: () => Promise.resolve(true),
     operators: (_tx, _t, ids) =>
       Promise.resolve(
         new Map(

@@ -1,4 +1,5 @@
 import { DomainError } from "@wise-biz/errors";
+import { requireWithinLimit } from "@wise-biz/module-kit";
 import { OWNER_ROLE } from "@wise-biz/policy";
 
 import { assertAllFound, uniqueIds } from "../domain/invites.ts";
@@ -8,13 +9,13 @@ import {
   assertOwnerRoleChange,
   assertOwnerTargetAccess,
 } from "../domain/members.ts";
-import { TenantMemberRolesChangedV1 } from "../events.ts";
+import { TenantMemberRolesChangedV1, TenantMemberStatusChangedV1 } from "../events.ts";
 
 import { tenancyEvent } from "./envelope.ts";
 
 import type { TenancyRepository, Tx } from "../ports/tenancy-repository.ts";
-import type { MemberRolesUpdateInput } from "../schemas.ts";
-import type { CommandContext, CommandResult } from "@wise-biz/module-kit";
+import type { MemberRolesUpdateInput, MemberStatusUpdateInput } from "../schemas.ts";
+import type { CommandContext, CommandResult, ModuleDeps } from "@wise-biz/module-kit";
 
 export interface MemberRolesActor {
   readonly isOwner: boolean;
@@ -94,6 +95,70 @@ export async function updateMemberRolesCommand(
         membershipId,
         roleIds,
         branchIds,
+      }),
+    ],
+  };
+}
+
+/**
+ * Suspend or re-activate a member. A suspended member cannot sign in to this business (the session resolver reads the
+ * status on every request), keeps their data, and frees a seat. Rules, in order:
+ *  1. the target exists (NOT_FOUND); a non-owner may not touch an owner (NOT_FOUND);
+ *  2. the last active owner cannot be suspended (CONFLICT);
+ *  3. re-activation needs a free seat under users.max (LIMIT_REACHED).
+ * Takes the per-tenant member lock, so two owners cannot suspend each other at once.
+ */
+export async function updateMemberStatusCommand(
+  repo: TenancyRepository,
+  tx: Tx,
+  ctx: CommandContext,
+  membershipId: string,
+  input: MemberStatusUpdateInput,
+  actor: { readonly isOwner: boolean },
+  deps: Pick<ModuleDeps, "entitlements">,
+): Promise<CommandResult> {
+  const tenantId = ctx.tenant.tenantId;
+  await repo.lockMembershipChanges(tx, tenantId);
+  const target = await repo.loadMember(tx, tenantId, membershipId);
+  if (target === null) throw new DomainError("NOT_FOUND", "Not found");
+  assertOwnerTargetAccess({ actorIsOwner: actor.isOwner, targetRoles: target.roles });
+
+  const next = input.status;
+  if (next !== target.status) {
+    if (next === "suspended" && target.roles.includes(OWNER_ROLE)) {
+      const ownerId = await repo.ownerRoleId(tx, tenantId);
+      const others =
+        ownerId === null
+          ? 0
+          : await repo.countOtherActiveOwners(tx, tenantId, ownerId, membershipId);
+      if (others < 1) throw new DomainError("CONFLICT", "The tenant must keep at least one owner");
+    }
+    if (next === "active") {
+      await requireWithinLimit(tx, deps, tenantId, "users.max", (t) =>
+        repo.countSeats(t, tenantId, ctx.now),
+      );
+    }
+    await repo.setMembershipStatus(tx, tenantId, membershipId, next);
+  }
+  const body = { membershipId, status: next };
+  if (next === target.status) return { status: 200, body, noEvents: true, audit: [] };
+  return {
+    status: 200,
+    body,
+    audit: [
+      {
+        action: "tenancy.member.status_changed",
+        entity: "tenancy.membership",
+        entityId: membershipId,
+        before: { status: target.status },
+        after: { status: next },
+      },
+    ],
+    events: [
+      tenancyEvent(TenantMemberStatusChangedV1, ctx, `membership/${membershipId}`, {
+        tenantId,
+        membershipId,
+        status: next,
       }),
     ],
   };
