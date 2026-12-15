@@ -1,4 +1,5 @@
 import { createAuditModule } from "@wise-biz/module-audit";
+import { createBillingModule } from "@wise-biz/module-billing";
 import { createCatalogModule } from "@wise-biz/module-catalog";
 import { createCustomers, envKeyWrapper } from "@wise-biz/module-customers";
 import { createDevicesModule } from "@wise-biz/module-devices";
@@ -105,6 +106,7 @@ export function createModules(
   return [
     createAuditModule(sessions),
     createTenancyModule(sessions, tenancy),
+    createBillingModule(),
     createDevicesModule({
       branchExists,
       nonces: devices.nonces,

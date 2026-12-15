@@ -1,0 +1,217 @@
+import { copyFile, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { OpenAPIHono } from "@hono/zod-openapi";
+import { createPool, findTablesWithoutRls, migrate, withTenantTx } from "@wise-biz/db";
+import { FEATURE_KEYS } from "@wise-biz/entitlements";
+import { toProblem } from "@wise-biz/errors";
+import { uuidv7 } from "@wise-biz/ids";
+import { policyMiddleware } from "@wise-biz/module-kit";
+import { createCatalog, matrixFromRows } from "@wise-biz/policy";
+import { testDatabase } from "@wise-biz/testing/containers";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import { createEntitlementStore } from "../src/entitlement-store.ts";
+import { createBillingModule } from "../src/index.ts";
+
+import type { AppEnv } from "@wise-biz/module-kit";
+import type pg from "pg";
+
+const root = join(import.meta.dirname, "..", "..");
+const billingSrc = join(root, "billing", "migrations");
+const GROWTH = "01a27a53-b485-7363-8b2b-f12dcf61b0ec";
+const DAY = 86_400_000;
+
+let db: Awaited<ReturnType<typeof testDatabase>>;
+let app: pg.Pool;
+let migrator: pg.Pool;
+let tmp: string;
+const clock = { now: () => Date.now() };
+
+beforeAll(async () => {
+  tmp = await mkdtemp(join(tmpdir(), "billing-"));
+  const dir = join(tmp, "migrations");
+  await mkdir(dir);
+  // Billing 0001 only: tenants exist BEFORE the backfill migration runs, as in production.
+  await copyFile(join(billingSrc, "0001_init.sql"), join(dir, "0001_init.sql"));
+  db = await testDatabase();
+  const tenancyDir = join(root, "tenancy", "migrations");
+  await migrate(db.url("migrator"), [
+    { module: "tenancy", dir: tenancyDir },
+    { module: "billing", dir },
+  ]);
+  app = createPool(db.url("app"));
+  migrator = createPool(db.url("migrator"));
+}, 120_000);
+
+afterAll(async () => {
+  await Promise.all([app.end(), migrator.end()]);
+  await db.drop();
+  await rm(tmp, { recursive: true, force: true });
+});
+
+async function newTenant(): Promise<string> {
+  const id = uuidv7();
+  await withTenantTx(app, { tenantId: id, requestId: "t" }, (tx) =>
+    tx.query("insert into tenancy.tenants (tenant_id, name) values ($1, 'T')", [id]),
+  );
+  return id;
+}
+const q = <T extends object>(tenantId: string, sql: string, args: unknown[] = []) =>
+  withTenantTx(
+    app,
+    { tenantId, requestId: "t" },
+    async (tx) => (await tx.query<T>(sql, args)).rows,
+  );
+
+describe("backfill 0002", () => {
+  const existing: string[] = [];
+  it("puts every existing tenant on Growth with a 90-day grant for what Growth lacks, once", async () => {
+    existing.push(await newTenant(), await newTenant());
+    const dir = join(tmp, "migrations");
+    await copyFile(
+      join(billingSrc, "0002_backfill_growth.sql"),
+      join(dir, "0002_backfill_growth.sql"),
+    );
+    const tenancyDir = join(root, "tenancy", "migrations");
+    const run = () =>
+      migrate(db.url("migrator"), [
+        { module: "tenancy", dir: tenancyDir },
+        { module: "billing", dir },
+      ]);
+    await run();
+    await run(); // second run: migrations are tracked, nothing applies twice
+
+    for (const t of existing) {
+      const [sub] = await q<{ plan_id: string; status: string }>(
+        t,
+        "select plan_id, status from billing.subscriptions",
+      );
+      expect(sub).toMatchObject({ plan_id: GROWTH, status: "active" });
+      const grants = await q<{ key: string; unlimited: boolean; ends_at: Date; starts_at: Date }>(
+        t,
+        "select key, unlimited, starts_at, ends_at from billing.entitlement_grants",
+      );
+      expect(new Set(grants.map((g) => g.key)).size).toBe(grants.length);
+      // Effective result: every feature key is usable (flag on, limit unlimited or at least Growth's) the day after.
+      const store = createEntitlementStore({ pool: app, clock });
+      const { resolved } = await store.summary(t);
+      for (const k of FEATURE_KEYS) expect(resolved.features.get(k)?.enabled, k).toBe(true);
+      expect(resolved.features.get("terminals.max")?.limit).toBe("unlimited");
+      expect(resolved.features.get("loyalty")?.enabled).toBe(true);
+      const g = grants[0];
+      expect(g).toBeDefined();
+      expect(((g?.ends_at.getTime() ?? 0) - (g?.starts_at.getTime() ?? 0)) / DAY).toBeCloseTo(
+        90,
+        5,
+      );
+    }
+  });
+
+  it("the grants lapse after 90 days: Growth features stay, the rest turn off", async () => {
+    const t = existing[0] ?? "";
+    const store = createEntitlementStore({
+      pool: app,
+      clock: { now: () => Date.now() + 91 * DAY },
+    });
+    const { resolved } = await store.summary(t);
+    expect(resolved.features.get("loyalty")?.enabled).toBe(true);
+    expect(resolved.features.get("sso")?.enabled ?? false).toBe(false);
+    expect(resolved.features.get("terminals.max")?.limit).toBe(20);
+  });
+});
+
+describe("entitlement store", () => {
+  it("a tenant without a subscription is treated as Trial (has loyalty)", async () => {
+    const t = await newTenant();
+    const store = createEntitlementStore({ pool: app, clock });
+    expect(await store.isEnabled(t, "loyalty")).toBe(true);
+    expect(await store.isEnabled(t, "sso")).toBe(false);
+  });
+
+  it("caches per tenant until invalidated; a newer version survives a stale event", async () => {
+    const t = await newTenant();
+    const store = createEntitlementStore({ pool: app, clock, ttlMs: 60_000 });
+    expect(await store.isEnabled(t, "sso")).toBe(false);
+    const c = await migrator.connect();
+    try {
+      await c.query("begin");
+      await c.query("select set_config('app.tenant_id', $1, true)", [t]);
+      await c.query(
+        `insert into billing.subscriptions (tenant_id, id, plan_id, status) values ($1, $2, $3, 'active')`,
+        [t, uuidv7(), GROWTH],
+      );
+      await c.query(
+        `insert into billing.entitlement_grants (tenant_id, id, key, source, reason) values ($1, $2, 'sso', 'manual', 'test')`,
+        [t, uuidv7()],
+      );
+      await c.query("commit");
+    } finally {
+      c.release();
+    }
+    expect(await store.isEnabled(t, "sso")).toBe(false); // cached
+    store.invalidate(t, 0); // stale event: version 0 is not newer than what we hold
+    expect(await store.isEnabled(t, "sso")).toBe(false);
+    store.invalidate(t, 99);
+    expect(await store.isEnabled(t, "sso")).toBe(true); // reloaded; grant bumped the version via trigger
+    const { inputs } = await store.summary(t);
+    expect(inputs.version).toBeGreaterThan(1);
+  });
+});
+
+describe("schema", () => {
+  it("every billing table has RLS, and the app role cannot write platform rows", async () => {
+    const missing = await findTablesWithoutRls(migrator, ["billing"]);
+    expect(missing).toEqual([]);
+    const t = await newTenant();
+    await expect(
+      q(t, "insert into billing.plans (id, code, name) values ($1, 'evil', 'Evil')", [uuidv7()]),
+    ).rejects.toThrow();
+    const plans = await q<{ code: string }>(t, "select code from billing.plans order by code");
+    expect(plans.map((p) => p.code)).toEqual(["enterprise", "growth", "payg", "starter", "trial"]);
+  });
+});
+
+describe("GET /v1/billing/subscription", () => {
+  const billing = createBillingModule();
+  const matrix = matrixFromRows(createCatalog(billing.permissions), [
+    { role: "manager", permission: "billing:view" as const },
+  ]);
+  const appFor = (tenantId: string, role: string) => {
+    const a = new OpenAPIHono<AppEnv>();
+    a.use("*", async (c, next) => {
+      c.set("requestId", "r");
+      c.set("auth", {
+        kind: "user",
+        userId: uuidv7(),
+        sessionId: uuidv7(),
+        tenantId,
+        roles: [role],
+        branchScope: "all",
+        permissionsVersion: 1,
+      });
+      await next();
+    });
+    a.use("*", policyMiddleware(matrix));
+    billing.routes(a, {
+      pool: app,
+      clock,
+      ids: { uuidv7 },
+      entitlements: createEntitlementStore({ pool: app, clock }),
+    });
+    a.onError((err, c) => {
+      const p = toProblem(err, "r");
+      return c.json(p, p.status as 404);
+    });
+    return a;
+  };
+
+  it("shows plan and status to billing:view holders, 404 to others", async () => {
+    const t = await newTenant();
+    const ok = await appFor(t, "manager").request("/v1/billing/subscription");
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toMatchObject({ plan: { code: "trial" }, status: "trialing" });
+    expect((await appFor(t, "cashier").request("/v1/billing/subscription")).status).toBe(404);
+  });
+});

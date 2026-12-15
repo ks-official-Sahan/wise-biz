@@ -18,6 +18,7 @@ export const CUTOFF_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 export const DEFAULT_ROLE_GRANTS: Readonly<Record<SystemRole, readonly Permission[]>> = {
   owner: [],
   manager: [
+    "billing:view",
     "tenancy:read",
     "devices:read",
     "devices:manage",
