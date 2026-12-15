@@ -1,4 +1,12 @@
-import type pg from "pg";
+import type { QueryResultRow } from "pg";
+
+/** What both a pool-client (consumer tx) and a TxHandle (withTenantTx) offer. */
+export interface Q {
+  query(
+    sql: string,
+    params?: unknown[],
+  ): Promise<{ rows: QueryResultRow[]; rowCount: number | null }>;
+}
 
 export const USAGE_KEYS = ["sales.max_per_month", "terminal_days.max_per_month"] as const;
 export type UsageKey = (typeof USAGE_KEYS)[number];
@@ -18,7 +26,7 @@ const COUNT = `insert into billing.usage_counters (tenant_id, key, period, used)
  * Index: usage_seen_pkey (tenant_id, ref); usage_counters_pkey (tenant_id, key, period). Tx and tenant scope: the caller's.
  */
 export async function countOnce(
-  q: Pick<pg.PoolClient, "query">,
+  q: Q,
   tenantId: string,
   key: UsageKey,
   ref: string,
@@ -35,15 +43,15 @@ export async function countOnce(
 
 /** This period's counters for the tenant, zero-filled, in one indexed read (usage_counters_pkey). */
 export async function readUsage(
-  q: Pick<pg.PoolClient, "query">,
+  q: Q,
   tenantId: string,
   period: string,
 ): Promise<Map<UsageKey, number>> {
-  const r = await q.query<{ key: UsageKey; used: string }>(
+  const r = await q.query(
     "select key, used from billing.usage_counters where tenant_id = $1 and period = $2",
     [tenantId, period],
   );
   const out = new Map<UsageKey, number>(USAGE_KEYS.map((k) => [k, 0]));
-  for (const row of r.rows) out.set(row.key, Number(row.used));
+  for (const row of r.rows) out.set(row.key as UsageKey, Number(row.used));
   return out;
 }

@@ -58,6 +58,11 @@ export interface EntitlementPort {
   isEnabled(tenantId: string, key: string): Promise<boolean>;
   /** Throws LIMIT_REACHED when a metered key is at or over its fixed-plan quota this period; no-op on PAYG/unlimited. */
   checkQuota?(tenantId: string, key: string): Promise<void>;
+  /**
+   * Cap for a limit key (`terminals.max`): a count, or null = unlimited. A key the plan lacks or has switched off is 0
+   * (fail closed). Optional only so older test doubles compile; `requireWithinLimit` fails closed without it.
+   */
+  limit?(tenantId: string, key: string): Promise<number | null>;
 }
 
 export interface ModuleDeps {
