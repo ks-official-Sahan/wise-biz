@@ -1,4 +1,5 @@
 import { uuidv7 } from "@wise-biz/ids";
+import { createBillingUsageConsumer } from "@wise-biz/module-billing";
 import { createImportConsumer } from "@wise-biz/module-catalog";
 import { createCustomerStatsConsumer } from "@wise-biz/module-customers";
 import { createInventoryFactsConsumer, createLowStockConsumer } from "@wise-biz/module-inventory";
@@ -49,6 +50,7 @@ export function createConsumers(deps: ConsumerDeps): readonly ConsumerDefinition
     createInventoryFactsConsumer(),
     createSyncChangesConsumer(deps.notify),
     createReceiptLinkConsumer(),
+    createBillingUsageConsumer(),
     createReportingConsumer({
       zoneOf: async (client, tenantId, branchId) => {
         const r = await client.query<{ timezone: string }>(

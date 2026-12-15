@@ -11271,6 +11271,54 @@
         "tags": ["billing"]
       }
     },
+    "/v1/billing/usage": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "items": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "key": {
+                            "enum": ["sales", "terminal_days"],
+                            "type": "string"
+                          },
+                          "limit": {
+                            "minimum": 0,
+                            "type": ["integer", "null"]
+                          },
+                          "used": {
+                            "minimum": 0,
+                            "type": "integer"
+                          }
+                        },
+                        "required": ["key", "used", "limit"],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "period": {
+                      "format": "date",
+                      "type": "string"
+                    }
+                  },
+                  "required": ["period", "items"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "This period's usage against plan quotas",
+        "tags": ["billing"]
+      }
+    },
     "/v1/catalog/barcode-rules": {
       "get": {
         "responses": {
