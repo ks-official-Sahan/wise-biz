@@ -11224,6 +11224,53 @@
         "tags": ["audit"]
       }
     },
+    "/v1/billing/subscription": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "currentPeriodEnd": {
+                      "format": "date-time",
+                      "type": ["string", "null"]
+                    },
+                    "plan": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": ["code", "name"],
+                      "type": "object"
+                    },
+                    "status": {
+                      "enum": ["trialing", "active", "past_due", "grace", "suspended", "canceled"],
+                      "type": "string"
+                    },
+                    "trialEndsAt": {
+                      "format": "date-time",
+                      "type": ["string", "null"]
+                    }
+                  },
+                  "required": ["plan", "status", "trialEndsAt", "currentPeriodEnd"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Current plan and subscription status",
+        "tags": ["billing"]
+      }
+    },
     "/v1/catalog/barcode-rules": {
       "get": {
         "responses": {

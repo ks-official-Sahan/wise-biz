@@ -1,7 +1,13 @@
 import { createRoute } from "@hono/zod-openapi";
 import { RedeemRequest, RedeemResponse } from "@wise-biz/contracts";
 import { withTenantTx } from "@wise-biz/db";
-import { asRouteResponse, authorize, requireTenant, runCommand } from "@wise-biz/module-kit";
+import {
+  asRouteResponse,
+  authorize,
+  requireEntitlement,
+  requireTenant,
+  runCommand,
+} from "@wise-biz/module-kit";
 
 import {
   adjustCommand,
@@ -259,6 +265,13 @@ export function mountRoutes(app: OpenAPIHono<AppEnv>, deps: ModuleDeps): void {
     return withTenantTx(deps.pool, tenant, (tx) => fn(tx, tenant.tenantId));
   };
 
+  // Plan gate before the per-route permission middleware: a missing plan feature is 402 for any member, and a
+  // non-member is still 401/404 from requireTenant. Reads stay open so history survives a downgrade.
+  app.use("/v1/loyalty/*", async (c, next) => {
+    if (c.req.method !== "GET") await requireEntitlement(c as Context<AppEnv>, deps, "loyalty");
+    await next();
+  });
+
   app.openapi(routes.leaderboard, async (c) => {
     const { branchId, month } = c.req.valid("query");
     authorize(c, "loyalty:read", { branchId }); // branch outside the caller's scope: 404
@@ -284,6 +297,7 @@ export function mountRoutes(app: OpenAPIHono<AppEnv>, deps: ModuleDeps): void {
   });
   app.openapi(routes.redeem, (c) =>
     runCommand(c, deps, {
+      entitlement: "loyalty",
       permission: "loyalty:redeem",
       input: RedeemRequest,
       handler: (tx, b, ctx) => redeemCommand(tx, ctx, b),
@@ -296,6 +310,7 @@ export function mountRoutes(app: OpenAPIHono<AppEnv>, deps: ModuleDeps): void {
   app.openapi(routes.resolve, (c) => {
     const { id } = c.req.valid("param");
     return runCommand(c, deps, {
+      entitlement: "loyalty",
       permission: "loyalty:adjust",
       input: ResolveRedemptionRequest,
       handler: (tx, b, ctx) => resolveRedemptionCommand(tx, ctx, id, b),
@@ -303,6 +318,7 @@ export function mountRoutes(app: OpenAPIHono<AppEnv>, deps: ModuleDeps): void {
   });
   app.openapi(routes.adjust, (c) =>
     runCommand(c, deps, {
+      entitlement: "loyalty",
       permission: "loyalty:adjust",
       input: AdjustRequest,
       handler: (tx, b, ctx) => adjustCommand(tx, ctx, b),
@@ -316,6 +332,7 @@ export function mountRoutes(app: OpenAPIHono<AppEnv>, deps: ModuleDeps): void {
   app.openapi(routes.putSettings, (c) => {
     const ifMatch = c.req.header("if-match");
     return runCommand(c, deps, {
+      entitlement: "loyalty",
       permission: "loyalty:write",
       input: SettingsInput,
       handler: (tx, b, ctx) => putSettingsCommand(tx, ctx, ifMatch, b),
@@ -326,6 +343,7 @@ export function mountRoutes(app: OpenAPIHono<AppEnv>, deps: ModuleDeps): void {
   );
   app.openapi(routes.createTier, (c) =>
     runCommand(c, deps, {
+      entitlement: "loyalty",
       permission: "loyalty:write",
       input: CreateTier,
       handler: (tx, b, ctx) => createTierCommand(tx, ctx, b),
@@ -334,6 +352,7 @@ export function mountRoutes(app: OpenAPIHono<AppEnv>, deps: ModuleDeps): void {
   app.openapi(routes.patchTier, (c) => {
     const { id } = c.req.valid("param");
     return runCommand(c, deps, {
+      entitlement: "loyalty",
       permission: "loyalty:write",
       input: PatchTier,
       handler: (tx, b, ctx) => patchTierCommand(tx, ctx, id, b),
@@ -344,6 +363,7 @@ export function mountRoutes(app: OpenAPIHono<AppEnv>, deps: ModuleDeps): void {
   );
   app.openapi(routes.createReward, (c) =>
     runCommand(c, deps, {
+      entitlement: "loyalty",
       permission: "loyalty:write",
       input: CreateReward,
       handler: (tx, b, ctx) => createRewardCommand(tx, ctx, b),
@@ -353,6 +373,7 @@ export function mountRoutes(app: OpenAPIHono<AppEnv>, deps: ModuleDeps): void {
     const { id } = c.req.valid("param");
     const ifMatch = c.req.header("if-match");
     return runCommand(c, deps, {
+      entitlement: "loyalty",
       permission: "loyalty:write",
       input: PatchReward,
       handler: (tx, b, ctx) => patchRewardCommand(tx, ctx, id, ifMatch, b),
@@ -363,6 +384,7 @@ export function mountRoutes(app: OpenAPIHono<AppEnv>, deps: ModuleDeps): void {
   );
   app.openapi(routes.createEarnRule, (c) =>
     runCommand(c, deps, {
+      entitlement: "loyalty",
       permission: "loyalty:write",
       input: CreateEarnRule,
       handler: (tx, b, ctx) => createEarnRuleCommand(tx, ctx, b),
@@ -372,6 +394,7 @@ export function mountRoutes(app: OpenAPIHono<AppEnv>, deps: ModuleDeps): void {
     const { id } = c.req.valid("param");
     const ifMatch = c.req.header("if-match");
     return runCommand(c, deps, {
+      entitlement: "loyalty",
       permission: "loyalty:write",
       input: PatchEarnRule,
       handler: (tx, b, ctx) => patchEarnRuleCommand(tx, ctx, id, ifMatch, b),

@@ -1,6 +1,7 @@
 import { getConnInfo } from "@hono/node-server/conninfo";
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { uuidv7 } from "@wise-biz/ids";
+import { createEntitlementStore } from "@wise-biz/module-billing";
 import { deviceAuth } from "@wise-biz/module-devices";
 import { CLIENT_IP_HEADER } from "@wise-biz/module-identity";
 import { permits, setPolicy } from "@wise-biz/module-kit";
@@ -435,6 +436,7 @@ export function createApp(opts: CreateAppOptions): OpenAPIHono<AppEnv> {
   mountHealth(app, { pool, redis });
   const deps: ModuleDeps = {
     pool,
+    entitlements: createEntitlementStore({ pool, clock }),
     ...(opts.readPool && { readPool: opts.readPool }),
     clock,
     ids: { uuidv7 },

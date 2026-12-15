@@ -8,7 +8,7 @@ import { uuidv7 } from "@wise-biz/ids";
 import { policyMiddleware } from "@wise-biz/module-kit";
 import { createCatalog, matrixFromRows } from "@wise-biz/policy";
 import { testDatabase } from "@wise-biz/testing/containers";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { flaggedQuery, leaderboardSql, ledgerPageQuery } from "../src/application/queries.ts";
 import { createLoyaltyModule } from "../src/index.ts";
@@ -50,6 +50,8 @@ afterAll(async () => {
   await db.drop();
 });
 
+const planHas = new Set<string>(["loyalty"]);
+
 function appFor(tenantId: string, role: string, branchScope: "all" | string[] = "all") {
   const app = new OpenAPIHono<AppEnv>({
     defaultHook: (res) => {
@@ -71,7 +73,13 @@ function appFor(tenantId: string, role: string, branchScope: "all" | string[] = 
     await next();
   });
   app.use("*", policyMiddleware(matrix));
-  loyalty.routes(app, { pool, clock: { now: () => Date.now() }, ids: { uuidv7 } });
+  loyalty.routes(app, {
+    pool,
+    clock: { now: () => Date.now() },
+    ids: { uuidv7 },
+    // The real port lives in billing; loyalty only needs the contract.
+    entitlements: { isEnabled: (_t, key) => Promise.resolve(planHas.has(key)) },
+  });
   app.onError((err, c) => {
     const problem = toProblem(err, "req-loyalty-http");
     return c.json(problem, problem.status as 404);
@@ -110,6 +118,49 @@ const SETTINGS = {
 };
 const adjust = (t: string, customerId: string, points: number, id = uuidv7()) =>
   mgr(t, "POST", "/adjustments", { id, customerId, points, reason: "goodwill" });
+
+describe("plan gate (entitlement: loyalty)", () => {
+  afterEach(() => {
+    planHas.add("loyalty");
+  });
+
+  it("every loyalty mutation is 402 ENTITLEMENT_REQUIRED when the plan lacks loyalty, before validation", async () => {
+    planHas.delete("loyalty");
+    const t = uuidv7();
+    const c = uuidv7();
+    const cases: [string, string][] = [
+      ["POST", "/redemptions"],
+      ["POST", `/redemptions/${c}/resolve`],
+      ["POST", "/adjustments"],
+      ["PUT", "/settings"],
+      ["POST", "/tiers"],
+      ["PATCH", `/tiers/${c}`],
+      ["POST", "/rewards"],
+      ["PATCH", `/rewards/${c}`],
+      ["POST", "/earn-rules"],
+      ["PATCH", `/earn-rules/${c}`],
+    ];
+    for (const [m, p] of cases) {
+      const r = await mgr(t, m, p, { nonsense: true });
+      expect(r.status, `${m} ${p}`).toBe(402);
+      expect(r.body.code).toBe("ENTITLEMENT_REQUIRED");
+    }
+  });
+
+  it("reads stay open when the plan lacks loyalty, so history survives a downgrade", async () => {
+    planHas.delete("loyalty");
+    expect((await mgr(uuidv7(), "GET", "/tiers")).status).toBe(200);
+  });
+
+  it("the same mutation succeeds once the plan has loyalty", async () => {
+    const t = uuidv7();
+    planHas.delete("loyalty");
+    expect((await mgr(t, "POST", "/adjustments", {})).status).toBe(402);
+    planHas.add("loyalty");
+    const c = uuidv7();
+    expect((await adjust(t, c, 5)).status).toBe(201);
+  });
+});
 
 describe("authorization and tenant isolation", () => {
   it("a caller without the permission gets 404 on every route, before validation", async () => {

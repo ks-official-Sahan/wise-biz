@@ -302,6 +302,65 @@ describe("runCommand", () => {
   });
 });
 
+describe("runCommand entitlement", () => {
+  const build2 = (roles: string[], entitlement: string | undefined, bootstrap = false) => {
+    const app = build(roles);
+    app.post("/e", (c) =>
+      runCommand(c, deps, {
+        permission: "t:write",
+        input: Body,
+        ...(entitlement !== undefined ? { entitlement } : {}),
+        ...(bootstrap ? { bootstrapTenantId: () => T } : {}),
+        handler: handler as never,
+      }),
+    );
+    return app;
+  };
+  const callE = (app: OpenAPIHono<AppEnv>) =>
+    app.request("/e", {
+      method: "POST",
+      headers: { "content-type": "application/json", "idempotency-key": IDEM },
+      body: '{"name":"a"}',
+    });
+
+  it("402 when the flag is off, before the permission check (flag, then permission)", async () => {
+    deps.entitlements = { isEnabled: () => Promise.resolve(false) };
+    const res = await callE(build2([], "loyalty"));
+    expect(res.status).toBe(402);
+    expect(((await res.json()) as { code: string }).code).toBe("ENTITLEMENT_REQUIRED");
+    expect(m.tx).not.toHaveBeenCalled();
+  });
+
+  it("flag on: normal permission rules apply (404 without the permission, 201 with)", async () => {
+    deps.entitlements = { isEnabled: (_t, key) => Promise.resolve(key === "loyalty") };
+    expect((await callE(build2([], "loyalty"))).status).toBe(404);
+    expect((await callE(build2(["w"], "loyalty"))).status).toBeLessThan(300);
+  });
+
+  it("asks the port for this tenant and key", async () => {
+    const isEnabled = vi.fn().mockResolvedValue(true);
+    deps.entitlements = { isEnabled };
+    await callE(build2(["w"], "loyalty"));
+    expect(isEnabled).toHaveBeenCalledWith(T, "loyalty");
+  });
+
+  it("a declared entitlement with no port configured fails closed (500)", async () => {
+    expect((await callE(build2(["w"], "loyalty"))).status).toBe(500);
+  });
+
+  it("no entitlement declared: the port is never asked", async () => {
+    const isEnabled = vi.fn();
+    deps.entitlements = { isEnabled };
+    await callE(build2(["w"], undefined));
+    expect(isEnabled).not.toHaveBeenCalled();
+  });
+
+  it("entitlement with bootstrapTenantId is a programming error (500)", async () => {
+    deps.entitlements = { isEnabled: () => Promise.resolve(true) };
+    expect((await callE(build2(["w"], "loyalty", true))).status).toBe(500);
+  });
+});
+
 describe("runCommand bootstrap (no active tenant)", () => {
   const NEW_TENANT = "01900000-0000-7000-8000-0000000000c1";
   const BootBody = z.object({ tenantId: z.string() });

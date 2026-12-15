@@ -1,3 +1,4 @@
+export * from "./billing/index.ts";
 export * from "./common/index.ts";
 export * from "./events/index.ts";
 export * from "./loyalty/index.ts";

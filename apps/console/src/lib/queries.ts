@@ -36,6 +36,7 @@ export const keys = {
   invites: (t: string) => [t, "invites"] as const,
   roles: (t: string) => [t, "roles"] as const,
   audit: (t: string, filter: AuditFilter) => [t, "audit", filter] as const,
+  billing: (t: string) => [t, "billing"] as const,
   auditEntry: (t: string, id: string) => [t, "audit", "entry", id] as const,
 };
 
@@ -186,3 +187,19 @@ export function useApiMutation<I, O>(
     },
   });
 }
+
+export interface SubscriptionSummary {
+  plan: { code: string; name: string };
+  status: "trialing" | "active" | "past_due" | "grace" | "suspended" | "canceled";
+  trialEndsAt: string | null;
+  currentPeriodEnd: string | null;
+}
+
+export const useSubscription = (t: string) =>
+  useQuery({
+    queryKey: keys.billing(t),
+    queryFn: ({ signal }) =>
+      api<SubscriptionSummary>("GET", "/v1/billing/subscription", { signal }),
+    staleTime: STALE.reference,
+    retry: false,
+  });

@@ -11,6 +11,7 @@ import {
 import { DomainError } from "@wise-biz/errors";
 
 import { authorize, requireTenant, requireUser } from "./authz.ts";
+import { requireEntitlement } from "./entitlement.ts";
 import { DEFAULT_IDEMPOTENCY_TTL_MS } from "./types.ts";
 
 import type { AuthorizeResource } from "./authz.ts";
@@ -68,6 +69,8 @@ export interface CommandOptions<I> {
    * `resource` or inside the handler.
    */
   precheckResource?: AuthorizeResource;
+  /** Feature key (`@wise-biz/entitlements`) the tenant's plan must include. Off -> 402 ENTITLEMENT_REQUIRED, before the permission check. */
+  entitlement?: string;
   handler: (tx: TxHandle, input: I, ctx: CommandContext) => Promise<CommandResult>;
 }
 
@@ -169,8 +172,15 @@ export async function runCommand<I>(
   deps: ModuleDeps,
   opts: CommandOptions<I>,
 ): Promise<Response> {
-  // 1. authorize (needs no body; resource-scoped checks run after validation below)
+  // 1. authenticate -> entitlement flag (402) -> authorize (404). A plan gap is shown to any member; the
+  // permission check still hides the surface from callers who could not use it anyway.
   const bootstrap = opts.bootstrapTenantId;
+  if (opts.entitlement !== undefined) {
+    if (bootstrap !== undefined) {
+      throw new DomainError("INTERNAL", "entitlement cannot be combined with bootstrapTenantId");
+    }
+    await requireEntitlement(c, deps, opts.entitlement);
+  }
   let tenant: TenantCtx;
   if (bootstrap === undefined) {
     if (opts.permission === undefined) {

@@ -27,6 +27,7 @@ export interface NavItem {
     | "/loyalty"
     | "/roles"
     | "/audit"
+    | "/billing"
     | "/settings";
   readonly label: string;
   /** Glyph shown before the label in the rail, bottom bar and palette. */
@@ -250,6 +251,14 @@ export const NAV: readonly NavItem[] = [
     label: "Audit log",
     group: "business",
     keywords: ["history", "activity", "changes"],
+    primary: false,
+  },
+  {
+    href: "/billing",
+    icon: "scroll",
+    label: "Billing",
+    group: "business",
+    keywords: ["plan", "subscription", "trial", "invoice", "upgrade"],
     primary: false,
   },
   {

@@ -18,6 +18,7 @@
             "CHAIN_BROKEN",
             "PRICE_MISMATCH",
             "ENTITLEMENT_REQUIRED",
+            "LIMIT_REACHED",
             "PAYLOAD_TOO_LARGE",
             "RATE_LIMITED",
             "RATE_LIMIT_UNAVAILABLE",
