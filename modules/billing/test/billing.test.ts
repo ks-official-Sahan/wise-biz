@@ -12,6 +12,7 @@ import { createCatalog, matrixFromRows } from "@wise-biz/policy";
 import { testDatabase } from "@wise-biz/testing/containers";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { createBillingUsageConsumer } from "../src/consumer.ts";
 import { createEntitlementStore } from "../src/entitlement-store.ts";
 import { createBillingModule } from "../src/index.ts";
 
@@ -213,5 +214,96 @@ describe("GET /v1/billing/subscription", () => {
     expect(ok.status).toBe(200);
     expect(await ok.json()).toMatchObject({ plan: { code: "trial" }, status: "trialing" });
     expect((await appFor(t, "cashier").request("/v1/billing/subscription")).status).toBe(404);
+  });
+});
+
+describe("usage metering 0005", () => {
+  const sale = (tenantId: string, saleId: string, businessDate = "2026-12-10") => ({
+    type: "sales.sale.completed",
+    payload: { tenantId, data: { saleId, businessDate } },
+  });
+  const shift = (tenantId: string, terminalId: string, businessDate = "2026-12-10") => ({
+    type: "sales.shift.opened",
+    payload: { tenantId, data: { terminalId, businessDate } },
+  });
+  const feed = async (tenantId: string, events: { type: string; payload: unknown }[]) => {
+    const c = createBillingUsageConsumer();
+    await withTenantTx(migrator, { tenantId, requestId: "t" }, async (tx) => {
+      for (const e of events) await c.handle(e, { client: tx as unknown as pg.PoolClient });
+    });
+  };
+  const used = async (t: string) =>
+    Object.fromEntries(
+      (
+        await q<{ key: string; used: string; period: string }>(
+          t,
+          "select key, used from billing.usage_counters",
+        )
+      ).map((r) => [r.key, Number(r.used)]),
+    );
+  let withUsage: string;
+  beforeAll(async () => {
+    const dir = join(tmp, "migrations");
+    // Sibling tickets own 0003/0004; the temp dir renumbers 0005 so the migrator sees no gap.
+    await copyFile(join(billingSrc, "0005_usage.sql"), join(dir, "0003_usage.sql"));
+    await migrate(db.url("migrator"), [
+      { module: "tenancy", dir: join(root, "tenancy", "migrations") },
+      { module: "billing", dir },
+    ]);
+    withUsage = await newTenant();
+  });
+
+  it("counts a sale once on duplicate and replay; two shifts on one terminal-day are one terminal-day", async () => {
+    const t = withUsage;
+    await feed(t, [sale(t, "s1"), sale(t, "s1"), sale(t, "s2")]);
+    await feed(t, [sale(t, "s1"), shift(t, "T1"), shift(t, "T1"), shift(t, "T2")]);
+    await feed(t, [shift(t, "T1", "2026-12-11")]);
+    expect(await used(t)).toEqual({ "sales.max_per_month": 2, "terminal_days.max_per_month": 3 });
+  });
+
+  it("is tenant-scoped", async () => {
+    const other = await newTenant();
+    expect(await used(other)).toEqual({});
+  });
+
+  it("refuses the next call over a fixed-plan quota until the period resets, and never on payg/unlimited", async () => {
+    const t = await newTenant(); // implicit Trial: 1000 sales / month
+    let now = Date.parse("2026-12-15T10:00:00Z");
+    const store = createEntitlementStore({ pool: app, clock: { now: () => now }, ttlMs: 0 });
+    await store.checkQuota?.(t, "sales.max_per_month");
+    await withTenantTx(migrator, { tenantId: t, requestId: "t" }, (tx) =>
+      tx.query(
+        "insert into billing.usage_counters (tenant_id, key, period, used) values ($1, 'sales.max_per_month', '2026-12-01', 1000)",
+        [t],
+      ),
+    );
+    await expect(store.checkQuota?.(t, "sales.max_per_month")).rejects.toMatchObject({
+      code: "LIMIT_REACHED",
+    });
+    await store.checkQuota?.(t, "terminal_days.max_per_month"); // other counter unaffected
+    now = Date.parse("2027-01-02T00:00:00Z"); // new period, counter row absent
+    await store.checkQuota?.(t, "sales.max_per_month");
+    expect((await store.usage(t)).items[0]).toEqual({
+      key: "sales.max_per_month",
+      used: 0,
+      limit: 1000,
+    });
+
+    // PAYG: no limit row, so no quota, however high the counter.
+    const payg = await newTenant();
+    await withTenantTx(migrator, { tenantId: payg, requestId: "t" }, async (tx) => {
+      const plan = await tx.query<{ id: string }>(
+        "select id from billing.plans where code = 'payg'",
+      );
+      await tx.query(
+        "insert into billing.subscriptions (id, tenant_id, plan_id, status) values ($1, $2, $3, 'active')",
+        [uuidv7(), payg, plan.rows[0]?.id],
+      );
+      await tx.query(
+        "insert into billing.usage_counters (tenant_id, key, period, used) values ($1, 'sales.max_per_month', '2027-01-01', 999999)",
+        [payg],
+      );
+    });
+    await store.checkQuota?.(payg, "sales.max_per_month");
   });
 });

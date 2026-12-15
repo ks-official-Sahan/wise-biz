@@ -16,6 +16,7 @@ import type {
   Profile,
   Role,
 } from "./types.ts";
+import type { UsageItem } from "./usage.ts";
 
 /** staleTime by data class (ux.md performance): reference data changes rarely, lists often, the audit log always. */
 export const STALE = { reference: 5 * 60_000, list: 30_000, live: 0 } as const;
@@ -194,6 +195,15 @@ export interface SubscriptionSummary {
   trialEndsAt: string | null;
   currentPeriodEnd: string | null;
 }
+
+export const useUsage = (t: string) =>
+  useQuery({
+    queryKey: [...keys.billing(t), "usage"] as const,
+    queryFn: ({ signal }) =>
+      api<{ period: string; items: UsageItem[] }>("GET", "/v1/billing/usage", { signal }),
+    staleTime: STALE.reference,
+    retry: false,
+  });
 
 export const useSubscription = (t: string) =>
   useQuery({

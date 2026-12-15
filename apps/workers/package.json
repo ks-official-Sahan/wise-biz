@@ -29,6 +29,7 @@
     "@wise-biz/module-catalog": "workspace:*",
     "@wise-biz/module-customers": "workspace:*",
     "@wise-biz/module-devices": "workspace:*",
+    "@wise-biz/module-billing": "workspace:*",
     "@wise-biz/module-inventory": "workspace:*",
     "@wise-biz/module-loyalty": "workspace:*",
     "@wise-biz/module-notifications": "workspace:*",

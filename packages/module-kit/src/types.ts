@@ -56,6 +56,8 @@ export const DEFAULT_IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000;
 /** Port the billing module implements; keeps module-kit and feature modules off billing tables. */
 export interface EntitlementPort {
   isEnabled(tenantId: string, key: string): Promise<boolean>;
+  /** Throws LIMIT_REACHED when a metered key is at or over its fixed-plan quota this period; no-op on PAYG/unlimited. */
+  checkQuota?(tenantId: string, key: string): Promise<void>;
 }
 
 export interface ModuleDeps {

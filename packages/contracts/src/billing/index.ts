@@ -27,3 +27,16 @@ export const SubscriptionSummary = z.strictObject({
   currentPeriodEnd: z.iso.datetime({ offset: true }).nullable(),
 });
 export type SubscriptionSummary = z.infer<typeof SubscriptionSummary>;
+
+/** GET /v1/billing/usage: this period's counters against the plan's quotas (limit null = unlimited / pay-as-you-go). */
+export const UsageSummary = z.strictObject({
+  period: z.iso.date(),
+  items: z.array(
+    z.strictObject({
+      key: z.enum(["sales.max_per_month", "terminal_days.max_per_month"]),
+      used: z.number().int().min(0),
+      limit: z.number().int().min(0).nullable(),
+    }),
+  ),
+});
+export type UsageSummary = z.infer<typeof UsageSummary>;

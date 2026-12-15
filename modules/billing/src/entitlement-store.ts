@@ -1,6 +1,11 @@
 import { withTenantTx } from "@wise-biz/db";
 import { resolveEntitlements } from "@wise-biz/entitlements";
+import { DomainError } from "@wise-biz/errors";
 
+import { currentPeriod, readUsage, USAGE_KEYS } from "./usage.ts";
+
+import type { UsageKey } from "./usage.ts";
+import type { UsageSummary } from "@wise-biz/contracts";
 import type {
   Grant,
   PlanFeature,
@@ -26,6 +31,8 @@ export interface EntitlementInputs {
 
 export interface EntitlementStore extends EntitlementPort {
   /** Plan, status and effective entitlements for the Billing page. */
+  /** This period's counters against the plan's quotas, for the Billing page. */
+  usage(tenantId: string): Promise<UsageSummary>;
   summary(tenantId: string): Promise<{ inputs: EntitlementInputs; resolved: ResolvedEntitlements }>;
   /** Drop a tenant's cached inputs: the `billing.entitlements.changed` handler. `version` makes a stale event a no-op. */
   invalidate(tenantId: string, version?: number): void;
@@ -153,6 +160,36 @@ export function createEntitlementStore(opts: {
   return {
     async isEnabled(tenantId, key) {
       return resolve(await inputsFor(tenantId)).features.get(key)?.enabled === true;
+    },
+    async checkQuota(tenantId, key) {
+      const limit = resolve(await inputsFor(tenantId)).features.get(key)?.limit;
+      if (typeof limit !== "number") return; // unlimited, PAYG (no limit row) or not metered
+      const period = currentPeriod(opts.clock.now());
+      const used = await withTenantTx(
+        opts.pool,
+        { tenantId, requestId: "quota" },
+        async (tx) => (await readUsage(tx, tenantId, period)).get(key as UsageKey) ?? 0,
+      );
+      if (used >= limit) {
+        throw new DomainError(
+          "LIMIT_REACHED",
+          `Plan limit reached for "${key}" (${String(limit)} per month)`,
+        );
+      }
+    },
+    async usage(tenantId) {
+      const { resolved } = await this.summary(tenantId);
+      const period = currentPeriod(opts.clock.now());
+      const used = await withTenantTx(opts.pool, { tenantId, requestId: "usage" }, (tx) =>
+        readUsage(tx, tenantId, period),
+      );
+      return {
+        period,
+        items: USAGE_KEYS.map((key) => {
+          const limit = resolved.features.get(key)?.limit;
+          return { key, used: used.get(key) ?? 0, limit: typeof limit === "number" ? limit : null };
+        }),
+      };
     },
     async summary(tenantId) {
       const inputs = await inputsFor(tenantId);
