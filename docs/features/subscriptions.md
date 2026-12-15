@@ -5,7 +5,7 @@
 ```
 plan ──< plan_features (feature_key, enabled, limit)
 tenant ──< subscriptions (plan_id, status, period, trial_ends_at)
-tenant ──< grants (feature_key, enabled, limit, source: payg|promo|manual, starts_at, ends_at)
+tenant ──< grants (feature_key, enabled, limit, source: promo|manual, starts_at, ends_at)
 tenant ──< usage_counters (feature_key, period, used)
 ```
 
@@ -43,9 +43,9 @@ tenant ──< usage_counters (feature_key, period, used)
 ## Pay-as-you-go
 
 - Only for tenants flagged `payg_eligible` by platform admin.
-- Platform console/MCP grants individual features with price per unit (per transaction, per terminal-day, per AI call).
+- A billing mode, not a grant (ADR 0038): the tenant is put on the Pay-as-you-go plan, which prices each unit (per transaction, per terminal-day, per AI call).
 - Metering from events (`sales.sale.completed` → `usage_counters`), idempotent by event id.
-- Monthly invoice to tenant from billing module; payment via gateway adapter (card on file) or bank transfer.
+- Monthly platform invoice from the billing module, paid by hosted pay link or bank transfer (ADR 0039). Card-on-file auto-charge is deferred.
 
 ## Where it lives in the UI
 
