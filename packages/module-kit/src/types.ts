@@ -53,6 +53,11 @@ export interface IdempotencyCache {
 /** Default retention of idempotency keys and cached responses: 24 h (api-conventions.md). */
 export const DEFAULT_IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000;
 
+/** Port the billing module implements; keeps module-kit and feature modules off billing tables. */
+export interface EntitlementPort {
+  isEnabled(tenantId: string, key: string): Promise<boolean>;
+}
+
 export interface ModuleDeps {
   pool: pg.Pool;
   /**
@@ -63,6 +68,8 @@ export interface ModuleDeps {
   clock: { now(): number };
   ids: { uuidv7(): string };
   idempotencyCache?: IdempotencyCache;
+  /** Required by any command or route that declares an `entitlement`; absent -> fails closed (INTERNAL). */
+  entitlements?: EntitlementPort;
   /** Defaults to DEFAULT_IDEMPOTENCY_TTL_MS. */
   idempotencyTtlMs?: number;
   /**
