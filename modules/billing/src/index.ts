@@ -9,6 +9,8 @@ import { mountRoutes } from "./http.ts";
 import type { EntitlementStore } from "./entitlement-store.ts";
 import type { WbModule } from "@wise-biz/module-kit";
 
+export { createTokenIssuer } from "./token-issuer.ts";
+export type { TokenIssuer } from "./token-issuer.ts";
 export { createEntitlementStore } from "./entitlement-store.ts";
 export type { EntitlementInputs, EntitlementStore } from "./entitlement-store.ts";
 

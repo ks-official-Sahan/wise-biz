@@ -14,6 +14,9 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run --coverage"
   },
+  "dependencies": {
+    "@wise-biz/crypto": "workspace:*"
+  },
   "devDependencies": {
     "@wise-biz/config": "workspace:*",
     "@wise-biz/testing": "workspace:*",

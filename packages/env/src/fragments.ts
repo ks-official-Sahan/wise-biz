@@ -138,6 +138,27 @@ export const customerEnv = {
   CUSTOMER_KEK: z.string().regex(/^[A-Za-z0-9_-]{43}$/, "32 bytes as base64url (43 characters)"),
 };
 
+/**
+ * Entitlement token signing (ADR 0040), API only. The private key is a 32-byte Ed25519 seed as base64url (43 characters);
+ * never log it, never reuse it. Unset: the API serves no token (refused in production). `ENTITLEMENT_EXTRA_PUBLIC_KEYS`
+ * lists `kid:publicKey` pairs (comma separated) that devices also trust: the previous key during a rotation, or the
+ * next one before the server starts signing with it.
+ */
+export const entitlementEnv = {
+  ENTITLEMENT_SIGNING_KEY: z
+    .string()
+    .regex(/^[A-Za-z0-9_-]{43}$/, "32 bytes as base64url (43 characters)")
+    .optional(),
+  ENTITLEMENT_KEY_ID: z
+    .string()
+    .regex(/^[A-Za-z0-9_-]{1,32}$/)
+    .default("k1"),
+  ENTITLEMENT_EXTRA_PUBLIC_KEYS: z
+    .string()
+    .regex(/^([A-Za-z0-9_-]{1,32}:[A-Za-z0-9_-]{43})(,[A-Za-z0-9_-]{1,32}:[A-Za-z0-9_-]{43})*$/)
+    .optional(),
+};
+
 /** Public console base URL; email links (verify, invite) point here. */
 export const consoleEnv = {
   CONSOLE_URL: z.url(),

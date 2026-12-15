@@ -16,6 +16,8 @@ export interface DeviceIdentity {
   readonly secretKey?: string;
   /** Names a key the keyring holds and never hands out; the identity then carries no secret at all. */
   readonly keyId?: string;
+  /** Entitlement token public keys (kid -> base64url) pinned at enrollment; only a verified token may change them. */
+  readonly entitlementKeys?: Readonly<Record<string, string>>;
 }
 
 /** Signs for the device without exposing the key. */
@@ -66,6 +68,7 @@ export interface EnrolledDevice {
   readonly branchId: string;
   readonly name: string;
   readonly status: string;
+  readonly entitlementKeys?: Readonly<Record<string, string>>;
 }
 
 /**
@@ -107,6 +110,7 @@ export async function enrollDevice(opts: EnrollOptions): Promise<EnrolledDevice>
       tenantId: body.tenantId,
       branchId: body.branchId,
       ...key.stored,
+      ...(body.entitlementKeys ? { entitlementKeys: body.entitlementKeys } : {}),
     });
     return body;
   } catch (err) {

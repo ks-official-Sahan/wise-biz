@@ -5,7 +5,7 @@ import { definePermissions } from "@wise-biz/policy";
 
 import { mountRoutes } from "./http.ts";
 
-import type { RealtimeOptions } from "./http.ts";
+import type { EntitlementTokens, RealtimeOptions } from "./http.ts";
 import type { PullOptions, PullPorts } from "./pull.ts";
 import type { PushPorts } from "./push.ts";
 import type { WbModule } from "@wise-biz/module-kit";
@@ -26,7 +26,7 @@ export type {
   SyncMetricName,
 } from "./push.ts";
 export { PushRequestSchema, PushResponseSchema } from "./http.ts";
-export type { RealtimeOptions } from "./http.ts";
+export type { EntitlementTokens, RealtimeOptions } from "./http.ts";
 export {
   channelFor,
   channelsForBranch,
@@ -55,6 +55,8 @@ export function createSyncModule(
   pull: PullOptions = {},
   /** Mounts POST /v1/sync/stream-ticket when the realtime service is configured. */
   realtime?: RealtimeOptions,
+  /** Serves the `entitlements` dataset (the signed token). Omitted: that dataset is empty. */
+  entitlements?: EntitlementTokens,
 ): WbModule {
   return defineModule({
     name: "sync",
@@ -63,7 +65,7 @@ export function createSyncModule(
     permissions: definePermissions("sync", []),
     events: [],
     routes: (app, deps) => {
-      mountRoutes(app, deps, ports, pull, realtime);
+      mountRoutes(app, deps, ports, pull, realtime, entitlements);
     },
   });
 }

@@ -54,7 +54,7 @@ interface Row {
  * does not provision a subscription yet. Upgrade: provision a trial subscription on tenant create, then make "no row"
  * resolve to `none`.
  */
-async function load(pool: pg.Pool, tenantId: string): Promise<EntitlementInputs> {
+export async function load(pool: pg.Pool, tenantId: string): Promise<EntitlementInputs> {
   return withTenantTx(pool, { tenantId, requestId: "entitlements" }, async (tx) => {
     const subs = await tx.query<{ plan_id: string }>(
       "select plan_id from billing.subscriptions where tenant_id = $1",
