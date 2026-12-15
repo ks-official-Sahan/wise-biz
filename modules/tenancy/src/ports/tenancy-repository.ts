@@ -64,6 +64,7 @@ export interface BranchRow {
   taxRegion: string;
   businessDayCutoff: string;
   archived: boolean;
+  status: "active" | "suspended";
 }
 
 export interface ProfileRow {
@@ -187,6 +188,20 @@ export interface TenancyRepository {
     membershipId: string,
     roleIds: readonly string[],
   ): Promise<void>;
+  /** Sets the membership status (column grant UPDATE (status, branch_ids)). Index: memberships_pkey. */
+  setMembershipStatus(
+    tx: Tx,
+    tenantId: string,
+    membershipId: string,
+    status: "active" | "suspended",
+  ): Promise<void>;
+  /** Branches that count toward branches.max: not archived, not suspended. Index: branches_pkey prefix scan. */
+  countLiveBranches(tx: Tx, tenantId: string): Promise<number>;
+  /**
+   * Seats that count toward users.max: active memberships plus unexpired pending invites (a pending invite holds a
+   * seat). Index: memberships_tenant_user_key prefix, invites_tenant_email_pending_key prefix.
+   */
+  countSeats(tx: Tx, tenantId: string, now: Date): Promise<number>;
   setMembershipBranches(
     tx: Tx,
     tenantId: string,
@@ -226,7 +241,7 @@ export interface TenancyRepository {
   /** Throws DomainError CONFLICT when the id already exists. */
   insertBranch(
     tx: Tx,
-    row: Omit<BranchRow, "archived"> & { tenantId: string; createdAt: Date },
+    row: Omit<BranchRow, "archived" | "status"> & { tenantId: string; createdAt: Date },
   ): Promise<void>;
   /** Updates the present fields (archivedAt: Date archives, null restores); returns the row, or null when absent. */
   updateBranch(

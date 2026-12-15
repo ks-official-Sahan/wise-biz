@@ -1,4 +1,5 @@
 import { DomainError } from "@wise-biz/errors";
+import { requireWithinLimit } from "@wise-biz/module-kit";
 
 import {
   assertAllFound,
@@ -14,7 +15,10 @@ import { tenancyEvent } from "./envelope.ts";
 
 import type { TenancyRepository, Tx } from "../ports/tenancy-repository.ts";
 import type { InviteCreateInput } from "../schemas.ts";
-import type { AuditDraft, CommandContext, CommandResult } from "@wise-biz/module-kit";
+import type { AuditDraft, CommandContext, CommandResult, ModuleDeps } from "@wise-biz/module-kit";
+
+/** Plan limit key (docs/features/subscriptions.md): active members plus unexpired pending invites. */
+const USERS_MAX = "users.max";
 
 export interface InviteCreateActor {
   /** Owner-only rule: only an owner may invite with the owner role. */
@@ -34,6 +38,7 @@ export async function createInviteCommand(
   ctx: CommandContext,
   input: InviteCreateInput,
   actor: InviteCreateActor,
+  deps: Pick<ModuleDeps, "entitlements">,
 ): Promise<CommandResult> {
   const tenantId = ctx.tenant.tenantId;
   const email = normalizeEmail(input.email);
@@ -83,6 +88,10 @@ export async function createInviteCommand(
     );
   }
 
+  // A pending (unexpired) invite holds a seat, so a burst of invites cannot oversell users.max (conservative).
+  await requireWithinLimit(tx, deps, tenantId, USERS_MAX, (t) =>
+    repo.countSeats(t, tenantId, ctx.now),
+  );
   const expiresAt = inviteExpiresAt(ctx.now);
   await repo.insertInvite(tx, tenantId, {
     inviteId: input.id,

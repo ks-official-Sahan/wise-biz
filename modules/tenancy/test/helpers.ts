@@ -118,6 +118,8 @@ export function appFor(
     now?: (() => number) | undefined;
     /** Full app catalog when a test needs other modules' permissions. Default: tenancy only. */
     catalog?: readonly string[] | undefined;
+    /** Plan cap per limit key (null = unlimited). Default: unlimited. */
+    limit?: ((key: string) => number | null) | undefined;
   } = {
     inviteSecret: INVITE_SECRET,
   },
@@ -154,7 +156,17 @@ export function appFor(
     const p = toProblem(err, "r");
     return c.json(p, p.status as 404);
   });
-  const deps: ModuleDeps = { pool, clock: { now }, ids, catalog: appCatalog };
+  const limit = options.limit ?? (() => null);
+  const deps: ModuleDeps = {
+    pool,
+    clock: { now },
+    ids,
+    catalog: appCatalog,
+    entitlements: {
+      isEnabled: () => Promise.resolve(true),
+      limit: (_t, key) => Promise.resolve(limit(key)),
+    },
+  };
   mountRoutes(app, deps, sessions, repo, { inviteSecret: options.inviteSecret });
   return app;
 }
@@ -274,10 +286,12 @@ export async function ownerApp(
   ownerId: string,
   tenantId: string,
   now?: () => number,
+  limit?: (key: string) => number | null,
 ): Promise<OpenAPIHono<AppEnv>> {
   return appFor(pool, await memberAuth(pool, ownerId, tenantId), fakeSessions(), undefined, {
     inviteSecret: INVITE_SECRET,
     now,
+    limit,
   });
 }
 
