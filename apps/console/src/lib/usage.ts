@@ -5,8 +5,8 @@ export interface UsageItem {
 }
 
 export const USAGE_LABEL: Record<string, string> = {
-  "sales.max_per_month": "Sales this month",
-  "terminal_days.max_per_month": "Terminal-days this month",
+  sales: "Sales this month",
+  terminal_days: "Terminal-days this month",
 };
 
 export interface UsageBar {

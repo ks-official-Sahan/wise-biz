@@ -4,7 +4,6 @@ import { DomainError } from "@wise-biz/errors";
 
 import { currentPeriod, readUsage, USAGE_KEYS } from "./usage.ts";
 
-import type { UsageKey } from "./usage.ts";
 import type { UsageSummary } from "@wise-biz/contracts";
 import type {
   Grant,
@@ -168,7 +167,7 @@ export function createEntitlementStore(opts: {
       const used = await withTenantTx(
         opts.pool,
         { tenantId, requestId: "quota" },
-        async (tx) => (await readUsage(tx, tenantId, period)).get(key as UsageKey) ?? 0,
+        async (tx) => (await readUsage(tx, tenantId, period)).get(key) ?? 0,
       );
       if (used >= limit) {
         throw new DomainError(

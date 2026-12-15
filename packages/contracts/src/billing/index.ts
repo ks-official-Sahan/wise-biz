@@ -33,7 +33,7 @@ export const UsageSummary = z.strictObject({
   period: z.iso.date(),
   items: z.array(
     z.strictObject({
-      key: z.enum(["sales.max_per_month", "terminal_days.max_per_month"]),
+      key: z.enum(["sales", "terminal_days"]),
       used: z.number().int().min(0),
       limit: z.number().int().min(0).nullable(),
     }),

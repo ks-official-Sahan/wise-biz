@@ -8,13 +8,15 @@ export interface Q {
   ): Promise<{ rows: QueryResultRow[]; rowCount: number | null }>;
 }
 
-export const USAGE_KEYS = ["sales.max_per_month", "terminal_days.max_per_month"] as const;
+export const USAGE_KEYS = ["sales", "terminal_days"] as const;
 export type UsageKey = (typeof USAGE_KEYS)[number];
 
-/** First day of the month of a `YYYY-MM-DD` business date (the branch-local day, so no time zone maths here). */
-export const periodOf = (businessDate: string): string => `${businessDate.slice(0, 7)}-01`;
-
-/** Month of `ms` in UTC. shortcut: UTC, not the tenant zone; a sale in the last hours of a month can land one period off. */
+/**
+ * The one period rule: first day of the UTC month of an ISO instant. The counter writer (event timestamp) and the quota
+ * check (clock) both use it, so month edges agree. shortcut: month window only; a per-day window (api.public) needs a
+ * day-granular period column.
+ */
+export const periodOf = (iso: string): string => `${iso.slice(0, 7)}-01`;
 export const currentPeriod = (ms: number): string => periodOf(new Date(ms).toISOString());
 
 const COUNT = `insert into billing.usage_counters (tenant_id, key, period, used) values ($1, $2, $3, 1)
@@ -30,14 +32,14 @@ export async function countOnce(
   tenantId: string,
   key: UsageKey,
   ref: string,
-  businessDate: string,
+  at: string,
 ): Promise<boolean> {
   const seen = await q.query(
     "insert into billing.usage_seen (tenant_id, ref) values ($1, $2) on conflict do nothing",
     [tenantId, ref],
   );
   if (seen.rowCount === 0) return false;
-  await q.query(COUNT, [tenantId, key, periodOf(businessDate)]);
+  await q.query(COUNT, [tenantId, key, periodOf(at)]);
   return true;
 }
 
@@ -46,12 +48,12 @@ export async function readUsage(
   q: Q,
   tenantId: string,
   period: string,
-): Promise<Map<UsageKey, number>> {
+): Promise<Map<string, number>> {
   const r = await q.query(
     "select key, used from billing.usage_counters where tenant_id = $1 and period = $2",
     [tenantId, period],
   );
-  const out = new Map<UsageKey, number>(USAGE_KEYS.map((k) => [k, 0]));
-  for (const row of r.rows) out.set(row.key as UsageKey, Number(row.used));
+  const out = new Map<string, number>(USAGE_KEYS.map((k) => [k, 0]));
+  for (const row of r.rows) out.set(String(row.key), Number(row.used));
   return out;
 }

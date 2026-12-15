@@ -11285,7 +11285,7 @@
                         "additionalProperties": false,
                         "properties": {
                           "key": {
-                            "enum": ["sales.max_per_month", "terminal_days.max_per_month"],
+                            "enum": ["sales", "terminal_days"],
                             "type": "string"
                           },
                           "limit": {
