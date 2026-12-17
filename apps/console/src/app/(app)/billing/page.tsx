@@ -1,7 +1,21 @@
 "use client";
 
-import { Badge, Empty, ErrorState, Row, SkeletonRows, Stack } from "@/components/ui.tsx";
-import { useSubscription, useUsage } from "@/lib/queries.ts";
+import { useState } from "react";
+
+import {
+  Alert,
+  Badge,
+  Button,
+  Empty,
+  ErrorState,
+  Row,
+  SelectField,
+  SkeletonRows,
+  Stack,
+} from "@/components/ui.tsx";
+import { api } from "@/lib/api.ts";
+import { mayShow, useHeldPermissions } from "@/lib/permissions.ts";
+import { keys, useApiMutation, useSubscription, useUsage } from "@/lib/queries.ts";
 import { useTenant } from "@/lib/tenant.tsx";
 import { usageBar } from "@/lib/usage.ts";
 
@@ -17,11 +31,60 @@ const STATUS_LABEL = {
 const date = (iso: string | null): string | null =>
   iso === null ? null : new Date(iso).toLocaleDateString();
 
-/** Read-only in the tracer: plan and status. Plan changes and invoices arrive in later billing steps. */
+const PLANS = [
+  { value: "starter", label: "Starter" },
+  { value: "growth", label: "Growth" },
+  { value: "enterprise", label: "Enterprise" },
+] as const;
+
+/** Plan, status, usage, and a self-serve upgrade (billing:manage). The API refuses a non-upgrade; the message shows here. */
+function UpgradeForm({
+  tenantId,
+  current,
+}: {
+  readonly tenantId: string;
+  readonly current: string;
+}) {
+  const [planCode, setPlanCode] = useState<string>(
+    PLANS.find((p) => p.value !== current)?.value ?? "growth",
+  );
+  const upgrade = useApiMutation(
+    () => api("POST", "/v1/billing/upgrade", { body: { planCode, currency: "LKR" } }),
+    [keys.billing(tenantId)],
+  );
+  return (
+    <Stack>
+      <SelectField
+        label="Upgrade to"
+        options={PLANS.filter((p) => p.value !== current)}
+        value={planCode}
+        onChange={(e) => {
+          setPlanCode(e.target.value);
+        }}
+      />
+      <Button
+        busy={upgrade.isPending}
+        onClick={() => {
+          upgrade.mutate(undefined);
+        }}
+      >
+        Upgrade now
+      </Button>
+      {upgrade.isError ? <Alert tone="danger">{upgrade.error.message}</Alert> : null}
+      {upgrade.isSuccess ? (
+        <Alert tone="success">
+          Upgraded. A prorated invoice for the rest of this period was issued.
+        </Alert>
+      ) : null}
+    </Stack>
+  );
+}
+
 export default function BillingPage() {
   const { tenant } = useTenant();
   const sub = useSubscription(tenant.tenantId);
   const usage = useUsage(tenant.tenantId);
+  const canManage = mayShow(useHeldPermissions(tenant.tenantId).data, "billing:manage");
 
   if (sub.isPending) return <SkeletonRows label="Loading plan" />;
   if (sub.isError) return <ErrorState error={sub.error} />;
@@ -41,6 +104,9 @@ export default function BillingPage() {
       ) : (
         <p>{status === "trialing" ? `Trial ends ${until}` : `Current period ends ${until}`}</p>
       )}
+      {canManage && status !== "canceled" ? (
+        <UpgradeForm tenantId={tenant.tenantId} current={plan.code} />
+      ) : null}
       {usage.data?.items.map((item) => {
         const bar = usageBar(item);
         return (

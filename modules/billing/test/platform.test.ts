@@ -423,6 +423,51 @@ describe("downgrade at period end", () => {
     });
   });
 
+  it("resolves the new caps from plan and live grants: unlimited, disabled and granted keys", async () => {
+    await admin.query("delete from billing.plan_features where plan_id = $1 and key like '%.max'", [
+      STARTER,
+    ]);
+    await admin.query(
+      `insert into billing.plan_features (plan_id, key, enabled, limit_value, unlimited)
+       values ($1, 'branches.max', true, null, true), ($1, 'terminals.max', false, null, false)`,
+      [STARTER],
+    );
+    const t = await tenant({ plan: GROWTH, status: "active" });
+    const end = new Date(now + 5 * DAY);
+    await admin.query(
+      "update billing.subscriptions set current_period_end = $2 where tenant_id = $1",
+      [t, end],
+    );
+    const c = await admin.connect();
+    try {
+      await c.query("begin");
+      await c.query("select set_config('app.tenant_id', $1, true)", [t]);
+      await c.query(
+        `insert into billing.entitlement_grants (tenant_id, id, key, enabled, limit_value, source, reason, starts_at, ends_at)
+         values ($1, $2, 'users.max', true, 9, 'manual', 'support', $3, $4)`,
+        [t, uuidv7(), new Date(now - DAY), new Date(now + 60 * DAY)],
+      );
+      await c.query("commit");
+    } finally {
+      c.release();
+    }
+    const res = await send(staff(), "POST", "/downgrade", {
+      tenantId: t,
+      planCode: "starter",
+      reason: "asked",
+    });
+    expect(res.status, await res.clone().text()).toBe(200);
+    now += 6 * DAY;
+    expect(await run()).toBe(1);
+    const down = (await events(t)).find((e) => e.type === "billing.subscription.downgraded");
+    // branches unlimited -> null (no cap); terminals disabled -> 0; users from the live grant.
+    expect((down?.payload as unknown as { data: { limits: object } }).data.limits).toEqual({
+      branches: null,
+      terminals: 0,
+      users: 9,
+    });
+  });
+
   it("refuses a tenant without a billing period, and an unknown plan", async () => {
     const t = await tenant({ plan: GROWTH, status: "active" });
     expect(
