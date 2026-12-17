@@ -94,7 +94,7 @@ Workflows pin every third-party action to a commit SHA (Renovate `helpers:pinGit
 - OpenTelemetry SDK in API, workers, realtime; trace context propagated through Kafka headers.
 - Logs JSON with `requestId`, `tenantId`, `deviceId`, never PII/secrets.
 - Metrics: RED per route, outbox lag, consumer lag, sync queue depth per tenant, device online ratio, p95 checkout timings reported by devices.
-- Alerts: SLO burn rate, outbox lag > 60 s, DLQ growth, device fleet offline spikes, auth failure spikes.
+- Alerts: SLO burn rate, outbox (relay) lag > 30 s, consumer lag p95 > 5 s, DLQ growth (event-bus rules: `infra/observability/alerts/event-bus.rules.yml`), device fleet offline spikes, auth failure spikes.
 - Client errors: Sentry (POS, desktop, console, storefront) with PII scrubbing.
 
 ## Desktop terminal (apps/desktop)

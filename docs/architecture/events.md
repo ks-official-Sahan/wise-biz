@@ -113,6 +113,12 @@ Replay is bus-independent. The API only marks the row (`replay_requested_at`, `r
 
 Payloads are shown on the detail route only (audited), never listed, never written to audit rows or logs.
 
+## Tracing and metrics (P2-01f)
+
+The outbox row stores the W3C `traceparent` and `tracestate` of the API request span in its headers. The relay carries them onto the Kafka record (the envelope and the record headers), and the consumer continues the trace with its own span, so one trace runs from the request to the handler. The pg and memory buses carry the same headers. Spans and attributes never hold payloads or PII.
+
+Metrics, with bounded labels (consumer or group, never tenant or event id): consumer lag per group, relay lag (age of the oldest unpublished, non-quarantined outbox row), open dead letters per consumer, produce latency and handle latency. Alert rules as code are in `infra/observability/alerts/event-bus.rules.yml`: consumer lag p95 > 5 s, relay lag > 30 s, dead-letter growth over 15 min.
+
 ## Realtime fan-out
 
 Consumers publish compact notices to Redis pub/sub `rt:{tenantId}:{channel}` (sync: `all:{dataset}`, and `l:{locationId}` for every location-scoped dataset, ADR 0035); `apps/realtime` forwards to subscribed WS/SSE clients after checking the subscriber's permissions. Dashboards receive increments, not full reloads. Throttle per connection (max 4 msgs/s, coalesce).

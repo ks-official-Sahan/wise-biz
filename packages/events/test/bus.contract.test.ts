@@ -327,6 +327,26 @@ describe.each(adapters)("EventBus contract: %s", (name, make) => {
     });
   });
 
+  it("carries trace headers through to the consumer unchanged", async () => {
+    const { bus } = make();
+    const traceparent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
+    const got: Record<string, unknown>[] = [];
+    bus.subscribe(
+      defineConsumer({
+        name: `trace-${uuidv7()}`,
+        events: ["test.thing.happened@v1"],
+        handle: (e) => {
+          got.push(e.headers);
+          return Promise.resolve();
+        },
+      }),
+    );
+    await bus.publish([message(tenant, { headers: { traceparent, tracestate: "wb=1" } })]);
+    await eventually(() => {
+      expect(got[0]).toMatchObject({ traceparent, tracestate: "wb=1" });
+    });
+  });
+
   it("does not record an event as processed when the handler tx fails, and redelivers it", async () => {
     const { bus, metrics } = make();
     const attempts: number[] = [];
