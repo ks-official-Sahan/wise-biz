@@ -35,9 +35,11 @@ export async function requireWithinLimit(
   if (max === null || max < 0) return;
   const used = await countFn(tx);
   if (used + adding > max) {
+    const plans = await port.plansWith(tenantId, key, max);
     throw new DomainError(
       "LIMIT_REACHED",
       `Your plan allows ${String(max)} for "${key}" and ${String(used)} are in use. Upgrade your plan to add more.`,
+      { details: { entitlement: { key, limit: max, plans } } },
     );
   }
 }

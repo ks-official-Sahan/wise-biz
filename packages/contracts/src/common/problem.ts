@@ -16,5 +16,8 @@ export const Problem = z
       .array(z.object({ path: z.string(), message: z.string() }))
       .readonly()
       .optional(),
+    entitlement: z
+      .object({ key: z.string(), limit: z.number().optional(), plans: z.array(z.string()) })
+      .optional(),
   })
   .meta({ id: "Problem" });

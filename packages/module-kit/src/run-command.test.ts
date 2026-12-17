@@ -325,10 +325,16 @@ describe("runCommand entitlement", () => {
     });
 
   it("402 when the flag is off, before the permission check (flag, then permission)", async () => {
-    deps.entitlements = { ...openEntitlements, isEnabled: () => Promise.resolve(false) };
+    deps.entitlements = {
+      ...openEntitlements,
+      isEnabled: () => Promise.resolve(false),
+      plansWith: () => Promise.resolve(["growth", "enterprise"]),
+    };
     const res = await callE(build2([], "loyalty"));
     expect(res.status).toBe(402);
-    expect(((await res.json()) as { code: string }).code).toBe("ENTITLEMENT_REQUIRED");
+    const body = (await res.json()) as { code: string; entitlement: unknown };
+    expect(body.code).toBe("ENTITLEMENT_REQUIRED");
+    expect(body.entitlement).toEqual({ key: "loyalty", plans: ["growth", "enterprise"] });
     expect(m.tx).not.toHaveBeenCalled();
   });
 

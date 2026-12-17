@@ -8,6 +8,7 @@ export interface Problem {
   readonly code?: string;
   readonly detail?: string;
   readonly errors?: readonly { path: string; message: string }[];
+  readonly entitlement?: { key: string; limit?: number; plans: string[] };
 }
 
 export class ApiError extends Error {
