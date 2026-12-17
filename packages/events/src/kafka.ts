@@ -1,137 +1,26 @@
 import { KafkaJS } from "@confluentinc/kafka-javascript";
 
 import { describeError, safe } from "./deliver.ts";
+import {
+  decode,
+  encode,
+  isTransientProduceError,
+  recordHeaders,
+  sleep,
+  withTimeout,
+} from "./kafka-codec.ts";
+import { DEFAULT_KAFKA_HANDLER_TIMEOUT_MS, DEFAULT_KAFKA_SEND_TIMEOUT_MS } from "./kafka-types.ts";
 import { ConsumerRouter } from "./router.ts";
 import { dlqTopic } from "./topology.ts";
 import { createInTx, deliverInTx } from "./tx.ts";
 
 import type { EventBus } from "./bus.ts";
 import type { ConsumerDefinition } from "./consumer.ts";
-import type { BackoffOptions } from "./deliver.ts";
-import type { BusLogger, EventMessage, EventRef, OnMetric, PublishResult } from "./message.ts";
-import type { Pool } from "pg";
+import type { KafkaBusOptions } from "./kafka-types.ts";
+import type { EventMessage, EventRef, PublishResult } from "./message.ts";
 
-export const DEFAULT_KAFKA_HANDLER_TIMEOUT_MS = 30_000;
-/** Bound on one produce (librdkafka `message.timeout.ms`) and on the first connect. Far below the relay lease. */
-export const DEFAULT_KAFKA_SEND_TIMEOUT_MS = 15_000;
-
-/** SASL credentials. Secret parameters: passed straight to the client, never logged. */
-export type KafkaSasl = Readonly<{
-  mechanism: "plain" | "scram-sha-256" | "scram-sha-512";
-  username: string;
-  password: string;
-}>;
-
-/** Test seams at the adapter boundary (crash and outage simulation). A throw simulates the failure. */
-export type KafkaFaults = Readonly<{
-  /** Before each producer connect attempt. */
-  connect?: () => void | Promise<void>;
-  /** Before each producer send, per topic. */
-  send?: (topic: string) => void | Promise<void>;
-  /** After a record's handler tx committed, before its offset is stored (crash between commit and offset). */
-  afterHandle?: (event: EventMessage, consumer: string) => void | Promise<void>;
-}>;
-
-export type KafkaBusOptions = Readonly<{
-  /** Bootstrap servers, `host:port`. */
-  brokers: readonly string[];
-  /** Topics every consumer group subscribes to; the consumer's event patterns filter within them. */
-  topics: readonly string[];
-  /** Pool connected as wb_worker (processed-event dedupe, dead letters, handler writes). */
-  pool: Pool;
-  logger: BusLogger;
-  /** Prefix for consumer group ids (`<prefix><consumer.name>`). */
-  groupPrefix?: string;
-  clientId?: string;
-  backoff?: BackoffOptions;
-  onMetric?: OnMetric | undefined;
-  /** Per (event, consumer) attempt: statement_timeout + hard timer (default 30 s). */
-  handlerTimeoutMs?: number;
-  /** Partitions of one consumer group handled in parallel (default 4). Order holds within a partition. */
-  partitionsConsumedConcurrently?: number;
-  /** Wait before a record whose dead-letter parking failed is re-read (default 1000 ms). */
-  redeliverDelayMs?: number;
-  /** TLS to the brokers. */
-  ssl?: boolean;
-  sasl?: KafkaSasl;
-  /** Produce and first-connect bound (default 15 s). */
-  sendTimeoutMs?: number;
-  faults?: KafkaFaults;
-}>;
-
-/** Errors that mean the record itself is bad; everything else is the broker or the network and is transient. */
-const PERMANENT =
-  /UNKNOWN_TOPIC|unknown topic|MSG_SIZE_TOO_LARGE|message size too large|INVALID_MSG|invalid message/i;
-const isTransient = (err: unknown): boolean =>
-  !PERMANENT.test(
-    `${(err as { code?: unknown } | null)?.code as string} ${String((err as Error | null)?.message)}`,
-  );
-
-const withTimeout = <T>(p: Promise<T>, ms: number, what: string): Promise<T> =>
-  new Promise<T>((resolve, reject) => {
-    const t = setTimeout(() => {
-      reject(new Error(`${what} timed out after ${String(ms)} ms`));
-    }, ms);
-    p.then(resolve, reject).finally(() => {
-      clearTimeout(t);
-    });
-  });
-
-/** Wire format (record value). Headers ride inside so non-string values survive the round trip. */
-type Envelope = Readonly<{
-  id: string;
-  tenantId: string;
-  type: string;
-  version: number;
-  payload: unknown;
-  headers: Readonly<Record<string, unknown>>;
-  createdAt: string;
-}>;
-
-const encode = (e: EventMessage): string =>
-  JSON.stringify({
-    id: e.id,
-    tenantId: e.tenantId,
-    type: e.type,
-    version: e.version,
-    payload: e.payload,
-    headers: e.headers,
-    createdAt: e.createdAt.toISOString(),
-  } satisfies Envelope);
-
-/** Record headers for non-wb consumers (traceparent etc.): strings as-is, other values as JSON. */
-const recordHeaders = (h: Readonly<Record<string, unknown>>): Record<string, string> =>
-  Object.fromEntries(
-    Object.entries(h)
-      .filter(([, v]) => v !== undefined)
-      .map(([k, v]) => [k, typeof v === "string" ? v : JSON.stringify(v)]),
-  );
-
-function decode(topic: string, key: Buffer | null, value: Buffer | null): EventMessage {
-  if (!value) throw new Error("empty record value");
-  const o = JSON.parse(value.toString("utf8")) as Partial<Envelope>;
-  if (
-    typeof o.id !== "string" ||
-    typeof o.tenantId !== "string" ||
-    typeof o.type !== "string" ||
-    typeof o.version !== "number" ||
-    typeof o.createdAt !== "string"
-  )
-    throw new Error("malformed event envelope");
-  return {
-    id: o.id,
-    tenantId: o.tenantId,
-    topic,
-    key: key?.toString("utf8") ?? o.tenantId,
-    type: o.type,
-    version: o.version,
-    payload: o.payload,
-    headers: o.headers ?? {},
-    createdAt: new Date(o.createdAt),
-  };
-}
-
-const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+export { DEFAULT_KAFKA_HANDLER_TIMEOUT_MS, DEFAULT_KAFKA_SEND_TIMEOUT_MS } from "./kafka-types.ts";
+export type { KafkaBusOptions, KafkaFaults, KafkaSasl } from "./kafka-types.ts";
 
 /**
  * Kafka bus (Confluent JS client, librdkafka). Producer is idempotent with acks=all; `delivered` = the
@@ -172,6 +61,7 @@ export function createKafkaBus(opts: KafkaBusOptions): EventBus {
   });
   let producerUp: Promise<void> | undefined;
   let stopped = false;
+  const inFlight = new Set<Promise<void>>(); // eachMessage work that stop() waits for
 
   // A failed connect is not cached: the next publish tries again.
   const connectProducer = (): Promise<void> =>
@@ -194,46 +84,90 @@ export function createKafkaBus(opts: KafkaBusOptions): EventBus {
         allowAutoTopicCreation: false,
       },
     });
-    const runConfig: KafkaJS.ConsumerRunConfig = {
-      partitionsConsumedConcurrently: opts.partitionsConsumedConcurrently ?? 4,
-      eachMessage: async ({ topic, message }) => {
-        let event: EventMessage;
+    const handleRecord = async (
+      topic: string,
+      message: KafkaJS.EachMessagePayload["message"],
+    ): Promise<void> => {
+      let event: EventMessage;
+      try {
+        event = decode(topic, message.key, message.value);
+      } catch (err) {
+        // No tenant, so no dead-letter row: park the raw record on <topic>.dlq, then move on.
+        // If that produce fails the throw keeps the offset unstored and the record is re-read.
+        const dlq = dlqTopic(topic);
         try {
-          event = decode(topic, message.key, message.value);
-        } catch (err) {
-          // Without a tenant there is no dead-letter row to write; skipping keeps the partition moving.
-          safe(() => {
-            logger.error(
-              { consumer: c.name, topic, offset: message.offset, ...describeError(err) },
-              "undecodable record skipped",
-            );
-          });
-          return;
-        }
-        if (mine.match(event.type, event.version).length === 0) return;
-        const r = await deliverInTx(deps, inTx, timeoutMs, c, event, async (error, attempts) => {
+          await faults?.send?.(dlq);
           await connectProducer();
-          // Same key and bytes as the original record; the table row (committed above) stays the source for replay.
           await producer.send({
-            topic: dlqTopic(topic),
+            topic: dlq,
             messages: [
               {
-                key: event.key,
-                value: encode(event),
+                key: message.key,
+                value: message.value,
                 headers: {
+                  ...message.headers,
                   "wb-consumer": c.name,
-                  "wb-error": error,
-                  "wb-attempts": String(attempts),
+                  "wb-error": "undecodable",
+                  "wb-attempts": "0",
                 },
               },
             ],
           });
-        });
-        if (r === "failed") {
+        } catch (sendErr) {
+          safe(() => {
+            logger.error(
+              { consumer: c.name, topic, offset: message.offset, ...describeError(sendErr) },
+              "undecodable record: dead-letter produce failed; will be re-read",
+            );
+          });
           await sleep(redeliverDelayMs);
-          throw new Error("dead-letter parking failed; record will be re-read");
+          throw sendErr;
         }
-        await faults?.afterHandle?.(event, c.name);
+        safe(() => {
+          logger.error(
+            { consumer: c.name, topic, offset: message.offset, ...describeError(err) },
+            "undecodable record parked on dlq",
+          );
+        });
+        return;
+      }
+      if (mine.match(event.type, event.version).length === 0) return;
+      const r = await deliverInTx(deps, inTx, timeoutMs, c, event, async (error, attempts) => {
+        await connectProducer();
+        // Same key and bytes as the original record; the table row (committed above) stays the source for replay.
+        await producer.send({
+          topic: dlqTopic(topic),
+          messages: [
+            {
+              key: event.key,
+              value: encode(event),
+              headers: {
+                "wb-consumer": c.name,
+                "wb-error": error,
+                "wb-attempts": String(attempts),
+              },
+            },
+          ],
+        });
+      });
+      if (r === "failed") {
+        await sleep(redeliverDelayMs);
+        throw new Error("dead-letter parking failed; record will be re-read");
+      }
+      await faults?.afterHandle?.(event, c.name);
+    };
+    const runConfig: KafkaJS.ConsumerRunConfig = {
+      partitionsConsumedConcurrently: opts.partitionsConsumedConcurrently ?? 4,
+      eachMessage: ({ topic, message }) => {
+        // A handler never starts after stop(); throwing leaves the offset unstored, so the record is re-read.
+        if (stopped) return Promise.reject(new Error("event bus stopped"));
+        const work = handleRecord(topic, message);
+        inFlight.add(work);
+        const done = (): void => {
+          inFlight.delete(work);
+        };
+        work.then(done, done);
+        return work;
       },
     };
     running.push(consumer);
@@ -294,7 +228,7 @@ export function createKafkaBus(opts: KafkaBusOptions): EventBus {
             );
           });
           failed.push(...refs);
-          if (!isTransient(err)) state.permanent = true;
+          if (!isTransientProduceError(err)) state.permanent = true;
         }
       }),
     );
@@ -340,6 +274,15 @@ export function createKafkaBus(opts: KafkaBusOptions): EventBus {
     start,
     stop: async () => {
       stopped = true;
+      // Let in-flight records finish and store their offsets; bounded by the handler timeout.
+      let timer: NodeJS.Timeout | undefined;
+      await Promise.race([
+        Promise.allSettled([...inFlight]),
+        new Promise<void>((r) => {
+          timer = setTimeout(r, timeoutMs + 1000);
+        }),
+      ]);
+      clearTimeout(timer);
       await Promise.allSettled([
         ...running.splice(0).map((c) => c.disconnect()),
         producerUp ? producer.disconnect() : undefined,

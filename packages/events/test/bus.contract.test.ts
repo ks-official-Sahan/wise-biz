@@ -567,3 +567,151 @@ describe("topic provisioning", () => {
     expect(got[0]?.headers).toMatchObject({ "wb-consumer": name, "wb-attempts": "2" });
   }, 60_000);
 });
+
+describe("kafka bus lifecycle and poison records", () => {
+  const readTopic = async (
+    topic: string,
+  ): Promise<{ key: string; value: string; headers: Record<string, string> }[]> => {
+    const raw = new KafkaJS.Kafka({ kafkaJS: { brokers: [redpanda.brokers] } }).consumer({
+      kafkaJS: { groupId: `read-${uuidv7()}`, fromBeginning: true },
+    });
+    await raw.connect();
+    await raw.subscribe({ topics: [topic] });
+    const got: { key: string; value: string; headers: Record<string, string> }[] = [];
+    await raw.run({
+      eachMessage: ({ message: m }) => {
+        got.push({
+          key: m.key?.toString() ?? "",
+          value: m.value?.toString() ?? "",
+          headers: Object.fromEntries(
+            Object.entries(m.headers ?? {}).map(([k, v]) => [k, String(v)]),
+          ),
+        });
+        return Promise.resolve();
+      },
+    });
+    // Closure over `got`: caller polls it, then disconnects through the returned array's owner.
+    (got as unknown as { stop: () => Promise<void> }).stop = () => raw.disconnect();
+    return got;
+  };
+  const stopReader = (got: unknown): Promise<void> => (got as { stop: () => Promise<void> }).stop();
+
+  it("stop lets an in-flight handler commit its offset (no redelivery to a fresh consumer)", async () => {
+    const topic = `stop-${uuidv7()}`;
+    await provisionTopics({
+      brokers: [redpanda.brokers],
+      topology: [{ name: topic, partitions: 1, cleanupPolicy: "delete" }],
+    });
+    const name = `slow-${uuidv7()}`;
+    const mk = (): EventBus =>
+      createKafkaBus({
+        brokers: [redpanda.brokers],
+        topics: [topic],
+        pool: db.worker,
+        logger: silentLogger,
+        groupPrefix: `${topic}.`,
+        handlerTimeoutMs: 20_000,
+      });
+    const bus = mk();
+    let started!: () => void;
+    const startedP = new Promise<void>((r) => (started = r));
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const calls: string[] = [];
+    let finished = false;
+    bus.subscribe(
+      defineConsumer({
+        name,
+        events: ["test.thing.happened@v1"],
+        handle: async (e) => {
+          calls.push(e.id);
+          started();
+          await gate;
+          finished = true;
+        },
+      }),
+    );
+    const ev = message(uuidv7(), { topic });
+    await bus.publish([ev]);
+    await startedP;
+    const stopping = bus.stop();
+    setTimeout(release, 500);
+    await stopping;
+    expect(finished).toBe(true); // stop waited for the handler
+    expect(calls).toEqual([ev.id]);
+
+    const admin = new KafkaJS.Kafka({ kafkaJS: { brokers: [redpanda.brokers] } }).admin();
+    await admin.connect();
+    try {
+      const offs = await admin.fetchOffsets({ groupId: `${topic}.${name}`, topics: [topic] });
+      expect(offs[0]?.partitions[0]?.offset).toBe("1"); // committed past the in-flight record
+    } finally {
+      await admin.disconnect();
+    }
+  }, 60_000);
+
+  it("parks an undecodable record on .dlq with its raw bytes, then moves on", async () => {
+    const topic = `poison-${uuidv7()}`;
+    await provisionTopics({
+      brokers: [redpanda.brokers],
+      topology: [
+        { name: topic, partitions: 1, cleanupPolicy: "delete" },
+        { name: dlqTopic(topic), partitions: 1, cleanupPolicy: "delete" },
+      ],
+    });
+    const kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [redpanda.brokers] } });
+    const raw = kafka.producer();
+    await raw.connect();
+    await raw.send({
+      topic,
+      messages: [{ key: "k", value: "not json", headers: { traceparent: "00-abc" } }],
+    });
+    await raw.disconnect();
+    const name = `c-${uuidv7()}`;
+    const failFirst = { n: 2 };
+    const bus = createKafkaBus({
+      brokers: [redpanda.brokers],
+      topics: [topic],
+      pool: db.worker,
+      logger: silentLogger,
+      groupPrefix: `${topic}.`,
+      redeliverDelayMs: 50,
+      faults: {
+        send: (t) => {
+          if (t === dlqTopic(topic) && failFirst.n-- > 0) throw new Error("dlq produce down");
+        },
+      },
+    });
+    kafkaBuses.push(bus);
+    bus.subscribe(
+      defineConsumer({
+        name,
+        events: ["test.thing.happened@v1"],
+        handle: () => Promise.resolve(),
+      }),
+    );
+    await bus.start?.();
+    const got = await readTopic(dlqTopic(topic));
+    setEventuallyTimeout(30_000);
+    try {
+      await eventually(() => {
+        expect(got).toHaveLength(1);
+      });
+      await new Promise((r) => setTimeout(r, 1500)); // a failed produce redelivers; success must not duplicate
+    } finally {
+      await stopReader(got);
+    }
+    expect(failFirst.n).toBeLessThan(0); // the produce was retried after failing: offset was not stored
+    expect(got).toHaveLength(1);
+    expect(got[0]).toMatchObject({
+      key: "k",
+      value: "not json",
+      headers: {
+        traceparent: "00-abc",
+        "wb-consumer": name,
+        "wb-error": "undecodable",
+        "wb-attempts": "0",
+      },
+    });
+  }, 60_000);
+});
