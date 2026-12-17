@@ -3,6 +3,7 @@ import { appendAudit, appendOutbox, withTenantTx } from "@wise-biz/db";
 import { resolveEntitlements } from "@wise-biz/entitlements";
 
 import { billingEvent, subscriptionEvents } from "./events.ts";
+import { defaultLogger } from "./settings.ts";
 
 import type { EventEnv } from "./events.ts";
 import type { Limit, PlanFeature } from "@wise-biz/entitlements";
@@ -166,9 +167,3 @@ export async function runDowngrades(deps: DowngradeDeps): Promise<number> {
   }
   return applied;
 }
-
-const defaultLogger = {
-  error: (obj: object, msg?: string) => {
-    process.stderr.write(`${JSON.stringify({ level: "error", msg, ...obj })}\n`);
-  },
-};

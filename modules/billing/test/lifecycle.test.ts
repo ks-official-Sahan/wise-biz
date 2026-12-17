@@ -194,15 +194,17 @@ describe("grant expiry", () => {
       )
     ).rows[0]?.v ?? 0;
 
-  it("notice 7 days before, then one entitlements.changed at the end; each once per grant", async () => {
+  it("notices 14 and 3 days before, then one entitlements.changed at the end; each once per grant", async () => {
     const t = await sub("active");
     await grant(t, at(30));
-    await run(at(22)); // 8 days before: nothing
+    await run(at(15)); // 15 days before: nothing
     expect(await events(t, "billing.grant.expiring")).toBe(0);
-    const r = await run(at(23)); // 7 days before
-    expect(r).toMatchObject({ grantNotices: 1, grantsLapsed: 0 });
-    await run(at(24));
+    expect(await run(at(16))).toMatchObject({ grantNotices: 1, grantsLapsed: 0 }); // 14 days before
+    await run(at(17));
     expect(await events(t, "billing.grant.expiring")).toBe(1);
+    expect(await run(at(27))).toMatchObject({ grantNotices: 1 }); // 3 days before
+    await run(at(28));
+    expect(await events(t, "billing.grant.expiring")).toBe(2);
     expect(await events(t, "billing.entitlements.changed")).toBe(0);
     const v0 = await version(t);
     const end = await run(at(31));
@@ -211,7 +213,18 @@ describe("grant expiry", () => {
     expect(await version(t)).toBe(v0 + 1);
     await run(at(40));
     expect(await events(t, "billing.entitlements.changed")).toBe(1);
-    expect(await events(t, "billing.grant.expiring")).toBe(1);
+    expect(await events(t, "billing.grant.expiring")).toBe(2);
+  });
+
+  it("a grant created inside the 14-day window gets only the nearest notice", async () => {
+    const t = await sub("active");
+    await grant(t, at(10)); // 10 days left: the 14-day notice
+    await grant(t, at(2)); // 2 days left: only the 3-day notice, not both
+    expect(await run(at(0))).toMatchObject({ grantNotices: 2 });
+    expect(await events(t, "billing.grant.expiring")).toBe(2);
+    expect(await run(at(0))).toMatchObject({ grantNotices: 0 });
+    await run(at(8)); // the 10-day grant now has 2 days left: its 3-day notice
+    expect(await events(t, "billing.grant.expiring")).toBe(3);
   });
 
   it("a grant already over when first seen lapses once (no notice); open-ended grants are ignored", async () => {

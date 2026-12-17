@@ -356,16 +356,25 @@ describe("invoice list, pay and webhook error branches", () => {
     const a = appFor(["owner"], t);
     const p1 = (await (await a.request("/v1/billing/invoices?limit=2")).json()) as {
       items: { number: number }[];
-      nextCursor: number | null;
+      nextCursor: string | null;
     };
     expect(p1.items).toHaveLength(2);
-    expect(p1.nextCursor).toBe(p1.items[1]?.number);
+    expect(Buffer.from(String(p1.nextCursor), "base64url").toString()).toBe(
+      String(p1.items[1]?.number),
+    );
     const p2 = (await (
-      await a.request(`/v1/billing/invoices?limit=2&cursor=${String(p1.nextCursor)}`)
-    ).json()) as { items: unknown[]; nextCursor: number | null };
+      await a.request(`/v1/billing/invoices?limit=2&after=${String(p1.nextCursor)}`)
+    ).json()) as { items: unknown[]; nextCursor: string | null };
     expect(p2.items).toHaveLength(1);
     expect(p2.nextCursor).toBeNull();
     expect((await a.request("/v1/billing/invoices?limit=0")).status).toBe(422);
+    expect((await a.request("/v1/billing/invoices?limit=201")).status).toBe(422);
+    for (const bad of [
+      "!!",
+      Buffer.from("1; drop").toString("base64url"),
+      Buffer.from("-1").toString("base64url"),
+    ])
+      expect((await a.request(`/v1/billing/invoices?after=${bad}`)).status).toBe(422);
   });
 
   it("pay: no gateway 409, unknown invoice 404, paid 409, gateway without a page 409", async () => {

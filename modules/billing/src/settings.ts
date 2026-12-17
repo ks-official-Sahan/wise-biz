@@ -9,8 +9,9 @@ export interface LifecycleSettings {
   readonly pastDueDays: number;
   readonly graceDays: number;
   readonly suspensionNoticeDays: number;
-  /** Lead time of the owner notice before a grant ends. */
-  readonly grantNoticeDays: number;
+  /** Lead times of the two owner notices before a grant ends (first, then final). */
+  readonly grantNoticeFirstDays: number;
+  readonly grantNoticeFinalDays: number;
   /** Platform VAT in basis points (1800 = 18%); invoicing reads it from the same table. */
   readonly vatRateBps: number;
 }
@@ -20,7 +21,8 @@ export const DEFAULT_SETTINGS: LifecycleSettings = {
   pastDueDays: 3,
   graceDays: 14,
   suspensionNoticeDays: 3,
-  grantNoticeDays: 7,
+  grantNoticeFirstDays: 14,
+  grantNoticeFinalDays: 3,
   vatRateBps: 1800,
 };
 
@@ -29,7 +31,8 @@ const KEYS: Record<string, keyof LifecycleSettings> = {
   past_due_days: "pastDueDays",
   grace_days: "graceDays",
   suspension_notice_days: "suspensionNoticeDays",
-  grant_notice_days: "grantNoticeDays",
+  grant_notice_first_days: "grantNoticeFirstDays",
+  grant_notice_final_days: "grantNoticeFinalDays",
   vat_rate_bps: "vatRateBps",
 };
 
@@ -52,6 +55,9 @@ export interface LifecycleDeps {
 }
 
 export const defaultLogger = {
+  info: (obj: object, msg?: string) => {
+    process.stderr.write(`${JSON.stringify({ level: "info", msg, ...obj })}\n`);
+  },
   error: (obj: object, msg?: string) => {
     process.stderr.write(`${JSON.stringify({ level: "error", msg, ...obj })}\n`);
   },
