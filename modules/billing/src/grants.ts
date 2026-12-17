@@ -17,16 +17,19 @@ export interface GrantExpiryResult {
 
 /**
  * Grant expiry step of the lifecycle job. Per tenant, in its own transaction: a grant ending within the lead time
- * (`grant_notice_days`) gets one `billing.grant.expiring` owner notice; a grant that has ended gets one
+ * (`grant_notice_first_days` 14, then `grant_notice_final_days` 3) gets a `billing.grant.expiring` owner notice per lead time, only the nearest
+ * one that applies (a grant created inside the window skips the earlier notice); a grant that has ended gets one
  * `billing.entitlements.changed` (the version is bumped here, because a grant simply running out changes no row) so
  * caches and device tokens refresh. `billing.grant_notices` (tenant_id, grant_id, kind) makes each once per grant.
  */
 export async function runGrantExpiry(deps: LifecycleDeps): Promise<GrantExpiryResult> {
   const now = deps.now();
-  const lead = (await readSettings(deps.pool)).grantNoticeDays;
+  const { grantNoticeFirstDays: first, grantNoticeFinalDays: final } = await readSettings(
+    deps.pool,
+  );
   const due = await deps.pool.query<{ tenant_id: string }>(
-    "select tenant_id from billing.due_grant_notices($1, $2, $3)",
-    [now, lead, BATCH],
+    "select tenant_id from billing.due_grant_notices($1, $2, $3, $4)",
+    [now, first, final, BATCH],
   );
   let notices = 0;
   let lapsed = 0;
@@ -41,17 +44,21 @@ export async function runGrantExpiry(deps: LifecycleDeps): Promise<GrantExpiryRe
             id: string;
             key: string;
             ends_at: Date;
-            kind: "expiring" | "lapsed";
+            kind: "expiring_first" | "expiring_final" | "lapsed";
           }>(
-            `select g.id, g.key, g.ends_at, case when g.ends_at <= $2 then 'lapsed' else 'expiring' end as kind
-               from billing.entitlement_grants g
-              where g.tenant_id = $1 and g.ends_at is not null
-                and g.ends_at <= $2::timestamptz + make_interval(days => $3)
-                and not exists (select 1 from billing.grant_notices n
-                                 where n.tenant_id = g.tenant_id and n.grant_id = g.id
-                                   and n.kind = case when g.ends_at <= $2 then 'lapsed' else 'expiring' end)
-              order by g.ends_at, g.id`,
-            [tenantId, now, lead],
+            `with k as (
+               select g.id, g.key, g.ends_at,
+                      case when g.ends_at <= $2 then 'lapsed'
+                           when g.ends_at <= $2::timestamptz + make_interval(days => $4) then 'expiring_final'
+                           else 'expiring_first' end as kind
+                 from billing.entitlement_grants g
+                where g.tenant_id = $1 and g.ends_at is not null
+                  and g.ends_at <= $2::timestamptz + make_interval(days => $3))
+             select k.id, k.key, k.ends_at, k.kind from k
+              where not exists (select 1 from billing.grant_notices n
+                                 where n.tenant_id = $1 and n.grant_id = k.id and n.kind = k.kind)
+              order by k.ends_at, k.id`,
+            [tenantId, now, Math.max(first, final), final],
           );
           if (g.rows.length === 0) return { n: 0, l: 0 };
           await tx.query(
@@ -69,7 +76,7 @@ export async function runGrantExpiry(deps: LifecycleDeps): Promise<GrantExpiryRe
             source: "workers/billing",
           };
           const events = g.rows
-            .filter((x) => x.kind === "expiring")
+            .filter((x) => x.kind !== "lapsed")
             .map((x) =>
               billingEvent(GrantExpiringV1, env, {
                 tenantId,

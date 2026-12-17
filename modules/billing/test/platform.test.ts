@@ -557,6 +557,11 @@ describe("platform settings", () => {
     expect((await put(staff(), { reason: "x" })).status).toBe(422);
     expect((await put(staff(), { vat_rate_bps: 1500 })).status).toBe(422); // reason required
     expect((await put(staff(), { suspension_notice_days: 99, reason: "x" })).status).toBe(422);
+    expect((await put(staff(), { grant_notice_days: 7, reason: "x" })).status).toBe(422); // retired key
+    expect(
+      (await put(staff(), { grant_notice_first_days: 2, grant_notice_final_days: 5, reason: "x" }))
+        .status,
+    ).toBe(422); // the final notice cannot come before the first
     expect(await value("vat_rate_bps")).toBe(1800);
     const ok = await put(staff(), { vat_rate_bps: 1500, grace_days: 21, reason: "tax change" });
     expect(ok.status).toBe(200);

@@ -162,7 +162,8 @@ export const PLATFORM_SETTING_RANGES = {
   past_due_days: [0, 90],
   grace_days: [1, 180],
   suspension_notice_days: [0, 90],
-  grant_notice_days: [0, 90],
+  grant_notice_first_days: [0, 90],
+  grant_notice_final_days: [0, 90],
 } as const;
 const settingField = (k: keyof typeof PLATFORM_SETTING_RANGES) =>
   z.number().int().min(PLATFORM_SETTING_RANGES[k][0]).max(PLATFORM_SETTING_RANGES[k][1]).optional();
@@ -173,7 +174,8 @@ export const SetSettingsBody = z
     past_due_days: settingField("past_due_days"),
     grace_days: settingField("grace_days"),
     suspension_notice_days: settingField("suspension_notice_days"),
-    grant_notice_days: settingField("grant_notice_days"),
+    grant_notice_first_days: settingField("grant_notice_first_days"),
+    grant_notice_final_days: settingField("grant_notice_final_days"),
     reason: REASON,
   })
   .refine(

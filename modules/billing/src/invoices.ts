@@ -3,6 +3,7 @@ import {
   InvoicePaidV1,
   IssueInvoiceBody,
   MarkPaidBody,
+  PageQuery,
   UpgradeBody,
   invoiceLabel,
 } from "@wise-biz/contracts";
@@ -15,6 +16,7 @@ import { z } from "zod";
 
 import { DAY_MS, billingEvent, subscriptionEvents } from "./events.ts";
 import { readSettings } from "./lifecycle.ts";
+import { defaultLogger } from "./settings.ts";
 
 import type { EventEnv } from "./events.ts";
 import type { OpenAPIHono } from "@hono/zod-openapi";
@@ -31,8 +33,6 @@ export interface InvoiceGateway {
 }
 
 const SYSTEM_ACTOR = "00000000-0000-7000-8000-000000000001";
-const DEFAULT_VAT_BPS = 1800;
-const MAX_LIMIT = 100;
 
 interface InvoiceRow {
   id: string;
@@ -163,10 +163,7 @@ async function writeInvoice(
 ): Promise<{ body: ReturnType<typeof view>; audit: AuditDraft[]; events: OutboxEvent[] }> {
   const { currency, reason } = d;
   const cfg = await readSettings(tx);
-  const vat = await tx.query<{ value: number }>(
-    "select value from billing.settings where key = 'vat_rate_bps'",
-  );
-  const p = priceInvoice(d.netMinor, currency, vat.rows[0]?.value ?? DEFAULT_VAT_BPS);
+  const p = priceInvoice(d.netMinor, currency, cfg.vatRateBps);
   const due = new Date(e.now.getTime() + cfg.invoiceDueDays * DAY_MS);
   const id = e.ids.uuidv7();
   // The counter row stays locked until this tx ends: concurrent issuers queue, a rollback returns the number.
@@ -183,7 +180,7 @@ async function writeInvoice(
       d.planCode,
       currency,
       p.subtotalMinor,
-      vat.rows[0]?.value ?? DEFAULT_VAT_BPS,
+      cfg.vatRateBps,
       p.vatMinor,
       p.totalMinor,
       e.now,
@@ -392,15 +389,16 @@ export async function settleInvoice(
 }
 
 const PayBody = z.strictObject({ invoiceId: z.string().min(1).max(64) });
-const ListQuery = z.object({
-  cursor: z.coerce.number().int().min(1).optional(),
-  limit: z.coerce.number().int().min(1).max(MAX_LIMIT).default(20),
-});
-
-const logger = {
-  info: (obj: object, msg: string) =>
-    process.stderr.write(`${JSON.stringify({ level: "info", msg, ...obj })}\n`),
-};
+/** Opaque keyset cursor: base64url of the invoice number. A forged cursor is a 422, never SQL. */
+const encodeCursor = (n: number) => Buffer.from(String(n), "utf8").toString("base64url");
+function decodeCursor(cursor: string): number {
+  const text = Buffer.from(cursor, "base64url").toString("utf8");
+  if (!/^[1-9]\d{0,14}$/.test(text) || encodeCursor(Number(text)) !== cursor)
+    throw new DomainError("VALIDATION_FAILED", "invalid request", {
+      fieldErrors: [{ path: "after", message: "invalid cursor" }],
+    });
+  return Number(text);
+}
 
 /** Tenant-facing invoices (view, pay link) and the gateway webhook. All commands allow a suspended tenant (it must be able to pay). */
 export function mountInvoiceRoutes(
@@ -412,19 +410,27 @@ export function mountInvoiceRoutes(
   app.get("/v1/billing/invoices", async (c) => {
     authorize(c as Context<AppEnv>, "billing:view");
     const t = requireTenant(c as Context<AppEnv>);
-    const q = ListQuery.safeParse(c.req.query());
-    if (!q.success) throw new DomainError("VALIDATION_FAILED", "invalid query");
+    const q = PageQuery.safeParse(c.req.query());
+    if (!q.success)
+      throw new DomainError("VALIDATION_FAILED", "invalid query", {
+        fieldErrors: q.error.issues.map((i) => ({ path: i.path.join("."), message: i.message })),
+      });
+    const after = q.data.after === undefined ? null : decodeCursor(q.data.after);
     // Keyset on number. Index: invoices_tenant_number_idx.
     const r = await withTenantTx(deps.pool, t, (tx) =>
       tx.query<InvoiceRow>(
         `select ${COLS} from billing.invoices where tenant_id = $1 and ($2::bigint is null or number < $2)
           order by number desc limit $3`,
-        [t.tenantId, q.data.cursor ?? null, q.data.limit + 1],
+        [t.tenantId, after, q.data.limit + 1],
       ),
     );
     const page = r.rows.slice(0, q.data.limit).map(view);
     const more = r.rows.length > q.data.limit;
-    return c.json({ items: page, nextCursor: more ? (page.at(-1)?.number ?? null) : null }, 200);
+    const last = page.at(-1);
+    return c.json(
+      { items: page, nextCursor: more && last !== undefined ? encodeCursor(last.number) : null },
+      200,
+    );
   });
 
   app.get("/v1/billing/invoices/:id", async (c) => {
@@ -616,7 +622,7 @@ export function mountInvoiceRoutes(
       ev = await gateway.adapter.parseWebhook(raw, (n) => c.req.header(n), now);
     } catch (err) {
       if (err instanceof WebhookSignatureError) {
-        logger.info({ provider: gateway.adapter.provider }, "billing webhook: rejected");
+        defaultLogger.info({ provider: gateway.adapter.provider }, "billing webhook: rejected");
         return c.json({ error: "webhook rejected" }, 400);
       }
       throw err;
@@ -639,7 +645,7 @@ export function mountInvoiceRoutes(
       const inv = r.rows[0];
       if (inv === undefined) return;
       if (inv.currency !== ev.currency || Number(inv.total_minor) !== ev.amountMinor) {
-        logger.info(
+        defaultLogger.info(
           { tenant_id: tenantId, invoice_id: inv.id },
           "billing webhook: amount mismatch, not settled",
         );

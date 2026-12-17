@@ -707,6 +707,11 @@ export function mountPlatformRoutes(
           "VALIDATION_FAILED",
           "suspension_notice_days cannot exceed grace_days",
         );
+      if (cur.grantNoticeFinalDays > cur.grantNoticeFirstDays)
+        throw new DomainError(
+          "VALIDATION_FAILED",
+          "grant_notice_final_days cannot exceed grant_notice_first_days",
+        );
       // Primary key (key). Only known keys are updated (the schema is strict), and each must already exist.
       const u = await tx.query(
         `update billing.settings s set value = t.v
