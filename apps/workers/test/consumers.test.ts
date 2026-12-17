@@ -37,6 +37,9 @@ describe("consumer set", () => {
         expect.arrayContaining(["pricing.price.changed@v1", "inventory.movement.recorded@v1"]),
       ],
       ["shortlinks.receipt-links", ["sales.sale.completed@v1", "theming.logo.changed@v1"]],
+      ["billing.usage", ["sales.sale.completed@v1", "sales.shift.opened@v1"]],
+      ["tenancy.downgrade", ["billing.subscription.downgraded@v1"]],
+      ["devices.downgrade", ["billing.subscription.downgraded@v1"]],
       ["reporting.rollups", expect.arrayContaining(["sales.sale.completed@v1"])],
       [
         "loyalty.earn",
@@ -74,6 +77,8 @@ describe("consumer set", () => {
           "devices.device.quarantined@v1",
           "reporting.export.ready@v1",
           "reporting.digest.ready@v1",
+          "billing.subscription.status_changed@v1",
+          "billing.subscription.suspension_due@v1",
         ],
       ],
       ["inventory.low-stock", ["inventory.movement.recorded@v1"]],
