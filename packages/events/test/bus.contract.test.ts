@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { createMemoryBus, createPgBus, defineConsumer } from "../src/index.ts";
 
-import { message, setupDb, silentLogger } from "./helpers.ts";
+import { eventually, message, setupDb, silentLogger } from "./helpers.ts";
 
 import type { EventBus, MetricName } from "../src/index.ts";
 
@@ -119,11 +119,13 @@ describe.each(adapters)("EventBus contract: %s", (_name, make) => {
       message(tenant, { version: 2 }),
       message(tenant, { type: "test.other.happened" }),
     ]);
-    expect(seen.sort()).toEqual([
-      "exact:test.thing.happened@1",
-      "wild:test.thing.happened@1",
-      "wild:test.thing.happened@2",
-    ]);
+    await eventually(() => {
+      expect([...seen].sort()).toEqual([
+        "exact:test.thing.happened@1",
+        "wild:test.thing.happened@1",
+        "wild:test.thing.happened@2",
+      ]);
+    });
   });
 
   it("handles a redelivered batch once per consumer", async () => {
@@ -145,9 +147,11 @@ describe.each(adapters)("EventBus contract: %s", (_name, make) => {
     const batch = [message(tenant), message(tenant)];
     await bus.publish(batch);
     await bus.publish(batch);
-    expect(counts.size).toBe(4);
-    expect([...counts.values()].every((v) => v === 1)).toBe(true);
-    expect(metrics.filter((m) => m === "duplicate")).toHaveLength(4);
+    await eventually(() => {
+      expect(counts.size).toBe(4);
+      expect([...counts.values()].every((v) => v === 1)).toBe(true);
+      expect(metrics.filter((m) => m === "duplicate")).toHaveLength(4);
+    });
   });
 
   it("retries a flaky handler with exponential backoff", async () => {
@@ -167,11 +171,13 @@ describe.each(adapters)("EventBus contract: %s", (_name, make) => {
       }),
     );
     await bus.publish([message(tenant)]);
-    expect(attempts).toEqual([1, 2, 3]);
-    expect(done).toBe(1);
-    expect(sleeps).toEqual([100, 200]); // random()=1 -> full delay
-    expect(metrics.filter((m) => m === "retry")).toHaveLength(2);
-    expect(await deadLetters()).toEqual([]);
+    await eventually(async () => {
+      expect(attempts).toEqual([1, 2, 3]);
+      expect(done).toBe(1);
+      expect(sleeps).toEqual([100, 200]); // random()=1 -> full delay
+      expect(metrics.filter((m) => m === "retry")).toHaveLength(2);
+      expect(await deadLetters()).toEqual([]);
+    });
   });
 
   it("dead-letters after maxAttempts and keeps processing the batch and other consumers", async () => {
@@ -203,14 +209,69 @@ describe.each(adapters)("EventBus contract: %s", (_name, make) => {
     const res = await bus.publish([bad, ok]);
     expect(res.failed).toEqual([]);
     expect(res.delivered.map((d) => d.id)).toEqual([bad.id, ok.id]); // parked = delivered
-    expect(good).toEqual([bad.id, ok.id]);
-    const dl = (await deadLetters()).filter((d) => d.consumer === name);
-    expect(dl).toHaveLength(1);
-    expect(dl[0]?.attempts).toBe(3);
-    expect(dl[0]?.error.length).toBeLessThanOrEqual(1000);
-    expect(metrics).toContain("dead_letter");
-    const processed = await processedCount();
-    if (processed !== undefined) expect(processed).toBe(1); // only `ok`: failed attempts rolled back
+    await eventually(async () => {
+      expect(good).toEqual([bad.id, ok.id]);
+      const dl = (await deadLetters()).filter((d) => d.consumer === name);
+      expect(dl).toHaveLength(1);
+      expect(dl[0]?.attempts).toBe(3);
+      expect(dl[0]?.error.length).toBeLessThanOrEqual(1000);
+      expect(metrics).toContain("dead_letter");
+      const processed = await processedCount();
+      if (processed !== undefined) expect(processed).toBe(1); // only `ok`: failed attempts rolled back
+    });
+  });
+
+  it("handles events with the same key in order for one consumer", async () => {
+    const { bus } = make();
+    const key = uuidv7();
+    const seen: string[] = [];
+    bus.subscribe(
+      defineConsumer({
+        name: `order-${uuidv7()}`,
+        events: ["test.thing.happened@v1"],
+        handle: async (e) => {
+          // earlier events are slower: a concurrent handler would reorder
+          await new Promise((r) => setTimeout(r, 5 - (e.payload as { n: number }).n));
+          seen.push(e.id);
+        },
+      }),
+    );
+    const batch = [1, 2, 3, 4].map((n) => message(tenant, { key, payload: { n } }));
+    await bus.publish(batch);
+    await eventually(() => {
+      expect(seen).toEqual(batch.map((m) => m.id));
+    });
+  });
+
+  it("does not record an event as processed when the handler tx fails, and redelivers it", async () => {
+    const { bus, metrics } = make();
+    const attempts: number[] = [];
+    let handled = 0;
+    bus.subscribe(
+      defineConsumer({
+        name: `rollback-${uuidv7()}`,
+        events: ["test.thing.happened@v1"],
+        handle: (_e, ctx) => {
+          attempts.push(ctx.attempt);
+          if (ctx.attempt === 1) return Promise.reject(new Error("tx failed"));
+          handled++;
+          return Promise.resolve();
+        },
+      }),
+    );
+    const m = message(tenant);
+    await bus.publish([m]);
+    // a recorded first attempt would make the redelivery a duplicate and skip the handler
+    await eventually(() => {
+      expect(attempts).toEqual([1, 2]);
+      expect(handled).toBe(1);
+    });
+    expect(metrics).not.toContain("duplicate");
+    await bus.publish([m]); // now it is recorded: a second delivery is a duplicate
+    await eventually(() => {
+      expect(handled).toBe(1);
+      expect(metrics.filter((x) => x === "duplicate")).toHaveLength(1);
+    });
   });
 
   it("rejects duplicate consumer names and publishes after stop", async () => {
