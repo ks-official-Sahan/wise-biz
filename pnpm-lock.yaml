@@ -386,7 +386,7 @@ importers:
         version: 1.7.12(e600015d4aac085b295e88a2f6164048)
       '@sentry/nextjs':
         specifier: 10.76.2
-        version: 10.76.2(@opentelemetry/core@2.12.0(@opentelemetry/api@1.9.1))(@opentelemetry/exporter-trace-otlp-http@0.223.0(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.12.0(@opentelemetry/api@1.9.1))(next@16.5.1(@babel/core@7.29.7(supports-color@7.2.0))(@opentelemetry/api@1.9.1)(@playwright/test@1.64.1)(@types/node@24.19.2)(babel-plugin-react-compiler@1.0.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0))(react@19.3.0)(supports-color@7.2.0)(webpack@5.112.2(lightningcss@1.33.0)(postcss@8.5.30)(sharp@0.35.6(@types/node@24.19.2)))
+        version: 10.76.2(@opentelemetry/core@2.12.0(@opentelemetry/api@1.9.1))(@opentelemetry/exporter-trace-otlp-http@0.223.0(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.12.0(@opentelemetry/api@1.9.1))(next@16.5.1(@babel/core@7.29.7(supports-color@7.2.0))(@opentelemetry/api@1.9.1)(@playwright/test@1.64.1)(@types/node@24.19.2)(babel-plugin-react-compiler@1.0.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0))(react@19.3.0)(supports-color@7.2.0)(webpack@5.112.2(lightningcss@1.33.0)(postcss@8.5.30)(sharp@0.35.6(@types/node@24.19.2))(uglify-js@3.19.3))
       '@tanstack/react-query':
         specifier: 5.104.5
         version: 5.104.5(@types/react@19.3.0)(react@19.3.0)
@@ -2667,6 +2667,9 @@ importers:
 
   packages/events:
     dependencies:
+      '@confluentinc/kafka-javascript':
+        specifier: 1.11.1
+        version: 1.11.1(supports-color@7.2.0)
       '@wise-biz/contracts':
         specifier: workspace:*
         version: link:../contracts
@@ -3117,6 +3120,9 @@ importers:
         specifier: 12.2.1
         version: 12.2.1(supports-color@7.2.0)
       '@testcontainers/redis':
+        specifier: 12.2.1
+        version: 12.2.1(supports-color@7.2.0)
+      '@testcontainers/redpanda':
         specifier: 12.2.1
         version: 12.2.1(supports-color@7.2.0)
       '@vitest/coverage-v8':
@@ -3894,6 +3900,10 @@ packages:
     resolution: {integrity: sha512-sGEA473TlCvhCGNoTBY9OXZVWdscIXdGt0dm8EpB+2MRfmt8LNh/X56P/T3nCtEB+eH5qGEa3odphSAoUxSfSQ==}
     engines: {node: '>=22.12.0'}
 
+  '@confluentinc/kafka-javascript@1.11.1':
+    resolution: {integrity: sha512-jx2428jbVRA4IbRdRyypyn85BLuRGE07FeCnhnGn4AlW/UM8RShCs8EtK9/nr3qbDhxv3g/5+5qgufH2ilQ0Hw==}
+    engines: {node: '>=18.0.0'}
+
   '@conventional-changelog/git-client@3.2.0':
     resolution: {integrity: sha512-sD/E0vzpkoDz/dqM1Hhv0ihC4KBw6RXjefeO8SG1XrX+wGkMxe1pKeedkKDPCtr2JjuhbuS9aJNgOvnT8hbeBw==}
     engines: {node: '>=22'}
@@ -4569,6 +4579,11 @@ packages:
   '@manypkg/tools@2.1.2':
     resolution: {integrity: sha512-6QEf6yqFbETdwGITKq57aYoPfX/3K8XFNwsAlx0C1M7o8cb79sv1M3w+tWuWvIcSbNqrLF7OD7YpZMVVz335hQ==}
     engines: {node: '>=20.0.0'}
+
+  '@mapbox/node-pre-gyp@2.0.3':
+    resolution: {integrity: sha512-uwPAhccfFJlsfCxMYTwOdVfOz3xqyj8xYL3zJj8f0pb30tLohnnFPhLuqp4/qoEz8sNxe4SESZedcBojRefIzg==}
+    engines: {node: '>=18'}
+    hasBin: true
 
   '@material/material-color-utilities@0.4.0':
     resolution: {integrity: sha512-dlq6VExJReb8dhjj3a/yTigr3ncNwoFmL5Iy2ENtbDX03EmNeOEdZ+vsaGrj7RTuO+mB7L58II4LCsl4NpM8uw==}
@@ -6047,6 +6062,9 @@ packages:
   '@testcontainers/redis@12.2.1':
     resolution: {integrity: sha512-pF/HAs0LEsSfuQv++Wyp36S9cFNo8vfweddUOJQl/+wuAW1ThlupJLQv7L4PKkpqYGq+epRuaKhPrNKKnmbU3g==}
 
+  '@testcontainers/redpanda@12.2.1':
+    resolution: {integrity: sha512-CiU01A6IKlXkjHoHlmZC/IcU6xVWc94pP85pjTq4PL+3hYbVfKFYADfqRRFwzSAdpNVEtlf9XozbwVUiyAqMUg==}
+
   '@testing-library/dom@10.4.2':
     resolution: {integrity: sha512-yzr2S9HyAIdhz2/6qHgbs665Q7PKVcDF05vsOlHPxG1mo36gKVesdYVeDLnXgfjJ03CrKRk08knc6+E/9m8v2Q==}
     engines: {node: '>=18'}
@@ -6472,6 +6490,10 @@ packages:
   '@xtuc/long@4.2.2':
     resolution: {integrity: sha512-NuHqBY1PB/D8xU6s/thBgOAiAP7HOYDQ32+BFZILJ8ivkUkAHQnWfn6WhL79Owj1qmUnoN/YPhktdIoucipkAQ==}
 
+  abbrev@3.0.1:
+    resolution: {integrity: sha512-AO2ac6pjRB3SJmGJo+v5/aK6Omggp6fsLrs6wN9bd35ulu4cCwaAU9+7ZhXjeqHVkaHThLuzH0nZr0YpCDhygg==}
+    engines: {node: ^18.17.0 || >=20.5.0}
+
   abbrev@4.0.0:
     resolution: {integrity: sha512-a1wflyaL0tHtJSmLSOVybYhy22vRih4eduhhrkcjgrWGnRfrZtovJ2FRjxuTtkkj47O/baf0R86QU5OuYpz8fA==}
     engines: {node: ^20.17.0 || >=22.9.0}
@@ -6834,6 +6856,9 @@ packages:
     resolution: {integrity: sha512-QxD8cf2eVqJOOz63z6JIN9BzvVs/dlySa5HGSBH5xtR8dPteIRQnBxxKqkNTiT6jbDTF6jAfrd4oMcND9RGbQg==}
     engines: {node: '>=0.6'}
 
+  bindings@1.5.0:
+    resolution: {integrity: sha512-p2q/t/mhvuOj/UeLlV6566GD/guowlr0hHxClI0W9m7MWYkL1F0hLo+0Aexs9HSPCtR1SXQ0TD3MMKrXZajbiQ==}
+
   bl@4.1.0:
     resolution: {integrity: sha512-1W07cM9gS6DcLperZfFSj+bWLtaPGSOHWhPiGzXmvVJbRLdG82sH/Kn8EtW1VqWVA54AKf2h5k5BbnIbwF3h6w==}
 
@@ -7101,6 +7126,10 @@ packages:
   connect@3.7.0:
     resolution: {integrity: sha512-ZqRXc+tZukToSNmh5C2iWMSoV3X1YUcPbqEM4DkEG5tNQXrQUZCNVGGv3IuicnkMtPfGf3Xtp8WCXs295iQ1pQ==}
     engines: {node: '>= 0.10.0'}
+
+  consola@3.4.2:
+    resolution: {integrity: sha512-5IKcdX0nnYavi6G7TtOhwkYzyjfJlatbjMjuLSfE2kYT5pMDOilZ4OvMhi637CcDICTmz3wARPoyhqyX1Y+XvA==}
+    engines: {node: ^14.18.0 || >=16.10.0}
 
   content-type@2.1.0:
     resolution: {integrity: sha512-mj7UPXE0jaqaOsukNZRUEfEi2AcL7C/vwmwcHV0O97eO1E1pxBZuyjlZrx5seTaNBg1U6+o35wpa35Qfcc+7ag==}
@@ -7920,6 +7949,9 @@ packages:
   file-entry-cache@11.1.5:
     resolution: {integrity: sha512-+PFTHITI08JIGhnNpGNI8T8inUpgZfk3GNEqfT9R2zZV2iFXg3CvqzSl/uEhs7TSGujYRELEANyDvS8Fj7+S7Q==}
 
+  file-uri-to-path@1.0.0:
+    resolution: {integrity: sha512-0Zt+s3L7Vf1biwWZ29aARiVYLx7iMGnEUl9x33fbB/j3jR81u/O2LbqK+Bm1CDSNDKVtJ/YjwY7TUd5SkeLQLw==}
+
   filelist@1.0.6:
     resolution: {integrity: sha512-5giy2PkLYY1cP39p17Ech+2xlpTRL9HLspOfEgm0L6CwBXBTgsK5ou0JtzYuepxkaQ/tvhCFIJ5uXo0OrM2DxA==}
 
@@ -8096,6 +8128,11 @@ packages:
 
   graceful-fs@4.2.11:
     resolution: {integrity: sha512-RbJ5/jmFcNNCcDV5o9eTnBLJ/HszWV0P73bc+Ff4nS/rJj+YaS6IGyiOL0VoBYX+l1Wrl3k63h/KrH+nhJ0XvQ==}
+
+  handlebars@4.7.10:
+    resolution: {integrity: sha512-P5VJMVM7qgBn6vjXMw8WG9uVI+ncf2pi72j4de4yz5ZULLj2RGqLYaKOYGsgyrViQ0tePOVlN1tDCCXXtFqXKg==}
+    engines: {node: '>=0.4.7'}
+    hasBin: true
 
   has-async-hooks@1.0.0:
     resolution: {integrity: sha512-YF0VPGjkxr7AyyQQNykX8zK4PvtEDsUJAPqwu06UFz1lb6EvI53sPh5H1kWxg8NXI5LsfRCZ8uX9NkYDZBb/mw==}
@@ -8959,6 +8996,9 @@ packages:
     resolution: {integrity: sha512-NMPBRMJgiQHjbd8phG3Vebdx4kZ1H121rbl5IkMqeOsahptB9BKo/d7oJ3zTXqTgagn2bWlNSXkh0QUGM31RYg==}
     engines: {node: '>=18'}
 
+  neo-async@2.6.2:
+    resolution: {integrity: sha512-Yd3UES5mWCSqR+qNT93S3UoYUkqAZ9lLg8a7g9rimsWmYGK8cVToA4/sF3RrshdyV3sAGMXVUmpMYOw+dLpOuw==}
+
   next@16.5.1:
     resolution: {integrity: sha512-xGxfPz9+YECp/Cc9ayKaIYvAJ9QvsHIcI3EI2dffX0f4XRN6JJTOGuys7zZVvQPfYCC5turaww9qfpUjrhGCHw==}
     engines: {node: '>=20.9.0'}
@@ -9027,6 +9067,11 @@ packages:
   nodemailer@10.1.7:
     resolution: {integrity: sha512-OQa6FDln5fLttmqSbjDiRYvFDOFNrBqfiOwHPlEbURil3b+vPB1v8xpi+Sp46drzNDlsTnNsS502vthmz56r4w==}
     engines: {node: '>=20.0.0'}
+
+  nopt@8.1.0:
+    resolution: {integrity: sha512-ieGu42u/Qsa4TFktmaKEwM6MQH0pOWnaB3htzh0JRtx84+Mebc0cbZYN5bC+6WTZ4+77xrL9Pn5m7CV6VIkV7A==}
+    engines: {node: ^18.17.0 || >=20.5.0}
+    hasBin: true
 
   nopt@9.0.0:
     resolution: {integrity: sha512-Zhq3a+yFKrYwSBluL4H9XP3m3y5uvQkB/09CwDruCiRmR/UJYnn9W4R48ry0uGC70aeTPKLynBtscP9efFFcPw==}
@@ -10174,6 +10219,11 @@ packages:
     resolution: {integrity: sha512-LbBDqdIC5s8iROCUjMbW1f5dJQTEFB1+KO9ogbvlb3nm9n4YHa5p4KTvFPWvh2Hs8gZMBuiB1/8+pdfe/tDPug==}
     hasBin: true
 
+  uglify-js@3.19.3:
+    resolution: {integrity: sha512-v3Xu+yuwBXisp6QYTcH4UbH+xYJXqnq2m/LtQVWKWzYc1iehYnLixoQDN9FH6/j9/oybfd6W9Ghwkl8+UMKTKQ==}
+    engines: {node: '>=0.8.0'}
+    hasBin: true
+
   undici-types@5.26.5:
     resolution: {integrity: sha512-JlCMO+ehdEIKqlFxk6IfVoAUVmgz7cU7zD/h9XZ0qzeosSHmUJVOzSQvvYSYWXkFXC+IfLKSIffhv0sVZup6pA==}
 
@@ -10448,6 +10498,9 @@ packages:
   word-wrap@1.2.5:
     resolution: {integrity: sha512-BN22B5eaMMI9UMtjrGd5g5eCYPpCPDUy0FJXbYsaT5zYxjFOckS53SQDE3pWkVoWpHXVb3BrYcEN4Twa55B5cA==}
     engines: {node: '>=0.10.0'}
+
+  wordwrap@1.0.0:
+    resolution: {integrity: sha512-gvVzJFlPycKc5dZN4yPkP8w7Dc37BtP1yczEneOb4uq34pXZcvrtRTmWV8W+Ume+XCxKgbjM+nevkyFPMybd4Q==}
 
   wrap-ansi@7.0.0:
     resolution: {integrity: sha512-YVGIj2kamLSTxw6NsZjoBxfSwsn0ycdesmc4p+Q21c5zPuZ1pl+NfxVdxPtdHvmNVOQ6XSYG4AUtyt/Fi7D16Q==}
@@ -11396,6 +11449,17 @@ snapshots:
       conventional-commits-parser: 7.1.3
       picocolors: 1.1.1
 
+  '@confluentinc/kafka-javascript@1.11.1(supports-color@7.2.0)':
+    dependencies:
+      '@mapbox/node-pre-gyp': 2.0.3(supports-color@7.2.0)
+      bindings: 1.5.0
+      js-yaml: 4.3.2
+      nan: 2.29.0
+      tar: 7.5.22
+    transitivePeerDependencies:
+      - encoding
+      - supports-color
+
   '@conventional-changelog/git-client@3.2.0(conventional-commits-parser@7.1.3)':
     dependencies:
       '@simple-libs/child-process-utils': 2.0.0
@@ -12251,6 +12315,19 @@ snapshots:
       jju: 1.4.0
       tinyglobby: 0.2.17
       yaml: 2.9.1
+
+  '@mapbox/node-pre-gyp@2.0.3(supports-color@7.2.0)':
+    dependencies:
+      consola: 3.4.2
+      detect-libc: 2.1.2
+      https-proxy-agent: 7.0.6(supports-color@7.2.0)
+      node-fetch: 2.7.0
+      nopt: 8.1.0
+      semver: 7.8.6
+      tar: 7.5.22
+    transitivePeerDependencies:
+      - encoding
+      - supports-color
 
   '@material/material-color-utilities@0.4.0(patch_hash=b1ce5dea9a31733ac3ddd4b236a80185e050df5f98e48bb7fd93f8ccf3f58378)': {}
 
@@ -13332,7 +13409,7 @@ snapshots:
       '@sentry/replay': 10.76.2
       '@sentry/replay-canvas': 10.76.2
 
-  '@sentry/bundler-plugins@10.76.2(rollup@4.67.5)(supports-color@7.2.0)(webpack@5.112.2(lightningcss@1.33.0)(postcss@8.5.30)(sharp@0.35.6(@types/node@24.19.2)))':
+  '@sentry/bundler-plugins@10.76.2(rollup@4.67.5)(supports-color@7.2.0)(webpack@5.112.2(lightningcss@1.33.0)(postcss@8.5.30)(sharp@0.35.6(@types/node@24.19.2))(uglify-js@3.19.3))':
     dependencies:
       '@babel/core': 7.29.7(supports-color@7.2.0)
       '@sentry/cli': 2.58.6(supports-color@7.2.0)
@@ -13343,7 +13420,7 @@ snapshots:
       magic-string: 0.30.21
     optionalDependencies:
       rollup: 4.67.5
-      webpack: 5.112.2(lightningcss@1.33.0)(postcss@8.5.30)(sharp@0.35.6(@types/node@24.19.2))
+      webpack: 5.112.2(lightningcss@1.33.0)(postcss@8.5.30)(sharp@0.35.6(@types/node@24.19.2))(uglify-js@3.19.3)
     transitivePeerDependencies:
       - encoding
       - supports-color
@@ -13402,12 +13479,12 @@ snapshots:
     dependencies:
       '@sentry/core': 10.76.2
 
-  '@sentry/nextjs@10.76.2(@opentelemetry/core@2.12.0(@opentelemetry/api@1.9.1))(@opentelemetry/exporter-trace-otlp-http@0.223.0(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.12.0(@opentelemetry/api@1.9.1))(next@16.5.1(@babel/core@7.29.7(supports-color@7.2.0))(@opentelemetry/api@1.9.1)(@playwright/test@1.64.1)(@types/node@24.19.2)(babel-plugin-react-compiler@1.0.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0))(react@19.3.0)(supports-color@7.2.0)(webpack@5.112.2(lightningcss@1.33.0)(postcss@8.5.30)(sharp@0.35.6(@types/node@24.19.2)))':
+  '@sentry/nextjs@10.76.2(@opentelemetry/core@2.12.0(@opentelemetry/api@1.9.1))(@opentelemetry/exporter-trace-otlp-http@0.223.0(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.12.0(@opentelemetry/api@1.9.1))(next@16.5.1(@babel/core@7.29.7(supports-color@7.2.0))(@opentelemetry/api@1.9.1)(@playwright/test@1.64.1)(@types/node@24.19.2)(babel-plugin-react-compiler@1.0.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0))(react@19.3.0)(supports-color@7.2.0)(webpack@5.112.2(lightningcss@1.33.0)(postcss@8.5.30)(sharp@0.35.6(@types/node@24.19.2))(uglify-js@3.19.3))':
     dependencies:
       '@opentelemetry/api': 1.9.1
       '@rollup/plugin-commonjs': 28.0.1(rollup@4.67.5)
       '@sentry/browser-utils': 10.76.2
-      '@sentry/bundler-plugins': 10.76.2(rollup@4.67.5)(supports-color@7.2.0)(webpack@5.112.2(lightningcss@1.33.0)(postcss@8.5.30)(sharp@0.35.6(@types/node@24.19.2)))
+      '@sentry/bundler-plugins': 10.76.2(rollup@4.67.5)(supports-color@7.2.0)(webpack@5.112.2(lightningcss@1.33.0)(postcss@8.5.30)(sharp@0.35.6(@types/node@24.19.2))(uglify-js@3.19.3))
       '@sentry/conventions': 0.16.0
       '@sentry/core': 10.76.2
       '@sentry/node': 10.76.2(@opentelemetry/core@2.12.0(@opentelemetry/api@1.9.1))(@opentelemetry/exporter-trace-otlp-http@0.223.0(@opentelemetry/api@1.9.1))(supports-color@7.2.0)
@@ -13415,7 +13492,7 @@ snapshots:
       '@sentry/react': 10.76.2(react@19.3.0)
       '@sentry/server-utils': 10.76.2
       '@sentry/vercel-edge': 10.76.2
-      '@sentry/webpack-plugin': 5.4.1(rollup@4.67.5)(supports-color@7.2.0)(webpack@5.112.2(lightningcss@1.33.0)(postcss@8.5.30)(sharp@0.35.6(@types/node@24.19.2)))
+      '@sentry/webpack-plugin': 5.4.1(rollup@4.67.5)(supports-color@7.2.0)(webpack@5.112.2(lightningcss@1.33.0)(postcss@8.5.30)(sharp@0.35.6(@types/node@24.19.2))(uglify-js@3.19.3))
       next: 16.5.1(@babel/core@7.29.7(supports-color@7.2.0))(@opentelemetry/api@1.9.1)(@playwright/test@1.64.1)(@types/node@24.19.2)(babel-plugin-react-compiler@1.0.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       rollup: 4.67.5
       stacktrace-parser: 0.1.11
@@ -13492,10 +13569,10 @@ snapshots:
       '@opentelemetry/api': 1.9.1
       '@sentry/core': 10.76.2
 
-  '@sentry/webpack-plugin@5.4.1(rollup@4.67.5)(supports-color@7.2.0)(webpack@5.112.2(lightningcss@1.33.0)(postcss@8.5.30)(sharp@0.35.6(@types/node@24.19.2)))':
+  '@sentry/webpack-plugin@5.4.1(rollup@4.67.5)(supports-color@7.2.0)(webpack@5.112.2(lightningcss@1.33.0)(postcss@8.5.30)(sharp@0.35.6(@types/node@24.19.2))(uglify-js@3.19.3))':
     dependencies:
-      '@sentry/bundler-plugins': 10.76.2(rollup@4.67.5)(supports-color@7.2.0)(webpack@5.112.2(lightningcss@1.33.0)(postcss@8.5.30)(sharp@0.35.6(@types/node@24.19.2)))
-      webpack: 5.112.2(lightningcss@1.33.0)(postcss@8.5.30)(sharp@0.35.6(@types/node@24.19.2))
+      '@sentry/bundler-plugins': 10.76.2(rollup@4.67.5)(supports-color@7.2.0)(webpack@5.112.2(lightningcss@1.33.0)(postcss@8.5.30)(sharp@0.35.6(@types/node@24.19.2))(uglify-js@3.19.3))
+      webpack: 5.112.2(lightningcss@1.33.0)(postcss@8.5.30)(sharp@0.35.6(@types/node@24.19.2))(uglify-js@3.19.3)
     transitivePeerDependencies:
       - encoding
       - rollup
@@ -13627,6 +13704,16 @@ snapshots:
 
   '@testcontainers/redis@12.2.1(supports-color@7.2.0)':
     dependencies:
+      testcontainers: 12.2.1(supports-color@7.2.0)
+    transitivePeerDependencies:
+      - bare-abort-controller
+      - bare-buffer
+      - react-native-b4a
+      - supports-color
+
+  '@testcontainers/redpanda@12.2.1(supports-color@7.2.0)':
+    dependencies:
+      handlebars: 4.7.10
       testcontainers: 12.2.1(supports-color@7.2.0)
     transitivePeerDependencies:
       - bare-abort-controller
@@ -14074,6 +14161,8 @@ snapshots:
 
   '@xtuc/long@4.2.2': {}
 
+  abbrev@3.0.1: {}
+
   abbrev@4.0.0: {}
 
   abort-controller@3.0.0:
@@ -14492,6 +14581,10 @@ snapshots:
 
   big-integer@1.6.52: {}
 
+  bindings@1.5.0:
+    dependencies:
+      file-uri-to-path: 1.0.0
+
   bl@4.1.0:
     dependencies:
       buffer: 5.7.1
@@ -14773,6 +14866,8 @@ snapshots:
       utils-merge: 1.0.1
     transitivePeerDependencies:
       - supports-color
+
+  consola@3.4.2: {}
 
   content-type@2.1.0: {}
 
@@ -15608,6 +15703,8 @@ snapshots:
     dependencies:
       flat-cache: 6.1.23
 
+  file-uri-to-path@1.0.0: {}
+
   filelist@1.0.6:
     dependencies:
       minimatch: 5.1.9
@@ -15827,6 +15924,15 @@ snapshots:
       responselike: 2.0.1
 
   graceful-fs@4.2.11: {}
+
+  handlebars@4.7.10:
+    dependencies:
+      minimist: 1.2.8
+      neo-async: 2.6.2
+      source-map: 0.6.1
+      wordwrap: 1.0.0
+    optionalDependencies:
+      uglify-js: 3.19.3
 
   has-async-hooks@1.0.0: {}
 
@@ -16591,16 +16697,17 @@ snapshots:
 
   minimist@1.2.8: {}
 
-  minimizer-webpack-plugin@5.14.0(lightningcss@1.33.0)(postcss@8.5.30)(sharp@0.35.6(@types/node@24.19.2))(webpack@5.112.2(lightningcss@1.33.0)(postcss@8.5.30)(sharp@0.35.6(@types/node@24.19.2))):
+  minimizer-webpack-plugin@5.14.0(lightningcss@1.33.0)(postcss@8.5.30)(sharp@0.35.6(@types/node@24.19.2))(uglify-js@3.19.3)(webpack@5.112.2(lightningcss@1.33.0)(postcss@8.5.30)(sharp@0.35.6(@types/node@24.19.2))(uglify-js@3.19.3)):
     dependencies:
       jest-worker: 27.5.1
-      schema-utils: 4.8.2(webpack@5.112.2(lightningcss@1.33.0)(postcss@8.5.30)(sharp@0.35.6(@types/node@24.19.2)))
+      schema-utils: 4.8.2(webpack@5.112.2(lightningcss@1.33.0)(postcss@8.5.30)(sharp@0.35.6(@types/node@24.19.2))(uglify-js@3.19.3))
       terser: 5.51.2
-      webpack: 5.112.2(lightningcss@1.33.0)(postcss@8.5.30)(sharp@0.35.6(@types/node@24.19.2))
+      webpack: 5.112.2(lightningcss@1.33.0)(postcss@8.5.30)(sharp@0.35.6(@types/node@24.19.2))(uglify-js@3.19.3)
     optionalDependencies:
       lightningcss: 1.33.0
       postcss: 8.5.30
       sharp: 0.35.6(@types/node@24.19.2)
+      uglify-js: 3.19.3
 
   minipass@7.1.3: {}
 
@@ -16624,8 +16731,7 @@ snapshots:
 
   multitars@1.0.2: {}
 
-  nan@2.29.0:
-    optional: true
+  nan@2.29.0: {}
 
   nanoid@3.3.20: {}
 
@@ -16642,6 +16748,8 @@ snapshots:
   negotiator@1.1.0:
     dependencies:
       content-type: 2.1.0
+
+  neo-async@2.6.2: {}
 
   next@16.5.1(@babel/core@7.29.7(supports-color@7.2.0))(@opentelemetry/api@1.9.1)(@playwright/test@1.64.1)(@types/node@24.19.2)(babel-plugin-react-compiler@1.0.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0):
     dependencies:
@@ -16711,6 +16819,10 @@ snapshots:
   node-releases@2.0.59: {}
 
   nodemailer@10.1.7: {}
+
+  nopt@8.1.0:
+    dependencies:
+      abbrev: 3.0.1
 
   nopt@9.0.0:
     dependencies:
@@ -17499,14 +17611,14 @@ snapshots:
 
   scheduler@0.28.0: {}
 
-  schema-utils@4.8.2(webpack@5.112.2(lightningcss@1.33.0)(postcss@8.5.30)(sharp@0.35.6(@types/node@24.19.2))):
+  schema-utils@4.8.2(webpack@5.112.2(lightningcss@1.33.0)(postcss@8.5.30)(sharp@0.35.6(@types/node@24.19.2))(uglify-js@3.19.3)):
     dependencies:
       '@types/json-schema': 7.0.15
       ajv: 8.20.0
       ajv-formats: 3.0.1
       ajv-keywords: 5.1.0(ajv@8.20.0)
     optionalDependencies:
-      webpack: 5.112.2(lightningcss@1.33.0)(postcss@8.5.30)(sharp@0.35.6(@types/node@24.19.2))
+      webpack: 5.112.2(lightningcss@1.33.0)(postcss@8.5.30)(sharp@0.35.6(@types/node@24.19.2))(uglify-js@3.19.3)
 
   semver-compare@1.0.0:
     optional: true
@@ -18027,6 +18139,9 @@ snapshots:
 
   ua-parser-js@1.0.41: {}
 
+  uglify-js@3.19.3:
+    optional: true
+
   undici-types@5.26.5: {}
 
   undici-types@7.24.6: {}
@@ -18199,7 +18314,7 @@ snapshots:
 
   webpack-sources@3.7.0: {}
 
-  webpack@5.112.2(lightningcss@1.33.0)(postcss@8.5.30)(sharp@0.35.6(@types/node@24.19.2)):
+  webpack@5.112.2(lightningcss@1.33.0)(postcss@8.5.30)(sharp@0.35.6(@types/node@24.19.2))(uglify-js@3.19.3):
     dependencies:
       '@types/estree': 1.0.10
       '@types/json-schema': 7.0.15
@@ -18213,8 +18328,8 @@ snapshots:
       events: 3.3.0
       graceful-fs: 4.2.11
       mime-db: 1.54.0
-      minimizer-webpack-plugin: 5.14.0(lightningcss@1.33.0)(postcss@8.5.30)(sharp@0.35.6(@types/node@24.19.2))(webpack@5.112.2(lightningcss@1.33.0)(postcss@8.5.30)(sharp@0.35.6(@types/node@24.19.2)))
-      schema-utils: 4.8.2(webpack@5.112.2(lightningcss@1.33.0)(postcss@8.5.30)(sharp@0.35.6(@types/node@24.19.2)))
+      minimizer-webpack-plugin: 5.14.0(lightningcss@1.33.0)(postcss@8.5.30)(sharp@0.35.6(@types/node@24.19.2))(uglify-js@3.19.3)(webpack@5.112.2(lightningcss@1.33.0)(postcss@8.5.30)(sharp@0.35.6(@types/node@24.19.2))(uglify-js@3.19.3))
+      schema-utils: 4.8.2(webpack@5.112.2(lightningcss@1.33.0)(postcss@8.5.30)(sharp@0.35.6(@types/node@24.19.2))(uglify-js@3.19.3))
       tapable: 2.3.3
       watchpack: 2.6.3
       webpack-sources: 3.7.0
@@ -18270,6 +18385,8 @@ snapshots:
   why-is-node-running@3.2.1: {}
 
   word-wrap@1.2.5: {}
+
+  wordwrap@1.0.0: {}
 
   wrap-ansi@7.0.0:
     dependencies:

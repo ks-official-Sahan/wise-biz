@@ -10,6 +10,7 @@ export interface EventBus {
    * Resolves with a per-event outcome. `delivered` = every matching consumer handled it or it was
    * dead-lettered; `failed` = it could not be completed (e.g. the dead-letter write failed) and must be
    * redelivered. Rejects only when the whole bus cannot work (stopped).
+   * Kafka: `delivered` = durably handed to the bus (broker ack); consumers run asynchronously afterwards.
    */
   publish(batch: readonly EventMessage[]): Promise<PublishResult>;
   subscribe(consumer: ConsumerDefinition): void;

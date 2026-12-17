@@ -15,6 +15,7 @@
     "test": "vitest run --coverage"
   },
   "dependencies": {
+    "@confluentinc/kafka-javascript": "1.11.1",
     "@wise-biz/contracts": "workspace:*",
     "@wise-biz/db": "workspace:*",
     "@wise-biz/ids": "workspace:*",

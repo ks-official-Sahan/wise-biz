@@ -11,6 +11,8 @@ allowBuilds:
   # Downloads the Electron binary for apps/desktop (MIT).
   electron: true
   unrs-resolver: true
+  # Downloads the prebuilt librdkafka binding (GitHub release, MIT) for the Kafka bus; docs/adr/0043-kafka-client.md.
+  "@confluentinc/kafka-javascript": true
   # Pulled in via testcontainers (docker-modem/ssh2, grpc): optional native crypto addons and a
   # postinstall version check; none is needed to talk to Docker over the local socket.
   cpu-features: false

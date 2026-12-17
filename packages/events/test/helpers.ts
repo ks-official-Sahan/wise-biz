@@ -54,9 +54,17 @@ export function message(tenantId: string, over: Partial<EventMessage> = {}): Eve
  * Poll `check` until it stops throwing, up to `timeoutMs`. Contract tests use it for every effect so
  * none assumes synchronous delivery (a Kafka adapter delivers after `publish` returns).
  */
+let defaultTimeoutMs = 2000;
+export const setEventuallyTimeout = (ms: number): void => {
+  defaultTimeoutMs = ms;
+};
+
 export async function eventually(
   check: () => void | Promise<void>,
-  { timeoutMs = 2000, intervalMs = 10 }: { timeoutMs?: number; intervalMs?: number } = {},
+  {
+    timeoutMs = defaultTimeoutMs,
+    intervalMs = 10,
+  }: { timeoutMs?: number; intervalMs?: number } = {},
 ): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {

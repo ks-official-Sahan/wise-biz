@@ -1,9 +1,11 @@
+import { KafkaJS } from "@confluentinc/kafka-javascript";
 import { uuidv7 } from "@wise-biz/ids";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { startRedpanda } from "@wise-biz/testing/containers";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-import { createMemoryBus, createPgBus, defineConsumer } from "../src/index.ts";
+import { createKafkaBus, createMemoryBus, createPgBus, defineConsumer } from "../src/index.ts";
 
-import { eventually, message, setupDb, silentLogger } from "./helpers.ts";
+import { eventually, message, setEventuallyTimeout, setupDb, silentLogger } from "./helpers.ts";
 
 import type { EventBus, MetricName } from "../src/index.ts";
 
@@ -16,14 +18,17 @@ interface Harness {
 }
 
 let db: Awaited<ReturnType<typeof setupDb>>;
+const kafkaBuses: EventBus[] = [];
+let redpanda: Awaited<ReturnType<typeof startRedpanda>>;
 beforeAll(async () => {
-  db = await setupDb();
-});
+  [db, redpanda] = await Promise.all([setupDb(), startRedpanda()]);
+}, 300_000);
 afterAll(async () => {
-  await db.drop();
+  await Promise.allSettled(kafkaBuses.map((b) => b.stop())); // consumers off before the broker goes
+  await Promise.allSettled([db.drop(), redpanda.stop()]);
 });
 
-const tenant = uuidv7();
+let tenant = uuidv7(); // fresh per test: dead-letter and processed rows from other tests/adapters must not leak in
 
 function common() {
   const sleeps: number[] = [];
@@ -90,9 +95,74 @@ const adapters: [string, () => Harness][] = [
       };
     },
   ],
+  [
+    "kafka",
+    () => {
+      const c = common();
+      const topic = `contract-${uuidv7()}`; // fresh topic per bus: no replay of other tests' records
+      const inner = createKafkaBus({
+        brokers: [redpanda.brokers],
+        topics: [topic],
+        pool: db.worker,
+        logger: silentLogger,
+        groupPrefix: `${topic}.`,
+        backoff: c.backoff,
+        onMetric: c.onMetric,
+        redeliverDelayMs: 50,
+      });
+      let topicReady: Promise<void> | undefined;
+      const ensureTopic = (): Promise<void> =>
+        (topicReady ??= (async () => {
+          const admin = new KafkaJS.Kafka({
+            kafkaJS: { brokers: [redpanda.brokers] },
+          }).admin();
+          await admin.connect();
+          await admin.createTopics({ topics: [{ topic, numPartitions: 3 }] });
+          await admin.disconnect();
+        })());
+      const bus: EventBus = {
+        subscribe: (consumer) => {
+          inner.subscribe(consumer);
+        },
+        publish: async (batch) => {
+          await ensureTopic();
+          return inner.publish(batch.map((m) => ({ ...m, topic })));
+        },
+        stop: () => inner.stop(),
+      };
+      kafkaBuses.push(bus);
+      return {
+        bus,
+        sleeps: c.sleeps,
+        metrics: c.metrics,
+        deadLetters: async () =>
+          (
+            await db.admin.query<{ consumer: string; attempts: number; error: string }>(
+              "select consumer, attempts, error from infra.dead_letters where tenant_id = $1",
+              [tenant],
+            )
+          ).rows,
+        processedCount: async () =>
+          Number(
+            (
+              await db.admin.query<{ n: string }>(
+                "select count(*) n from infra.processed_events where tenant_id = $1 and consumer like 'fail.%'",
+                [tenant],
+              )
+            ).rows[0]?.n,
+          ),
+      };
+    },
+  ],
 ];
 
-describe.each(adapters)("EventBus contract: %s", (_name, make) => {
+describe.each(adapters)("EventBus contract: %s", (name, make) => {
+  // A Kafka adapter delivers after publish returns (group join, fetch, commit): allow for it; assertions are unchanged.
+  beforeEach(() => {
+    tenant = uuidv7();
+    setEventuallyTimeout(name === "kafka" ? 20_000 : 2000);
+  });
+
   it("routes by exact and wildcard patterns only", async () => {
     const { bus } = make();
     const seen: string[] = [];
@@ -287,5 +357,57 @@ describe.each(adapters)("EventBus contract: %s", (_name, make) => {
     }).toThrow(/duplicate/);
     await bus.stop();
     await expect(bus.publish([message(tenant)])).rejects.toThrow(/stopped/);
+  });
+});
+
+describe("kafka bus specifics", () => {
+  it("skips an undecodable record and keeps consuming", async () => {
+    const topic = `garbage-${uuidv7()}`;
+    const kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [redpanda.brokers] } });
+    const admin = kafka.admin();
+    await admin.connect();
+    await admin.createTopics({ topics: [{ topic, numPartitions: 1 }] });
+    await admin.disconnect();
+    const raw = kafka.producer();
+    await raw.connect();
+    await raw.send({ topic, messages: [{ key: "k", value: "not json" }] });
+    await raw.disconnect();
+    const bus = createKafkaBus({
+      brokers: [redpanda.brokers],
+      topics: [topic],
+      pool: db.worker,
+      logger: silentLogger,
+      groupPrefix: `${topic}.`,
+    });
+    kafkaBuses.push(bus);
+    const seen: string[] = [];
+    bus.subscribe(
+      defineConsumer({
+        name: `c-${uuidv7()}`,
+        events: ["test.thing.happened@v1"],
+        handle: (e) => {
+          seen.push(e.id);
+          return Promise.resolve();
+        },
+      }),
+    );
+    const ev = message(uuidv7(), { topic });
+    const res = await bus.publish([ev]);
+    expect(res.delivered).toEqual([{ tenantId: ev.tenantId, id: ev.id }]);
+    setEventuallyTimeout(20_000);
+    await eventually(() => {
+      expect(seen).toEqual([ev.id]);
+    });
+  });
+
+  it("rejects publish after stop", async () => {
+    const bus = createKafkaBus({
+      brokers: [redpanda.brokers],
+      topics: ["t"],
+      pool: db.worker,
+      logger: silentLogger,
+    });
+    await bus.stop();
+    await expect(bus.publish([message(uuidv7())])).rejects.toThrow(/stopped/);
   });
 });
