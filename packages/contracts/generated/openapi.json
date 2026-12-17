@@ -15106,7 +15106,8 @@
                               "export_ready",
                               "device_offline",
                               "device_quarantined",
-                              "daily_summary"
+                              "daily_summary",
+                              "subscription"
                             ],
                             "type": "string"
                           },
@@ -15153,7 +15154,8 @@
                             "export_ready",
                             "device_offline",
                             "device_quarantined",
-                            "daily_summary"
+                            "daily_summary",
+                            "subscription"
                           ],
                           "type": "string"
                         }
@@ -15161,7 +15163,7 @@
                       "required": ["kind", "inApp", "email"],
                       "type": "object"
                     },
-                    "maxItems": 6,
+                    "maxItems": 7,
                     "minItems": 1,
                     "type": "array"
                   }
@@ -15195,7 +15197,8 @@
                               "export_ready",
                               "device_offline",
                               "device_quarantined",
-                              "daily_summary"
+                              "daily_summary",
+                              "subscription"
                             ],
                             "type": "string"
                           },
