@@ -361,7 +361,21 @@ describe("usage metering 0005", () => {
     );
     await expect(store.checkQuota?.(t, "insights.ai")).rejects.toMatchObject({
       code: "LIMIT_REACHED",
+      details: { entitlement: { key: "insights.ai", limit: 100, plans: [] } },
     });
+    // Plans that enable a flag, or give more than a cap (unlimited counts).
+    expect(await store.plansWith(t, "no.such.key")).toEqual([]);
+    expect((await store.plansWith(t, "loyalty")).sort()).toEqual([
+      "enterprise",
+      "growth",
+      "payg",
+      "trial",
+    ]);
+    expect((await store.plansWith(t, "terminals.max", 2)).sort()).toEqual([
+      "enterprise",
+      "growth",
+      "payg",
+    ]);
     await store.checkQuota?.(t, "api.public"); // other key unaffected
     now = Date.parse("2027-01-01T00:00:00Z"); // next period: counter row absent
     await store.checkQuota?.(t, "insights.ai");

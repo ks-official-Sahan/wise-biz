@@ -118,3 +118,31 @@ describe("toProblem", () => {
     },
   );
 });
+
+describe("toProblem entitlement", () => {
+  const ent = { key: "loyalty", limit: 3, plans: ["growth"] };
+  it.each(["ENTITLEMENT_REQUIRED", "LIMIT_REACHED"] as const)(
+    "copies only the allowlisted fields on %s",
+    (code) => {
+      const p = toProblem(
+        new DomainError(code, "x", {
+          details: { entitlement: { ...ent, secret: "s" }, sql: "select" },
+        }),
+        "r",
+      );
+      expect(p.entitlement).toEqual(ent);
+      expect(JSON.stringify(p)).not.toContain("select");
+    },
+  );
+  it("drops malformed shapes", () => {
+    const bad = (entitlement: unknown) =>
+      toProblem(new DomainError("LIMIT_REACHED", "x", { details: { entitlement } }), "r");
+    expect(bad({ key: 1, plans: [] }).entitlement).toBeUndefined();
+    expect(bad({ key: "k", plans: [1] }).entitlement).toBeUndefined();
+    expect(bad({ key: "k", plans: [], limit: "2" }).entitlement).toBeUndefined();
+  });
+  it("never leaks details for other codes", () => {
+    const p = toProblem(new DomainError("NOT_FOUND", "x", { details: { entitlement: ent } }), "r");
+    expect(p).not.toHaveProperty("entitlement");
+  });
+});
