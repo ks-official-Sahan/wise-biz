@@ -15,15 +15,23 @@
     "test": "vitest run --coverage"
   },
   "dependencies": {
+    "@hono/zod-openapi": "1.6.3",
     "@wise-biz/contracts": "workspace:*",
     "@wise-biz/db": "workspace:*",
+    "@wise-biz/errors": "workspace:*",
+    "@wise-biz/events": "workspace:*",
     "@wise-biz/ids": "workspace:*",
-    "pg": "8.23.1"
+    "@wise-biz/module-kit": "workspace:*",
+    "@wise-biz/policy": "workspace:*",
+    "hono": "4.13.13",
+    "pg": "8.23.1",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@types/node": "24.19.2",
     "@types/pg": "8.23.1",
     "@wise-biz/config": "workspace:*",
+    "@wise-biz/module-audit": "workspace:*",
     "@wise-biz/testing": "workspace:*",
     "eslint": "10.13.0",
     "typescript": "6.0.3",

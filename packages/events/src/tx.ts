@@ -120,6 +120,14 @@ export function deliverInTx(
             error,
             attempts,
             payload: event.payload,
+            event: {
+              topic: event.topic,
+              key: event.key,
+              type: event.type,
+              version: event.version,
+              headers: event.headers,
+              createdAt: event.createdAt,
+            },
           });
         },
         timeoutMs,

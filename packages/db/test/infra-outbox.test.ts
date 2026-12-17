@@ -96,7 +96,6 @@ describe("appendOutbox", () => {
       "delete from infra.outbox",
       "truncate infra.outbox",
       "select * from infra.processed_events",
-      "select * from infra.dead_letters",
     ]) {
       await expect(withTenantTx(app, ctx(A), (tx) => tx.query(sql))).rejects.toThrow(
         /permission denied/,

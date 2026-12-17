@@ -4,15 +4,22 @@ import { headers } from "next/headers";
 
 import { platformApiOrigin } from "./platform.ts";
 
-/** Server-side call to /v1/platform/billing/*, forwarding the staff caller's cookie. The API decides who may. */
-export async function platformBilling(
-  path: string,
-  init: { method?: string; body?: unknown } = {},
+/** Server-side call to /v1/platform/<area>/*, forwarding the staff caller's cookie. The API decides who may. */
+export const platformBilling = (path: string, init: { method?: string; body?: unknown } = {}) =>
+  platformCall(`/v1/platform/billing${path}`, init);
+
+/** Same, for /v1/platform/dead-letters/*. */
+export const platformDeadLetters = (path: string, init: { method?: string; body?: unknown } = {}) =>
+  platformCall(`/v1/platform/dead-letters${path}`, init);
+
+async function platformCall(
+  url: string,
+  init: { method?: string; body?: unknown },
 ): Promise<{ status: number; json: unknown }> {
   const origin = platformApiOrigin(process.env);
   if (origin === undefined) throw new Error("API_ORIGIN is not set for the console.");
   const method = init.method ?? "GET";
-  const res = await fetch(new URL(`/v1/platform/billing${path}`, origin), {
+  const res = await fetch(new URL(url, origin), {
     method,
     cache: "no-store",
     headers: {

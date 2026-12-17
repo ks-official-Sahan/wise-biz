@@ -73,6 +73,7 @@ describe("registry + migrations", () => {
       "audit",
       "identity",
       "tenancy",
+      "billing",
       "devices",
       "catalog",
       "pricing",

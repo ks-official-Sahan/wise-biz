@@ -60,7 +60,10 @@ function text(
  * tenant fails NOT NULL / RLS. Rows are inserted UNCHAINED; the chainer fills chain_seq/prev_hash/hash later.
  * One parameterised multi-row INSERT per 500 entries; no-op for none.
  */
-export async function appendAudit(tx: TxHandle, entries: readonly AuditEntry[]): Promise<void> {
+export async function appendAudit(
+  tx: Pick<TxHandle, "query"> & { readonly db?: unknown },
+  entries: readonly AuditEntry[],
+): Promise<void> {
   if (entries.length === 0) return;
   const rows = entries.map((e) => {
     if (!ACTORS.has(e.actorType))

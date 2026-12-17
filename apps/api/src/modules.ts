@@ -3,6 +3,7 @@ import { createBillingModule } from "@wise-biz/module-billing";
 import { createCatalogModule } from "@wise-biz/module-catalog";
 import { createCustomers, envKeyWrapper } from "@wise-biz/module-customers";
 import { createDevicesModule } from "@wise-biz/module-devices";
+import { createInfraModule } from "@wise-biz/module-infra";
 import { batchSalePrices, createInventoryModule } from "@wise-biz/module-inventory";
 import { createLoyaltyModule } from "@wise-biz/module-loyalty";
 import { notificationsModule } from "@wise-biz/module-notifications";
@@ -110,6 +111,7 @@ export function createModules(
   });
   return [
     createAuditModule(sessions),
+    createInfraModule(),
     createTenancyModule(sessions, tenancy),
     createBillingModule(billingGateway === undefined ? {} : { gateway: billingGateway }),
     createDevicesModule({

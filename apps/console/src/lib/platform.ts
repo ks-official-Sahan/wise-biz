@@ -6,6 +6,7 @@ export interface PlatformNavItem {
 export const PLATFORM_NAV: readonly PlatformNavItem[] = [
   { href: "/platform/plans", label: "Plans" },
   { href: "/platform/tenants", label: "Tenants" },
+  { href: "/platform/dead-letters", label: "Dead letters" },
 ];
 
 /**
