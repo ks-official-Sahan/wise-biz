@@ -1,0 +1,364 @@
+import { copyFile, mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { OpenAPIHono } from "@hono/zod-openapi";
+import { createPool, findTablesWithoutRls, migrate, withTenantTx } from "@wise-biz/db";
+import { toProblem } from "@wise-biz/errors";
+import { uuidv7 } from "@wise-biz/ids";
+import { PLATFORM_ADMIN_ROLE } from "@wise-biz/policy";
+import { testDatabase } from "@wise-biz/testing/containers";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import { createEntitlementStore } from "../src/entitlement-store.ts";
+import { createBillingModule } from "../src/index.ts";
+
+import type { AppEnv } from "@wise-biz/module-kit";
+import type pg from "pg";
+
+const root = join(import.meta.dirname, "..", "..");
+const STARTER = "01a27a53-b480-71c7-b114-8d55e19f299a";
+const DAY = 86_400_000;
+
+let db: Awaited<ReturnType<typeof testDatabase>>;
+let app: pg.Pool;
+let admin: pg.Pool;
+let tmp: string;
+let now = Date.now();
+const clock = { now: () => now };
+const store = () => createEntitlementStore({ pool: app, clock, ttlMs: 3_600_000 });
+
+beforeAll(async () => {
+  tmp = await mkdtemp(join(tmpdir(), "billing-platform-"));
+  // Billing needs only the base tenancy tables (up to the billing role backfill); later tenancy files are not its concern.
+  const tdir = join(tmp, "tenancy");
+  await mkdir(tdir);
+  for (const f of (await readdir(join(root, "tenancy", "migrations"))).filter((n) => n < "0020"))
+    await copyFile(join(root, "tenancy", "migrations", f), join(tdir, f));
+  db = await testDatabase();
+  await migrate(db.url("migrator"), [
+    { module: "infra", dir: join(root, "infra", "migrations") },
+    { module: "audit", dir: join(root, "audit", "migrations") },
+    { module: "tenancy", dir: tdir },
+    { module: "billing", dir: join(root, "billing", "migrations") },
+  ]);
+  app = createPool(db.url("app"));
+  admin = createPool(db.url("admin"));
+}, 120_000);
+
+afterAll(async () => {
+  await Promise.all([app.end(), admin.end()]);
+  await db.drop();
+  await rm(tmp, { recursive: true, force: true });
+});
+
+/** Tenant + subscription, as the platform would find it. */
+async function tenant(opts: { status?: string; trialDays?: number; plan?: string } = {}) {
+  const id = uuidv7();
+  await withTenantTx(app, { tenantId: id, requestId: "t" }, (tx) =>
+    tx.query("insert into tenancy.tenants (tenant_id, name) values ($1, 'T')", [id]),
+  );
+  await admin.query(
+    `insert into billing.subscriptions (tenant_id, id, plan_id, status, trial_ends_at, created_at)
+     values ($1, $2, $3, $4, now() + make_interval(days => $5), now())`,
+    [
+      id,
+      uuidv7(),
+      opts.plan ?? "01a27a53-b3be-745c-98a5-4ea7f017e1ae",
+      opts.status ?? "trialing",
+      opts.trialDays ?? 14,
+    ],
+  );
+  return id;
+}
+
+const billing = createBillingModule();
+function appFor(roles: string[], ents = store()) {
+  const a = new OpenAPIHono<AppEnv>();
+  const userId = uuidv7();
+  a.use("*", async (c, next) => {
+    c.set("requestId", "r");
+    c.set("auth", {
+      kind: "user",
+      userId,
+      sessionId: uuidv7(),
+      tenantId: null,
+      roles,
+      branchScope: [],
+      permissionsVersion: 0,
+    });
+    await next();
+  });
+  billing.routes(a, { pool: app, clock, ids: { uuidv7 }, entitlements: ents });
+  a.onError((err, c) => {
+    const p = toProblem(err, "r");
+    return c.json(p, p.status as 404);
+  });
+  return a;
+}
+const staff = () => appFor([PLATFORM_ADMIN_ROLE]);
+const send = (
+  a: OpenAPIHono<AppEnv>,
+  method: string,
+  path: string,
+  body?: unknown,
+  key = uuidv7(),
+) =>
+  a.request(`/v1/platform/billing${path}`, {
+    method,
+    headers: { "content-type": "application/json", "idempotency-key": key },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+const audit = async (t: string) =>
+  (
+    await admin.query<{ action: string }>(
+      "select action from audit.audit_log where tenant_id = $1 order by at",
+      [t],
+    )
+  ).rows.map((r) => r.action);
+const events = async (t: string) =>
+  (
+    await admin.query<{ type: string; payload: { data: { version: number } } }>(
+      "select type, payload from infra.outbox where tenant_id = $1 order by id",
+      [t],
+    )
+  ).rows;
+
+describe("platform access", () => {
+  it("404 for non-platform actors on every route", async () => {
+    const t = await tenant();
+    const a = appFor(["owner", "manager"]);
+    const body = { reason: "x", tenantId: t };
+    for (const [m, p, b] of [
+      ["GET", "/plans"],
+      ["PUT", "/plans/starter", { reason: "x", features: [], prices: [] }],
+      ["GET", `/tenants/${t}`],
+      ["POST", "/grants", { ...body, key: "sso", source: "manual" }],
+      ["POST", "/grants/end", { ...body, grantId: uuidv7() }],
+      ["POST", "/trial/extend", { ...body, days: 1 }],
+    ] as const)
+      expect((await send(a, m, p, b)).status, `${m} ${p}`).toBe(404);
+    expect(await audit(t)).toEqual([]);
+  });
+});
+
+describe("plan edits", () => {
+  it("flipping a feature takes effect at once for its tenants, and is audited per tenant", async () => {
+    const t = await tenant({ plan: STARTER, status: "active" });
+    const ents = store();
+    expect(await ents.isEnabled(t, "loyalty")).toBe(false); // warms the cache
+    const res = await send(appFor([PLATFORM_ADMIN_ROLE], ents), "PUT", "/plans/starter", {
+      reason: "give starter loyalty",
+      features: [
+        { key: "loyalty", enabled: true },
+        { key: "terminals.max", enabled: true, limit: 3 },
+      ],
+      prices: [
+        { currency: "LKR", amountMinor: 990_000 },
+        { currency: "USD", amountMinor: 3_000 },
+      ],
+    });
+    expect(res.status).toBe(200);
+    expect((await res.json()) as { affectedTenants: number }).toMatchObject({ code: "starter" });
+    expect(await ents.isEnabled(t, "loyalty")).toBe(true); // same store instance: cache dropped
+    expect((await ents.summary(t)).resolved.features.get("terminals.max")?.limit).toBe(3);
+    expect(await audit(t)).toContain("billing.plan.edited");
+    const ev = await events(t);
+    expect(ev.map((e) => e.type)).toContain("billing.entitlements.changed");
+    const prices = await admin.query(
+      "select currency, amount_minor from billing.plan_prices order by currency",
+    );
+    expect(prices.rows).toEqual([
+      { currency: "LKR", amount_minor: "990000" },
+      { currency: "USD", amount_minor: "3000" },
+    ]);
+
+    // and back off
+    await send(appFor([PLATFORM_ADMIN_ROLE], ents), "PUT", "/plans/starter", {
+      reason: "revert",
+      features: [],
+      prices: [],
+    });
+    expect(await ents.isEnabled(t, "loyalty")).toBe(false);
+  });
+
+  it("refuses unknown and duplicate keys, and a plan that does not exist", async () => {
+    const a = staff();
+    expect(
+      (
+        await send(a, "PUT", "/plans/starter", {
+          reason: "x",
+          features: [{ key: "nope", enabled: true }],
+          prices: [],
+        })
+      ).status,
+    ).toBe(422);
+    expect(
+      (
+        await send(a, "PUT", "/plans/starter", {
+          reason: "x",
+          features: [
+            { key: "loyalty", enabled: true },
+            { key: "loyalty", enabled: false },
+          ],
+          prices: [],
+        })
+      ).status,
+    ).toBe(422);
+    expect(
+      (await send(a, "PUT", "/plans/missing", { reason: "x", features: [], prices: [] })).status,
+    ).toBe(404);
+  });
+
+  it("a tenant-scoped transaction cannot write platform plan rows", async () => {
+    const t = await tenant();
+    await expect(
+      withTenantTx(app, { tenantId: t, requestId: "t" }, (tx) =>
+        tx.query("delete from billing.plan_features where plan_id = $1", [STARTER]),
+      ).then((r) => {
+        if (r.rowCount !== 0) throw new Error("deleted platform rows");
+      }),
+    ).resolves.toBeUndefined();
+  });
+});
+
+describe("grants", () => {
+  it("tenant detail lists its grants; plans list returns plans", async () => {
+    const t = await tenant({ plan: STARTER, status: "active" });
+    const a = staff();
+    await send(a, "POST", "/grants", { tenantId: t, key: "sso", source: "manual", reason: "r" });
+    const d = (await (await send(a, "GET", `/tenants/${t}`)).json()) as {
+      planCode: string;
+      grants: { key: string; endsAt: string | null }[];
+    };
+    expect(d.planCode).toBe("starter");
+    expect(d.grants).toMatchObject([{ key: "sso", endsAt: null }]);
+    const plans = await (await send(a, "GET", "/plans")).json();
+    expect(JSON.stringify(plans)).toContain("starter");
+  });
+
+  it("applies, stops after its end date, and can be ended early; each is audited", async () => {
+    const t = await tenant({ plan: STARTER, status: "active" });
+    const ents = store();
+    const a = appFor([PLATFORM_ADMIN_ROLE], ents);
+    now = Date.now();
+    expect(await ents.isEnabled(t, "sso")).toBe(false);
+    const res = await send(a, "POST", "/grants", {
+      tenantId: t,
+      key: "sso",
+      source: "promo",
+      reason: "launch promo",
+      startsAt: new Date(now - 1000).toISOString(),
+      endsAt: new Date(now + 10 * DAY).toISOString(),
+    });
+    expect(res.status).toBe(201);
+    const { id } = (await res.json()) as { id: string };
+    expect(await ents.isEnabled(t, "sso")).toBe(true);
+    now += 11 * DAY;
+    ents.invalidate(t); // TTL backstop; the grant window itself ended
+    expect(await ents.isEnabled(t, "sso")).toBe(false);
+
+    now = Date.now();
+    const open = await send(a, "POST", "/grants", {
+      tenantId: t,
+      key: "mcp.store",
+      source: "manual",
+      reason: "support",
+    });
+    const openId = ((await open.json()) as { id: string }).id;
+    expect(await ents.isEnabled(t, "mcp.store")).toBe(true);
+    expect(
+      (await send(a, "POST", "/grants/end", { tenantId: t, grantId: openId, reason: "done" }))
+        .status,
+    ).toBe(200);
+    now += 5; // window check: a grant cannot end at its own start instant
+    expect(await ents.isEnabled(t, "mcp.store")).toBe(false);
+    expect(
+      (await send(a, "POST", "/grants/end", { tenantId: t, grantId: openId, reason: "again" }))
+        .status,
+    ).toBe(404);
+    expect(id).toBeTruthy();
+    expect(await audit(t)).toEqual([
+      "billing.grant.created",
+      "billing.grant.created",
+      "billing.grant.ended",
+    ]);
+    expect((await events(t)).length).toBe(3);
+  });
+
+  it("unknown tenant 404; bad window 422; same idempotency key replays one grant", async () => {
+    const a = staff();
+    expect(
+      (
+        await send(a, "POST", "/grants", {
+          tenantId: uuidv7(),
+          key: "sso",
+          source: "manual",
+          reason: "x",
+        })
+      ).status,
+    ).toBe(404);
+    const t = await tenant();
+    const bad = await send(a, "POST", "/grants", {
+      tenantId: t,
+      key: "sso",
+      source: "manual",
+      reason: "x",
+      startsAt: "2030-01-02T00:00:00Z",
+      endsAt: "2030-01-01T00:00:00Z",
+    });
+    expect(bad.status).toBe(422);
+    const key = uuidv7();
+    const body = { tenantId: t, key: "sso", source: "manual", reason: "once" };
+    await send(a, "POST", "/grants", body, key);
+    await send(a, "POST", "/grants", body, key);
+    const n = await admin.query("select 1 from billing.entitlement_grants where tenant_id = $1", [
+      t,
+    ]);
+    expect(n.rowCount).toBe(1);
+  });
+});
+
+describe("trial extension", () => {
+  it("extends up to 30 days in total and refuses beyond", async () => {
+    const t = await tenant({ trialDays: 14 });
+    const ents = store();
+    const a = appFor([PLATFORM_ADMIN_ROLE], ents);
+    const before = (await ents.summary(t)).inputs.trialEndsAt;
+    const ok = await send(a, "POST", "/trial/extend", {
+      tenantId: t,
+      days: 10,
+      reason: "evaluating",
+    });
+    expect(ok.status).toBe(200);
+    const after = (await ents.summary(t)).inputs.trialEndsAt;
+    expect(Date.parse(after ?? "") - Date.parse(before ?? "")).toBe(10 * DAY);
+    expect(
+      (await send(a, "POST", "/trial/extend", { tenantId: t, days: 7, reason: "too long" })).status,
+    ).toBe(422); // 24 + 7 > 30
+    expect(
+      (await send(a, "POST", "/trial/extend", { tenantId: t, days: 6, reason: "to the cap" }))
+        .status,
+    ).toBe(200);
+    expect(
+      (await send(a, "POST", "/trial/extend", { tenantId: t, days: 1, reason: "over" })).status,
+    ).toBe(422);
+    expect(
+      (await send(a, "POST", "/trial/extend", { tenantId: t, days: 31, reason: "x" })).status,
+    ).toBe(422);
+    expect(await audit(t)).toEqual(["billing.trial.extended", "billing.trial.extended"]);
+  });
+
+  it("a tenant that is not on a trial conflicts", async () => {
+    const t = await tenant({ status: "active", plan: STARTER });
+    expect(
+      (await send(staff(), "POST", "/trial/extend", { tenantId: t, days: 1, reason: "x" })).status,
+    ).toBe(409);
+  });
+});
+
+describe("schema", () => {
+  it("every billing table has RLS", async () => {
+    expect(await findTablesWithoutRls(admin, ["billing"])).toEqual([]);
+  });
+});

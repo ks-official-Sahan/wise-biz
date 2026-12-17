@@ -8,6 +8,7 @@ export {
   chainerEnv,
   consoleEnv,
   customerEnv,
+  entitlementEnv,
   paymentsEnv,
   databaseEnv,
   demoSeedEnv,

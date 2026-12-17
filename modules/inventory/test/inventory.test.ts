@@ -34,6 +34,7 @@ const OTHER = uuidv7();
 const USER = uuidv7();
 let tenantId = T;
 let role = "owner";
+let planOn = true; // the plan gate: every key answers this flag
 const LOC = uuidv7();
 const LOC2 = uuidv7();
 const locations = new Set<string>([LOC, LOC2]);
@@ -98,7 +99,12 @@ beforeAll(async () => {
     const details = err instanceof DomainError ? err.details : undefined;
     return c.json({ ...p, details }, p.status as 404);
   });
-  inventoryModule.routes(app, { pool, clock: { now: () => Date.now() }, ids: { uuidv7 } });
+  inventoryModule.routes(app, {
+    pool,
+    clock: { now: () => Date.now() },
+    ids: { uuidv7 },
+    entitlements: { isEnabled: () => Promise.resolve(planOn) },
+  });
 });
 afterAll(async () => {
   await drop();
@@ -1027,5 +1033,30 @@ describe("valuation", () => {
     expect((await valuation(`locationId=${LOC4}`)).items).toEqual([
       { locationId: LOC4, currency: "LKR", qty: "0.5", valueMinor: 2, variants: 1 },
     ]);
+  });
+});
+
+describe("plan gate (inventory.batches)", () => {
+  it("batch edits are 402 ENTITLEMENT_REQUIRED without the plan key; reads stay open; on works", async () => {
+    const milk = await variant(true);
+    const rec = await ok<{ lines: { batchId: string }[] }>(
+      await send("POST", "/receipts", {
+        locationId: LOC,
+        currency: "LKR",
+        lines: [{ variantId: milk, qty: "1", unitCostMinor: 1 }],
+      }),
+      201,
+    );
+    const id = rec.lines[0]?.batchId ?? "";
+    planOn = false;
+    try {
+      const off = await send("PATCH", `/batches/${id}`, { salePriceMinor: 5 });
+      expect(off.status).toBe(402);
+      expect(((await off.json()) as { code: string }).code).toBe("ENTITLEMENT_REQUIRED");
+      expect((await send("GET", "/batches")).status).not.toBe(402);
+    } finally {
+      planOn = true;
+    }
+    expect((await send("PATCH", `/batches/${id}`, { salePriceMinor: 5 })).status).toBe(200);
   });
 });

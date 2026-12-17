@@ -74,7 +74,7 @@ function appWithDns(pool: pg.Pool, opts: { tenantId: string; role: string }): Op
     const p = toProblem(err, "r");
     return c.json(p, p.status as 404);
   });
-  mod.routes(app, { pool, clock, ids });
+  mod.routes(app, { pool, clock, ids, entitlements: { isEnabled: () => Promise.resolve(true) } });
   return app;
 }
 

@@ -7,6 +7,7 @@ import {
   customerEnv,
   databaseEnv,
   defineEnv,
+  entitlementEnv,
   httpEnv,
   identityDbEnv,
   inviteEnv,
@@ -35,6 +36,7 @@ import { createClient } from "redis";
 
 import { tenantAnalytics, upstashPipelineAdapter } from "./analytics-redis.ts";
 import { createApp } from "./app.ts";
+import { entitlementTokens } from "./entitlement-tokens.ts";
 import { redisIdempotencyCache } from "./idempotency-cache.ts";
 import { nodeRedisKernel, sessionResolver } from "./kernel/auth/index.ts";
 import { deviceNonces } from "./kernel/device/nonces.ts";
@@ -66,6 +68,7 @@ export const API_ENV = {
   ...storefrontEnv,
   ...shopperEnv,
   ...paymentsEnv,
+  ...entitlementEnv,
 };
 
 export interface RunningServer {
@@ -225,6 +228,7 @@ export async function startServer(
             payLinkBaseUrl: env.PAYMENT_LINK_BASE_URL.replace(/\/+$/, ""),
           }),
         },
+        entitlementTokens(env, pool),
       ),
       pool,
       ...(readPool && { readPool }),
@@ -234,6 +238,7 @@ export async function startServer(
       auth: sessionResolver({
         sessions: identity,
         memberships: tenancy,
+        platformAdmins: tenancy,
         cookieName: SESSION_COOKIE_NAME,
       }),
       policyRows: (tenantId, requestId) => tenancy.loadPolicyRows(tenantId, requestId),

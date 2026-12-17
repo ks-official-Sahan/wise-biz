@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { noticesOf } from "./realtime.ts";
+import { channelFor, noticesOf } from "./realtime.ts";
 
 import type { Dataset } from "./datasets.ts";
 import type { ChangeNotice } from "./realtime.ts";
@@ -431,6 +431,8 @@ const EVENTS = [
   "theming.receipt_template.changed@v1",
   "theming.logo.changed@v1",
   "theming.font.changed@v1",
+  // Carries no data rows: the token is minted at pull time. The consumer only nudges devices to pull it.
+  "billing.entitlements.changed@v1",
 ] as const;
 
 /**
@@ -447,6 +449,20 @@ export function createSyncChangesConsumer(
     events: EVENTS,
     maxAttempts: 5,
     handle: async (event, ctx) => {
+      const env = Envelope.parse(event.payload);
+      if (env.type === "billing.entitlements.changed") {
+        // ADR 0040: a hint only. A lost one costs a slower pull (the token expires in 7 days; devices poll).
+        try {
+          notify?.({
+            tenantId: env.tenantId,
+            channel: channelFor("entitlements", "all"),
+            dataset: "entitlements",
+          });
+        } catch {
+          // best effort
+        }
+        return;
+      }
       const { tenantId, rows } = changesOf(event.payload);
       await insertRows(ctx.client, tenantId, rows);
       if (notify === undefined) return;

@@ -18,6 +18,11 @@ import {
 } from "../features/orders/model/orders.ts";
 import { assertNoParkedSales } from "../features/sell/model/sell-model.ts";
 import {
+  acceptToken,
+  enforceEntitlements,
+  featureEnabled,
+} from "../features/shift/model/entitlement-gate.ts";
+import {
   createKeyStore,
   createPullTransport,
   createPushTransport,
@@ -37,6 +42,7 @@ import { applyTenantTheme, setBodyFont } from "../ui/theme.ts";
 import { HOUSEKEEP_MS, housekeep } from "./housekeeping.ts";
 import { signOutDevice, singleFlight } from "./sign-out.ts";
 
+import type { TokenRow } from "../features/shift/model/entitlement-gate.ts";
 import type { QrIntent, QrPort } from "../features/tender/model/session.ts";
 import type {
   DeviceIdentity,
@@ -60,6 +66,7 @@ export const DATASETS: readonly Dataset[] = [
   "loyalty",
   "theme",
   "receipt_template",
+  "entitlements",
   "counts",
   "transfers",
 ];
@@ -167,6 +174,18 @@ export function createController(deps: ControllerDeps) {
     return new Uint8Array(await res.arrayBuffer());
   };
 
+  /** Verifies the stored token against the pinned keys and holds the result in memory; never on the checkout path. */
+  async function loadEntitlements(id: DeviceIdentity): Promise<void> {
+    if (client === undefined) return;
+    const r = await client.db.get<{ payload: string }>(
+      "SELECT payload FROM entities WHERE dataset = 'entitlements' AND entity = 'token' AND entity_id = ?",
+      [id.tenantId],
+    );
+    if (r === undefined) return;
+    const pin = acceptToken(JSON.parse(r.payload) as TokenRow, id.entitlementKeys, id.tenantId);
+    if (pin !== undefined) await vault.save({ ...id, entitlementKeys: pin });
+  }
+
   async function startSync(id: DeviceIdentity): Promise<void> {
     if (started) return;
     started = true;
@@ -205,6 +224,8 @@ export function createController(deps: ControllerDeps) {
       onPullEvent: (e) => {
         if ((e.type === "pulled" || e.type === "bootstrapped") && e.dataset === "theme")
           loadTheme().catch(report);
+        if ((e.type === "pulled" || e.type === "bootstrapped") && e.dataset === "entitlements")
+          loadEntitlements(id).catch(report);
       },
       onPushEvent: (e) => {
         if (e.type === "blocked") {
@@ -224,6 +245,8 @@ export function createController(deps: ControllerDeps) {
     });
     // Offline cold start must not wait for the network: the loops retry on their own.
     loadTheme().catch(report);
+    enforceEntitlements(true);
+    loadEntitlements(id).catch(report);
     client.start().catch(report);
     heartbeatTimer = setInterval(() => {
       beat().catch(report);
@@ -471,7 +494,9 @@ export function createController(deps: ControllerDeps) {
       loyalty: (customerId: string) =>
         client === undefined
           ? Promise.resolve(undefined)
-          : readLoyalty(client.db, customerId, clock.now()),
+          : featureEnabled("loyalty")
+            ? readLoyalty(client.db, customerId, clock.now())
+            : Promise.resolve(undefined),
     },
     /**
      * Order queue and quote lookup are the only online calls of the orders feature and fail soft. The two steps are

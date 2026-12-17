@@ -139,6 +139,21 @@ describe("assertProductionEnv", () => {
     }
   });
 
+  it("refuses the .env.example entitlement signing key in production and never echoes it", () => {
+    const dev = "duvo4OFOcRU77OW5JlFJiTMmgfEiVpeTbTQn7z1ypzY";
+    expect(() => {
+      assertProductionEnv({ ...ok, ENTITLEMENT_SIGNING_KEY: dev });
+    }).toThrow(/ENTITLEMENT_SIGNING_KEY/);
+    expect(() => {
+      assertProductionEnv({ ...ok, ENTITLEMENT_SIGNING_KEY: "Zq3".repeat(14) + "A" });
+    }).not.toThrow();
+    try {
+      assertProductionEnv({ ...ok, ENTITLEMENT_SIGNING_KEY: dev });
+    } catch (error) {
+      expect(String(error)).not.toContain(dev);
+    }
+  });
+
   it("refuses the payments simulator in production and never echoes its secret", () => {
     const secret = "sim-secret-for-dev-only-0123456789abcdef";
     expect(() => {

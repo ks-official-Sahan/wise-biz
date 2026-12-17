@@ -10,6 +10,7 @@ export const DATASETS = [
   "receipt_template",
   "counts",
   "transfers",
+  "entitlements",
 ] as const;
 export type Dataset = (typeof DATASETS)[number];
 export const isDataset = (s: string): s is Dataset => (DATASETS as readonly string[]).includes(s);

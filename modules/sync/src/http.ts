@@ -112,6 +112,13 @@ const ChangesResponse = z
     hasMore: z.boolean(),
   })
   .openapi("SyncChanges");
+/** The signed entitlement token source (apps/api wires billing's issuer). Minted per pull, never stored (ADR 0040). */
+export interface EntitlementTokens {
+  issue(tenantId: string): Promise<{ token: string; version: number }>;
+  /** kid -> public key (base64url): every key a device should trust now. */
+  readonly publicKeys: Readonly<Record<string, string>>;
+}
+
 export interface RealtimeOptions {
   /** HMAC key shared with apps/realtime. Never log it. */
   readonly secret: string;
@@ -189,10 +196,30 @@ export function mountRoutes(
   ports: PushPorts & PullPorts,
   pull: PullOptions = {},
   realtime?: RealtimeOptions,
+  entitlements?: EntitlementTokens,
 ): void {
   app.openapi(changesRoute, async (c) => {
     const device = requireTerminal(c);
     const q = c.req.valid("query");
+    if (q.dataset === "entitlements") {
+      // Not a feed: one row, the current signed token, whatever the cursor. No token configured = no row (the device
+      // then refuses to open a shift, which is the safe side).
+      const t = await entitlements?.issue(device.tenantId);
+      const changes =
+        t === undefined
+          ? []
+          : [
+              {
+                entity: "token",
+                entityId: device.tenantId,
+                op: "upsert" as const,
+                version: t.version,
+                payload: { token: t.token, keys: entitlements?.publicKeys },
+                changedAt: new Date().toISOString(),
+              },
+            ];
+      return c.json({ dataset: q.dataset, changes, nextCursor: null, hasMore: false }, 200);
+    }
     if (q.cursor !== undefined && decodeCursor(q.cursor) === undefined) {
       throw new DomainError("VALIDATION_FAILED", "Unknown cursor.", {
         fieldErrors: [
@@ -216,6 +243,20 @@ export function mountRoutes(
   app.openapi(bootstrapRoute, async (c) => {
     const device = requireTerminal(c);
     const { dataset } = c.req.valid("query");
+    if (dataset === "entitlements") {
+      return c.json(
+        {
+          dataset,
+          cursor: null,
+          url: null,
+          expiresInSeconds: 0,
+          entityCount: 0,
+          bytes: 0,
+          builtAt: new Date().toISOString(),
+        },
+        200,
+      );
+    }
     const result = await withTenantTx(
       deps.pool,
       { tenantId: device.tenantId, requestId: c.get("requestId") },

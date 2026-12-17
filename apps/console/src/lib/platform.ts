@@ -1,9 +1,12 @@
-/** Platform console navigation. Later platform screens add entries here (href under /platform/). None exist yet. */
+/** Platform console navigation. Later platform screens add entries here (href under /platform/). */
 export interface PlatformNavItem {
   readonly href: `/platform/${string}`;
   readonly label: string;
 }
-export const PLATFORM_NAV: readonly PlatformNavItem[] = [];
+export const PLATFORM_NAV: readonly PlatformNavItem[] = [
+  { href: "/platform/plans", label: "Plans" },
+  { href: "/platform/tenants", label: "Tenants" },
+];
 
 /**
  * Decides what the platform layout does with the API's answer to GET /v1/platform/session.

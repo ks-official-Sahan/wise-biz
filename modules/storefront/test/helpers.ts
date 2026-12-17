@@ -78,6 +78,8 @@ export function appFor(
     role?: string;
     ports?: StorefrontPorts;
     clock?: { now(): number };
+    /** Plan gate: which feature keys the tenant's plan includes (default: all). */
+    plan?: (key: string) => boolean;
   } = {},
 ): OpenAPIHono<AppEnv> {
   const mod = createStorefrontModule(opts.ports ?? emptyPorts, {
@@ -114,7 +116,13 @@ export function appFor(
     const p = toProblem(err, "r");
     return c.json(p, p.status as 404);
   });
-  mod.routes(app, { pool, clock: opts.clock ?? clock, ids });
+  const plan = opts.plan ?? (() => true);
+  mod.routes(app, {
+    pool,
+    clock: opts.clock ?? clock,
+    ids,
+    entitlements: { isEnabled: (_t, key) => Promise.resolve(plan(key)) },
+  });
   return app;
 }
 

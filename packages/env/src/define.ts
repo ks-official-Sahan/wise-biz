@@ -64,6 +64,9 @@ export function defineEnv<S extends z.ZodRawShape>(
 /** Values shipped in .env.example; production must never run with them. */
 const DEV_PLACEHOLDER = /change-me|^dev-only|^wb-dev-/i;
 
+/** The entitlement signing key published in .env.example: anyone can forge tokens with it. */
+const DEV_ENTITLEMENT_KEY = "duvo4OFOcRU77OW5JlFJiTMmgfEiVpeTbTQn7z1ypzY";
+
 /** Dev-default role passwords from the local docker setup (password == role name). */
 const DEV_DB_PASSWORDS: Readonly<Record<string, string>> = {
   DATABASE_URL: "wb_app",
@@ -113,6 +116,12 @@ export function assertProductionEnv(source: EnvSource = process.env): void {
     if (hasDevDbPassword(key, value)) {
       problems.set(key, "dev database password is not allowed in production");
     }
+  }
+  if (env.ENTITLEMENT_SIGNING_KEY === DEV_ENTITLEMENT_KEY) {
+    problems.set(
+      "ENTITLEMENT_SIGNING_KEY",
+      "dev key from .env.example is not allowed in production",
+    );
   }
   if (env.PAYMENTS_SIMULATOR_SECRET !== undefined) {
     // ADR 0032: the sandbox gateway approves any payment on request; it must never run against real money.
