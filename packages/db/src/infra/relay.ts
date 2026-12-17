@@ -239,9 +239,10 @@ export async function recordDeadLetter(
      values ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9, $10, $11::jsonb, $12)
      on conflict (consumer, tenant_id, event_id) do update
        set attempts = excluded.attempts, error = excluded.error, failed_at = now(),
-           -- a fresh failure reopens the row and drops any pending replay request or earlier resolution
+           -- a fresh failure reopens the row (never a discarded one) and drops any pending replay request or earlier resolution
            status = 'open', resolved_by = null, resolved_at = null, discard_reason = null,
            replay_requested_at = null, replay_requested_by = null, replay_reason = null
+       where infra.dead_letters.status <> 'discarded'
      returning (xmax = 0) as inserted`,
     [
       p.tenantId,

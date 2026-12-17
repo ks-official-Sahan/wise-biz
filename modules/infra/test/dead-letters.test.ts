@@ -289,6 +289,56 @@ describe("replay and discard", () => {
     expect(named).toHaveBeenCalledTimes(1);
   });
 
+  it("a successful replay writes its audit row in the same tx, without payload", async () => {
+    const t = uuidv7();
+    const consumers = [
+      defineConsumer({
+        name: "aud",
+        events: ["test.thing.happened@v1"],
+        maxAttempts: 1,
+        handle: () => Promise.resolve(),
+      }),
+    ];
+    const dl = await park(t, "aud");
+    await call(staff, "POST", "/replay", { reason: "retry", ids: [{ tenantId: t, id: dl.id }] });
+    await runDeadLetterReplays({ pool: worker, consumers, logger });
+    const log = (await audits(t)).find((a) => a.action === "infra.dead_letter.replayed");
+    expect(log).toBeDefined();
+    expect(JSON.stringify(log)).not.toContain("card-4242");
+    expect((await row(t, dl.id))?.status).toBe("replayed");
+  });
+
+  it("a row discarded after the replay select is skipped: no handler, no dead letter, no processed row", async () => {
+    const t = uuidv7();
+    const handle = vi.fn();
+    const consumers = [
+      defineConsumer({ name: "race", events: ["test.thing.happened@v1"], maxAttempts: 3, handle }),
+    ];
+    const dl = await park(t, "race");
+    await call(staff, "POST", "/replay", { reason: "retry", ids: [{ tenantId: t, id: dl.id }] });
+    const racing = Object.assign(Object.create(worker) as pg.Pool, {
+      query: async (...args: unknown[]) => {
+        const res = await (worker.query as (...a: unknown[]) => Promise<unknown>)(...args);
+        if (String(args[0]).includes("order by replay_requested_at"))
+          await admin.query(
+            "update infra.dead_letters set status='discarded', discard_reason='no', resolved_at=now() where id=$1",
+            [dl.id],
+          );
+        return res;
+      },
+    });
+    await runDeadLetterReplays({
+      pool: racing,
+      consumers,
+      logger,
+      backoff: { sleep: () => Promise.resolve() },
+    });
+    expect(handle).not.toHaveBeenCalled();
+    expect(await row(t, dl.id)).toMatchObject({ status: "discarded", error: "boom" });
+    const p = await admin.query("select 1 from infra.processed_events where tenant_id = $1", [t]);
+    expect(p.rowCount).toBe(0);
+  });
+
   it("a replay that fails again stays open with the new error and no pending request", async () => {
     const t = uuidv7();
     const consumers = [

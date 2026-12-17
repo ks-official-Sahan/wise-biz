@@ -182,6 +182,28 @@ describe("consumer tables", () => {
       ).toBe(true);
   });
 
+  it("a fresh failure never reopens a discarded dead letter", async () => {
+    const p = {
+      tenantId: A,
+      consumer: "cd",
+      eventId: uuid7(),
+      error: "e1",
+      attempts: 3,
+      payload: { z: 1 },
+    };
+    expect(await recordDeadLetter(worker, p)).toBe(true);
+    await worker.query(
+      "update infra.dead_letters set status = 'discarded', discard_reason = 'no', resolved_at = now() where event_id = $1 and consumer = 'cd'",
+      [p.eventId],
+    );
+    expect(await recordDeadLetter(worker, { ...p, attempts: 5, error: "e2" })).toBe(false);
+    const r = await sql<{ status: string; error: string; attempts: number }>(
+      "select status, error, attempts from infra.dead_letters where event_id = $1 and consumer = 'cd'",
+      [p.eventId],
+    );
+    expect(r).toEqual([{ status: "discarded", error: "e1", attempts: 3 }]);
+  });
+
   it("recordDeadLetter strips NUL/control chars, first line, 1000 chars; re-park updates", async () => {
     const p = {
       tenantId: A,

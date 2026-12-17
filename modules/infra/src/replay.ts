@@ -1,3 +1,4 @@
+import { appendAudit } from "@wise-biz/db";
 import { createInTx, deliverInTx } from "@wise-biz/events";
 
 import type { ConsumerDefinition, DeliverDeps, EventMessage } from "@wise-biz/events";
@@ -71,19 +72,58 @@ export async function runDeadLetterReplays(deps: ReplayDeps): Promise<number> {
       headers: r.headers ?? {},
       createdAt: r.event_created_at,
     };
-    await deliverInTx(deps, inTx, deps.timeoutMs ?? 30_000, consumer, event);
-    // Outcome by the dedupe table, not by deliverInTx's "ok" (that is also "ok" when it re-parked).
-    // Index: processed_events_pkey (consumer, tenant_id, event_id).
-    const res = await pool.query(
-      `update infra.dead_letters d
-          set status = 'replayed', resolved_by = d.replay_requested_by, resolved_at = now(), replay_requested_at = null
-        where d.tenant_id = $1 and d.consumer = $2 and d.event_id = $3 and d.status = 'open'
-          and exists (select 1 from infra.processed_events p
-                       where p.consumer = d.consumer and p.tenant_id = d.tenant_id and p.event_id = d.event_id)`,
-      [r.tenant_id, r.consumer, r.event_id],
-    );
-    if (res.rowCount === 0) await clearRequest(pool, r);
-    else done++;
+    // The wrapped handler runs in deliverInTx's attempt tx: lock the row, re-check it is still open, run the real
+    // handler, flip to 'replayed' and audit, all in that one tx. A row discarded after the select above is skipped
+    // (no handler, no retry, no dead letter): the processed row inserted for this attempt is removed again.
+    const outcome = { replayed: false };
+    const guarded: ConsumerDefinition = {
+      ...consumer,
+      handle: async (ev, ctx) => {
+        const { client } = ctx;
+        // Index: dead_letters_consumer_event_key (consumer, tenant_id, event_id).
+        const cur = await client.query<{
+          id: string;
+          replay_requested_by: string | null;
+          replay_reason: string | null;
+        }>(
+          `select id, replay_requested_by, replay_reason from infra.dead_letters
+            where tenant_id = $1 and consumer = $2 and event_id = $3 and status = 'open' and replay_requested_at is not null
+              for update`,
+          [ev.tenantId, consumer.name, ev.id],
+        );
+        const dl = cur.rows[0];
+        if (dl === undefined) {
+          await client.query(
+            "delete from infra.processed_events where tenant_id = $1 and consumer = $2 and event_id = $3",
+            [ev.tenantId, consumer.name, ev.id],
+          );
+          return;
+        }
+        await consumer.handle(ev, ctx);
+        await client.query(
+          `update infra.dead_letters
+              set status = 'replayed', resolved_by = replay_requested_by, resolved_at = now(), replay_requested_at = null
+            where tenant_id = $1 and id = $2`,
+          [ev.tenantId, dl.id],
+        );
+        await appendAudit(client, [
+          {
+            actorType: "system",
+            actorId: "worker:dead-letter-replay",
+            action: "infra.dead_letter.replayed",
+            entity: "dead_letter",
+            entityId: dl.id,
+            after: { consumer: consumer.name, eventId: ev.id, requestedBy: dl.replay_requested_by },
+            ...(dl.replay_reason === null ? {} : { reason: dl.replay_reason }),
+            requestId: ev.id,
+          },
+        ]);
+        outcome.replayed = true;
+      },
+    };
+    await deliverInTx(deps, inTx, deps.timeoutMs ?? 30_000, guarded, event);
+    if (outcome.replayed) done++;
+    else await clearRequest(pool, r);
   }
   return done;
 }
