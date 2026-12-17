@@ -49,9 +49,17 @@ beforeAll(async () => {
   db = await testDatabase();
   await migrate(
     db.url("migrator"),
-    ["infra", "audit", "tenancy", "devices", "pricing", "inventory", "sales", "sync"].map(
-      (module) => ({ module, dir: join(modulesDir, module, "migrations") }),
-    ),
+    [
+      "infra",
+      "audit",
+      "tenancy",
+      "devices",
+      "pricing",
+      "inventory",
+      "sales",
+      "sync",
+      "billing",
+    ].map((module) => ({ module, dir: join(modulesDir, module, "migrations") })),
   );
   pool = createPool(db.url("app"), { max: CONCURRENCY + 4 });
   instrumentPool(pool);

@@ -264,6 +264,7 @@ export function mountPlatformRoutes(
   app.post(`${BASE}/grants`, async (c) => {
     const res = await runCommand(c, deps, {
       bootstrapTenantId: (i) => i.tenantId,
+      allowSuspended: true,
       input: CreateGrantBody,
       handler: async (tx, b, ctx) => {
         if (!FEATURES.has(b.key)) throw new DomainError("VALIDATION_FAILED", "unknown feature key");
@@ -321,6 +322,7 @@ export function mountPlatformRoutes(
   app.post(`${BASE}/grants/end`, async (c) => {
     const res = await runCommand(c, deps, {
       bootstrapTenantId: (i) => i.tenantId,
+      allowSuspended: true,
       input: EndGrantBody,
       handler: async (tx, b, ctx) => {
         await subscriptionOf(tx, b.tenantId);
@@ -357,6 +359,7 @@ export function mountPlatformRoutes(
   app.post(`${BASE}/trial/extend`, async (c) => {
     const res = await runCommand(c, deps, {
       bootstrapTenantId: (i) => i.tenantId,
+      allowSuspended: true,
       input: ExtendTrialBody,
       handler: async (tx, b, ctx) => {
         await subscriptionOf(tx, b.tenantId);

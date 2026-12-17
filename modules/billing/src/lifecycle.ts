@@ -65,7 +65,7 @@ const plus = (d: Date, days: number): Date => new Date(d.getTime() + days * DAY)
  * The one lifecycle rule, pure. trial end without a plan -> grace; unpaid invoice past its due date -> past due;
  * past due for `pastDueDays` -> grace; grace for `graceDays` -> suspended. One step per call: a tenant the job missed
  * for a long time catches up one step per run. Grace also asks for one notice `suspensionNoticeDays` before the end.
- * `due_subscriptions` (0004) repeats the same conditions in SQL as the scan filter.
+ * `due_subscriptions` (0005) repeats the same conditions in SQL as the scan filter.
  */
 export function nextStep(s: SubscriptionFacts, cfg: LifecycleSettings, now: Date): Step | null {
   switch (s.status) {

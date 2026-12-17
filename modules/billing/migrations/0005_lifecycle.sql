@@ -1,4 +1,4 @@
--- billing 0004: subscription lifecycle job (P2-09 #30).
+-- billing 0005: subscription lifecycle job (P2-09 #30).
 --   * settings: platform timings (tenant_id NULL, read-only for tenants, same shape as plans). Not constants.
 --   * subscriptions.payment_due_at: the due date of the oldest unpaid platform invoice (invoicing, #31, sets it to
 --     issue + invoice_due_days and clears it on payment). status_since: when the status last changed by the job.

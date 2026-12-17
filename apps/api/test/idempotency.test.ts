@@ -19,6 +19,7 @@ import type { AppEnv } from "@wise-biz/module-kit";
 import type { TestDatabase } from "@wise-biz/testing/containers";
 import type pg from "pg";
 
+const modulesDir = join(import.meta.dirname, "..", "..", "..", "modules");
 const ITEMS = "/v1/template/items";
 const infraDir = join(import.meta.dirname, "..", "..", "..", "modules", "infra", "migrations");
 const auditDir = join(import.meta.dirname, "..", "..", "..", "modules", "audit", "migrations");
@@ -38,6 +39,9 @@ beforeAll(async () => {
   await migrate(db.url("migrator"), [
     { module: "infra", dir: infraDir },
     { module: "audit", dir: auditDir },
+    { module: "identity", dir: join(modulesDir, "identity", "migrations") },
+    { module: "tenancy", dir: join(modulesDir, "tenancy", "migrations") },
+    { module: "billing", dir: join(modulesDir, "billing", "migrations") },
     { module: "_template", dir: templateModule.migrationsDir },
   ]);
   pool = createPool(db.url("app"), { max: 20 });
