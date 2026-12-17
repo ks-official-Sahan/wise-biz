@@ -10,6 +10,7 @@ export {
 } from "./authz.ts";
 export type { AuthorizeResource } from "./authz.ts";
 export { requireEntitlement } from "./entitlement.ts";
+export { openEntitlements } from "./testing.ts";
 export { requireWithinLimit } from "./limit.ts";
 export { defineModule } from "./define-module.ts";
 export { parseIfMatch, stale } from "./if-match.ts";

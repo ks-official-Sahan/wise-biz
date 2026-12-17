@@ -6,7 +6,7 @@ import { createPool, migrate, withTenantTx } from "@wise-biz/db";
 import { DomainError, toProblem } from "@wise-biz/errors";
 import { signRequest } from "@wise-biz/http-signatures";
 import { uuidv7 } from "@wise-biz/ids";
-import { policyMiddleware, requireTerminal } from "@wise-biz/module-kit";
+import { policyMiddleware, requireTerminal, openEntitlements } from "@wise-biz/module-kit";
 import { createCatalog, matrixFromRows } from "@wise-biz/policy";
 import { testDatabase } from "@wise-biz/testing/containers";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -106,7 +106,11 @@ beforeAll(async () => {
     pool,
     clock,
     ids,
-    entitlements: { isEnabled: () => Promise.resolve(true), limit: () => Promise.resolve(null) },
+    entitlements: {
+      ...openEntitlements,
+      isEnabled: () => Promise.resolve(true),
+      limit: () => Promise.resolve(null),
+    },
   });
   // A selling route, as sales/sync will mount it.
   app.post("/v1/test/sell", (c) => c.json(requireTerminal(c), 200));

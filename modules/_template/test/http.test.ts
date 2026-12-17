@@ -1,7 +1,7 @@
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { DomainError, toProblem } from "@wise-biz/errors";
 import { uuidv7 } from "@wise-biz/ids";
-import { policyMiddleware } from "@wise-biz/module-kit";
+import { openEntitlements, policyMiddleware } from "@wise-biz/module-kit";
 import { createCatalog, matrixFromRows } from "@wise-biz/policy";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -51,7 +51,7 @@ beforeAll(async () => {
       const p = toProblem(err, "r");
       return c.json(p, p.status as 404);
     });
-    templateModule.routes(app, { pool, clock, ids });
+    templateModule.routes(app, { pool, clock, ids, entitlements: openEntitlements });
     return app;
   };
 });

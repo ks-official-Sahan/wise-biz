@@ -2,6 +2,7 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 import { withTenantTx } from "@wise-biz/db";
 import { DomainError, toProblem } from "@wise-biz/errors";
 import { uuidv7 } from "@wise-biz/ids";
+import { openEntitlements } from "@wise-biz/module-kit";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import {
@@ -265,7 +266,12 @@ function terminalApp(tenantId: string, branchId: string) {
     c.set("device", { deviceId: TERMINAL, tenantId, branchId, status: "active" });
     await next();
   });
-  orders.routes(app, { pool: h.pool, clock: { now: () => Date.now() }, ids: { uuidv7 } });
+  orders.routes(app, {
+    pool: h.pool,
+    clock: { now: () => Date.now() },
+    ids: { uuidv7 },
+    entitlements: openEntitlements,
+  });
   app.onError((err, c) => {
     const problem = toProblem(err, "req-12345678");
     return c.json(problem, problem.status as 404);

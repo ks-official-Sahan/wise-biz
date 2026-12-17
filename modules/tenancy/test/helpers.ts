@@ -4,7 +4,7 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 import { createPool, instrumentPool, migrate, withTenantTx } from "@wise-biz/db";
 import { DomainError, toProblem } from "@wise-biz/errors";
 import { uuidv7 } from "@wise-biz/ids";
-import { setPolicy } from "@wise-biz/module-kit";
+import { setPolicy, openEntitlements } from "@wise-biz/module-kit";
 import { createCatalog, matrixFromRows } from "@wise-biz/policy";
 import { testDatabase } from "@wise-biz/testing/containers";
 import { vi } from "vitest";
@@ -168,6 +168,7 @@ export function appFor(
     ids,
     catalog: appCatalog,
     entitlements: {
+      ...openEntitlements,
       isEnabled: () => Promise.resolve(true),
       limit: (_t, key) => Promise.resolve(limit(key)),
     },

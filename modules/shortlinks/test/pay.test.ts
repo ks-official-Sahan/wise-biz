@@ -2,6 +2,7 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 import { withTenantTx } from "@wise-biz/db";
 import { DomainError } from "@wise-biz/errors";
 import { uuidv7 } from "@wise-biz/ids";
+import { openEntitlements } from "@wise-biz/module-kit";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { createPayLinkIssuer, createShortlinks, shortlinksModule } from "../src/index.ts";
@@ -57,7 +58,7 @@ function mount(
     c.set("logger", { error: () => undefined } as never);
     await next();
   });
-  module.routes(app, { pool: fx.pool, clock, ids });
+  module.routes(app, { pool: fx.pool, clock, ids, entitlements: openEntitlements });
   return app;
 }
 

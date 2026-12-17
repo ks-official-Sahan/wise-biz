@@ -12,7 +12,7 @@ import {
   releaseReservations,
   reserve,
 } from "@wise-biz/module-inventory";
-import { policyMiddleware } from "@wise-biz/module-kit";
+import { openEntitlements, policyMiddleware } from "@wise-biz/module-kit";
 import { createCatalog, matrixFromRows } from "@wise-biz/policy";
 import { testDatabase } from "@wise-biz/testing/containers";
 
@@ -186,7 +186,12 @@ export function appFor(h: Harness, tenant: string, role: string) {
     await next();
   });
   app.use("*", policyMiddleware(matrix));
-  orders.routes(app, { pool: h.pool, clock: { now: () => Date.now() }, ids: { uuidv7 } });
+  orders.routes(app, {
+    pool: h.pool,
+    clock: { now: () => Date.now() },
+    ids: { uuidv7 },
+    entitlements: openEntitlements,
+  });
   app.onError((err, c) => {
     const problem = toProblem(err, "req-12345678");
     return c.json(problem, problem.status as 404);

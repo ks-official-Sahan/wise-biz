@@ -60,11 +60,11 @@ export interface EntitlementPort {
   checkQuota?(tenantId: string, key: string): Promise<void>;
   /**
    * Cap for a limit key (`terminals.max`): a count, or null = unlimited. A key the plan lacks or has switched off is 0
-   * (fail closed). Optional only so older test doubles compile; `requireWithinLimit` fails closed without it.
+   * (fail closed).
    */
-  limit?(tenantId: string, key: string): Promise<number | null>;
+  limit(tenantId: string, key: string): Promise<number | null>;
   /** True when the subscription is suspended or canceled: user commands other than billing are refused (402). */
-  suspended?(tenantId: string): Promise<boolean>;
+  suspended(tenantId: string): Promise<boolean>;
 }
 
 export interface ModuleDeps {

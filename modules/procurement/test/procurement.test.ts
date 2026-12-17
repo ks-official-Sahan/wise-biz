@@ -12,7 +12,7 @@ import {
   recordMovements,
   selectBatchesFefo,
 } from "@wise-biz/module-inventory";
-import { policyMiddleware } from "@wise-biz/module-kit";
+import { openEntitlements, policyMiddleware } from "@wise-biz/module-kit";
 import { createCatalog, matrixFromRows } from "@wise-biz/policy";
 import { testDatabase } from "@wise-biz/testing/containers";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -116,7 +116,12 @@ function appFor(t: string, r: string) {
     await next();
   });
   app.use("*", policyMiddleware(matrix));
-  procurement.routes(app, { pool, clock: { now: () => Date.now() }, ids: { uuidv7 } });
+  procurement.routes(app, {
+    pool,
+    clock: { now: () => Date.now() },
+    ids: { uuidv7 },
+    entitlements: openEntitlements,
+  });
   app.onError((err, c) => {
     const problem = toProblem(err, "req-12345678");
     return c.json(problem, problem.status as 404);

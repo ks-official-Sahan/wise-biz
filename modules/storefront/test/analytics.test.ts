@@ -1,7 +1,7 @@
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { DomainError, toProblem } from "@wise-biz/errors";
 import { uuidv7 } from "@wise-biz/ids";
-import { policyMiddleware } from "@wise-biz/module-kit";
+import { policyMiddleware, openEntitlements } from "@wise-biz/module-kit";
 import { createCatalog, matrixFromRows } from "@wise-biz/policy";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
@@ -89,7 +89,12 @@ function analyticsApp(
   const plan = opts.plan ?? (() => true);
   mountAnalyticsRoutes(
     app,
-    { pool, clock, ids, entitlements: { isEnabled: (_t, key) => Promise.resolve(plan(key)) } },
+    {
+      pool,
+      clock,
+      ids,
+      entitlements: { ...openEntitlements, isEnabled: (_t, key) => Promise.resolve(plan(key)) },
+    },
     opts.ports ?? emptyPorts,
     {
       baseDomain: BASE,
