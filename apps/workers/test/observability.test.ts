@@ -1,11 +1,10 @@
 import { context, trace } from "@opentelemetry/api";
 import { node, tracing } from "@opentelemetry/sdk-node";
-import { oldestUnpublishedAgeMs } from "@wise-biz/db";
+import { DEAD_LETTERS_OPEN_SQL, oldestUnpublishedAgeMs } from "@wise-biz/db";
 import { createPgBus, defineConsumer } from "@wise-biz/events";
 import { uuidv7 } from "@wise-biz/ids";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { DEAD_LETTERS_OPEN_SQL } from "../src/metrics.ts";
 import { createRelay } from "../src/relay.ts";
 
 import { seedOutbox, setupDb, silentLogger, until } from "./helpers.ts";

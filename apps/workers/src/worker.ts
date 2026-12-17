@@ -2,6 +2,7 @@ import {
   auditPartitionHorizon,
   createPool,
   instrumentPool,
+  openDeadLettersByConsumer,
   oldestUnpublishedAgeMs,
   pruneIdempotencyKeys,
 } from "@wise-biz/db";
@@ -60,7 +61,7 @@ import { createMemoryStore, guardFromEnv, storeFromEnv } from "@wise-biz/storage
 import { BUS_ENV, createBus, startBusInBackground } from "./bus.ts";
 import { createConsumers } from "./consumers.ts";
 import { createLogger } from "./logger.ts";
-import { DEAD_LETTERS_OPEN_SQL, OLDEST_UNCHAINED_SQL, createMetrics } from "./metrics.ts";
+import { OLDEST_UNCHAINED_SQL, createMetrics } from "./metrics.ts";
 import { createRealtimePublisher } from "./realtime.ts";
 import { createRelay } from "./relay.ts";
 import { settleSteps } from "./shutdown.ts";
@@ -191,10 +192,7 @@ export function startWorker(
     },
     partitionHorizonMonths: () => auditPartitionHorizon(chainerPool),
     relayLagMs: () => oldestUnpublishedAgeMs(pool),
-    deadLettersOpen: async () => {
-      const r = await pool.query<{ consumer: string; count: number }>(DEAD_LETTERS_OPEN_SQL);
-      return r.rows;
-    },
+    deadLettersOpen: () => openDeadLettersByConsumer(pool),
   });
   const onMetric = onMetricOverride ?? metrics.onMetric;
   const onAuditMetric = onAuditMetricOverride ?? metrics.onAuditMetric;

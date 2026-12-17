@@ -17,10 +17,14 @@ export {
   pruneOutbox,
   pruneProcessedEvents,
   quarantineExhausted,
-  recordDeadLetter,
-  recordProcessed,
   releaseClaims,
 } from "./infra/relay.ts";
+export {
+  DEAD_LETTERS_OPEN_SQL,
+  openDeadLettersByConsumer,
+  recordDeadLetter,
+  recordProcessed,
+} from "./infra/dead-letters.ts";
 export type { OutboxKey, OutboxRow } from "./infra/relay.ts";
 export { appendAudit } from "./audit/append.ts";
 export type { AuditActorType, AuditEntry } from "./audit/append.ts";

@@ -68,10 +68,6 @@ export type MetricsOptions = Readonly<{
 export const OLDEST_UNCHAINED_SQL =
   "select extract(epoch from now() - min(at)) * 1000 as age_ms from audit.audit_log where hash is null";
 
-/** SQL for `deadLettersOpen`. Index: dead_letters_status_idx (status leads). */
-export const DEAD_LETTERS_OPEN_SQL =
-  "select consumer, count(*)::int as count from infra.dead_letters where status = 'open' group by consumer";
-
 type Series = Readonly<{ name: string; labels: Readonly<Record<string, string>>; value: number }>;
 
 /** Only allow-listed label keys, so cardinality stays bounded by consumer and job names. */
@@ -150,14 +146,20 @@ export function createMetrics(opts: MetricsOptions): WorkerMetrics {
     }
   };
 
-  const probe = async (): Promise<void> => {
+  const attempt = async (what: string, fn: () => Promise<void>): Promise<void> => {
     try {
+      await fn();
+    } catch (e) {
+      logger.warn({ err: e }, `metrics: ${what} probe failed`);
+    }
+  };
+
+  const probe = async (): Promise<void> => {
+    await attempt("oldest-unchained", async () => {
       const age = await opts.oldestUnchainedAgeMs();
       setGauge("audit_oldest_unchained_age_ms", Math.max(0, Math.round(age ?? 0)));
-    } catch (e) {
-      logger.warn({ err: e }, "metrics: oldest-unchained probe failed");
-    }
-    try {
+    });
+    await attempt("partition horizon", async () => {
       const months = await opts.partitionHorizonMonths();
       setGauge("audit_partition_horizon_months", months);
       if (months < MIN_PARTITION_HORIZON_MONTHS) {
@@ -166,22 +168,16 @@ export function createMetrics(opts: MetricsOptions): WorkerMetrics {
           "AUDIT PARTITION HORIZON below 2 months: partition job is not keeping up",
         );
       }
-    } catch (e) {
-      logger.warn({ err: e }, "metrics: partition horizon probe failed");
-    }
-    try {
+    });
+    await attempt("relay lag", async () => {
       setGauge("relay_lag_ms", Math.max(0, Math.round((await opts.relayLagMs()) ?? 0)));
-    } catch (e) {
-      logger.warn({ err: e }, "metrics: relay lag probe failed");
-    }
-    try {
+    });
+    await attempt("dead-letter", async () => {
       const rows = await opts.deadLettersOpen();
       // Reset the family first so a consumer whose open count fell to zero stops reporting a stale value.
       for (const k of [...gauges.keys()]) if (k.startsWith("dead_letters_open")) gauges.delete(k);
       for (const r of rows) setGauge("dead_letters_open", r.count, { consumer: r.consumer });
-    } catch (e) {
-      logger.warn({ err: e }, "metrics: dead-letter probe failed");
-    }
+    });
   };
 
   return {
