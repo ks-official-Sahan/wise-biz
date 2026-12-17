@@ -6,6 +6,7 @@ import {
   BILLING_TOPIC,
   ExtendTrialBody,
   MAX_TRIAL_DAYS,
+  ScheduleDowngradeBody,
 } from "@wise-biz/contracts";
 import { appendAudit, appendOutbox, withTenantTx } from "@wise-biz/db";
 import { withPlatformTx } from "@wise-biz/db/platform";
@@ -402,6 +403,52 @@ export function mountPlatformRoutes(
             },
           ],
           events: [changed(ctx, b.tenantId, row.version)],
+        };
+      },
+    });
+    return afterCommit(c, res);
+  });
+
+  // Schedules a plan change at the end of the current period; the worker applies it (downgrade.ts). The effective time is
+  // copied now so a later period roll cannot move it. A tenant with no period end (a trial) has nothing to wait for: CONFLICT.
+  app.post(`${BASE}/downgrade`, async (c) => {
+    const res = await runCommand(c, deps, {
+      bootstrapTenantId: (i) => i.tenantId,
+      input: ScheduleDowngradeBody,
+      handler: async (tx, b) => {
+        // Index: plans_code_uq / subscriptions_tenant_uq.
+        const plan = await tx.query<{ id: string }>(
+          "select id from billing.plans where code = $1 and tenant_id is null",
+          [b.planCode],
+        );
+        const planId = plan.rows[0]?.id;
+        if (planId === undefined) throw new DomainError("VALIDATION_FAILED", "unknown plan code");
+        const r = await tx.query<{ effective: Date | null; plan_id: string }>(
+          `update billing.subscriptions
+              set pending_plan_id = $2, pending_effective_at = current_period_end, updated_at = now()
+            where tenant_id = $1 and current_period_end is not null and plan_id <> $2
+            returning pending_effective_at as effective, plan_id`,
+          [b.tenantId, planId],
+        );
+        const row = r.rows[0];
+        if (row?.effective == null) {
+          await subscriptionOf(tx, b.tenantId);
+          throw new DomainError("CONFLICT", "No billing period to end, or already on that plan");
+        }
+        return {
+          status: 200,
+          body: { planCode: b.planCode, effectiveAt: row.effective.toISOString() },
+          audit: [
+            {
+              action: "billing.downgrade.scheduled",
+              entity: "billing.subscription",
+              entityId: b.tenantId,
+              before: { planId: row.plan_id },
+              after: { pendingPlanCode: b.planCode, effectiveAt: row.effective },
+              reason: b.reason,
+            },
+          ],
+          noEvents: true,
         };
       },
     });

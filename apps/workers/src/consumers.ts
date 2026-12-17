@@ -2,6 +2,7 @@ import { uuidv7 } from "@wise-biz/ids";
 import { createBillingUsageConsumer } from "@wise-biz/module-billing";
 import { createImportConsumer } from "@wise-biz/module-catalog";
 import { createCustomerStatsConsumer } from "@wise-biz/module-customers";
+import { createDowngradeConsumer as createDeviceDowngradeConsumer } from "@wise-biz/module-devices";
 import { createInventoryFactsConsumer, createLowStockConsumer } from "@wise-biz/module-inventory";
 import { createLoyaltyConsumer } from "@wise-biz/module-loyalty";
 import { createNotificationsConsumer } from "@wise-biz/module-notifications";
@@ -11,7 +12,11 @@ import { createSearchProjectionConsumer } from "@wise-biz/module-search";
 import { createReceiptLinkConsumer } from "@wise-biz/module-shortlinks";
 import { createStorefrontPurgeConsumer, noopPurger } from "@wise-biz/module-storefront";
 import { createSyncChangesConsumer } from "@wise-biz/module-sync";
-import { createInviteEmailConsumer, permissionHolders } from "@wise-biz/module-tenancy";
+import {
+  createDowngradeConsumer as createTenancyDowngradeConsumer,
+  createInviteEmailConsumer,
+  permissionHolders,
+} from "@wise-biz/module-tenancy";
 
 import type { ConsumerDefinition } from "@wise-biz/events";
 import type { ImportJobDeps } from "@wise-biz/module-catalog";
@@ -51,6 +56,8 @@ export function createConsumers(deps: ConsumerDeps): readonly ConsumerDefinition
     createSyncChangesConsumer(deps.notify),
     createReceiptLinkConsumer(),
     createBillingUsageConsumer(),
+    createTenancyDowngradeConsumer({ ids: { uuidv7 }, now: () => new Date() }),
+    createDeviceDowngradeConsumer({ ids: { uuidv7 }, now: () => new Date() }),
     createReportingConsumer({
       zoneOf: async (client, tenantId, branchId) => {
         const r = await client.query<{ timezone: string }>(

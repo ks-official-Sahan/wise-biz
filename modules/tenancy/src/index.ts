@@ -28,6 +28,7 @@ export {
   INVITE_EMAIL_CONSUMER,
   inviteAcceptLink,
 } from "./consumers/invite-email.ts";
+export { createDowngradeConsumer } from "./consumers/downgrade.ts";
 export type { InviteEmailConsumer, InviteEmailDeps } from "./consumers/invite-email.ts";
 export { letterhead } from "./letterhead.ts";
 export type { Letterhead } from "./letterhead.ts";

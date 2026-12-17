@@ -1,8 +1,9 @@
 import { join } from "node:path";
 
 import { OpenAPIHono } from "@hono/zod-openapi";
+import { SubscriptionDowngradedV1 } from "@wise-biz/contracts";
 import { generateKeyPair } from "@wise-biz/crypto";
-import { createPool, migrate } from "@wise-biz/db";
+import { createPool, migrate, withTenantTx } from "@wise-biz/db";
 import { DomainError, toProblem } from "@wise-biz/errors";
 import { uuidv7 } from "@wise-biz/ids";
 import { policyMiddleware } from "@wise-biz/module-kit";
@@ -10,7 +11,7 @@ import { createCatalog, matrixFromRows } from "@wise-biz/policy";
 import { testDatabase } from "@wise-biz/testing/containers";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { createDevicesModule } from "../src/index.ts";
+import { createDevicesModule, createDowngradeConsumer } from "../src/index.ts";
 
 import type { AppEnv } from "@wise-biz/module-kit";
 import type pg from "pg";
@@ -34,6 +35,7 @@ const matrix = matrixFromRows(createCatalog(devicesModule.permissions), [
 
 let admin: pg.Pool;
 let pool: pg.Pool;
+let worker: pg.Pool;
 let drop: () => Promise<void>;
 let app: OpenAPIHono<AppEnv>;
 
@@ -46,9 +48,11 @@ beforeAll(async () => {
   ]);
   admin = createPool(db.url("admin"));
   pool = createPool(db.url("app"));
+  worker = createPool(db.url("worker"));
   drop = async () => {
     await admin.end();
     await pool.end();
+    await worker.end();
     await db.drop();
   };
   app = new OpenAPIHono<AppEnv>({
@@ -152,5 +156,72 @@ describe("terminals.max", () => {
     const ids = await Promise.all(Array.from({ length: 4 }, () => device("pending")));
     const res = await Promise.all(ids.map((id) => setStatus(id, "active")));
     expect(res.every((r) => r.status === 200)).toBe(true);
+  });
+});
+
+describe("downgrade", () => {
+  it("suspends terminals beyond the new cap (oldest stay), deletes none, and the owner picks within it", async () => {
+    await reset();
+    max = 4;
+    const ids = [
+      await device("active"),
+      await device("active"),
+      await device("active"),
+      await device("active"),
+    ];
+    const payload = SubscriptionDowngradedV1.parse({
+      id: uuidv7(),
+      type: SubscriptionDowngradedV1.type,
+      version: 1,
+      source: "workers/billing",
+      tenantId: T,
+      subject: T,
+      time: new Date().toISOString(),
+      correlationId: "t",
+      actor: { type: "system", id: "billing-downgrade" },
+      data: {
+        tenantId: T,
+        planCode: "starter",
+        limits: { branches: null, terminals: 2, users: null },
+      },
+    });
+    const consumer = createDowngradeConsumer({ ids: { uuidv7 }, now: () => new Date() });
+    for (let i = 0; i < 2; i += 1)
+      // redelivery changes nothing
+      await withTenantTx(worker, { tenantId: T, requestId: "t" }, (tx) =>
+        consumer.handle({ payload }, { client: tx as unknown as pg.PoolClient }),
+      );
+    expect(await count("active")).toBe(2);
+    expect(await count("suspended")).toBe(2);
+    expect(await count("active")).toBe(2);
+    expect(
+      Number(
+        (
+          await admin.query<{ n: string }>(
+            "select count(*) n from devices.devices where tenant_id = $1",
+            [T],
+          )
+        ).rows[0]?.n,
+      ),
+    ).toBe(4);
+
+    max = 2;
+    const rows = (
+      await admin.query<{ id: string; status: string }>(
+        "select id, status from devices.devices where tenant_id = $1 order by enrolled_at, id",
+        [T],
+      )
+    ).rows;
+    const [keep, , s1, s2] = rows as [
+      (typeof rows)[0],
+      (typeof rows)[0],
+      (typeof rows)[0],
+      (typeof rows)[0],
+    ];
+    expect(ids).toContain(keep.id);
+    expect((await setStatus(s1.id, "active")).status).toBe(402); // beyond the cap
+    expect((await setStatus(keep.id, "suspended")).status).toBe(200);
+    expect((await setStatus(s1.id, "active")).status).toBe(200); // the owner's pick
+    expect((await setStatus(s2.id, "active")).status).toBe(402);
   });
 });
