@@ -51,6 +51,7 @@ beforeAll(async () => {
       "sales",
       "sync",
       "payments",
+      "billing",
     ].map((module) => ({ module, dir: join(modulesDir, module, "migrations") })),
   );
   pool = createPool(db.url("app"));

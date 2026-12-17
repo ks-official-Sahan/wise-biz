@@ -34,7 +34,7 @@ beforeAll(async () => {
   db = await testDatabase();
   await migrate(
     db.url("migrator"),
-    ["infra", "audit", "tenancy", "pricing", "inventory", "sales"].map((module) => ({
+    ["infra", "audit", "tenancy", "pricing", "inventory", "sales", "billing"].map((module) => ({
       module,
       dir: join(modulesDir, module, "migrations"),
     })),

@@ -240,6 +240,17 @@ describe("grants", () => {
     expect(JSON.stringify(plans)).toContain("starter");
   });
 
+  it("a platform write works on a suspended tenant", async () => {
+    const t = await tenant({ plan: STARTER, status: "suspended" });
+    const res = await send(staff(), "POST", "/grants", {
+      tenantId: t,
+      key: "sso",
+      source: "manual",
+      reason: "r",
+    });
+    expect(res.status).toBeLessThan(300);
+  });
+
   it("applies, stops after its end date, and can be ended early; each is audited", async () => {
     const t = await tenant({ plan: STARTER, status: "active" });
     const ents = store();

@@ -10,6 +10,7 @@ export const KINDS = [
     permission: "devices:manage",
   },
   { kind: "daily_summary", label: "Daily sales summary", permission: "reporting:read" },
+  { kind: "subscription", label: "Subscription and billing changes", permission: "billing:view" },
 ] as const;
 
 export type Kind = (typeof KINDS)[number]["kind"];

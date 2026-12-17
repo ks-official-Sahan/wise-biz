@@ -15,6 +15,14 @@ export type { TokenIssuer } from "./token-issuer.ts";
 export { runDowngrades } from "./downgrade.ts";
 export type { DowngradeDeps } from "./downgrade.ts";
 export { createBillingUsageConsumer } from "./consumer.ts";
+export {
+  DEFAULT_SETTINGS,
+  nextStep,
+  readSettings,
+  runLifecycle,
+  subscriptionSuspended,
+} from "./lifecycle.ts";
+export type { LifecycleDeps, LifecycleResult, LifecycleSettings } from "./lifecycle.ts";
 export { createEntitlementStore } from "./entitlement-store.ts";
 export type { EntitlementInputs, EntitlementStore } from "./entitlement-store.ts";
 

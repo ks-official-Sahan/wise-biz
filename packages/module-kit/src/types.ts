@@ -63,6 +63,8 @@ export interface EntitlementPort {
    * (fail closed). Optional only so older test doubles compile; `requireWithinLimit` fails closed without it.
    */
   limit?(tenantId: string, key: string): Promise<number | null>;
+  /** True when the subscription is suspended or canceled: user commands other than billing are refused (402). */
+  suspended?(tenantId: string): Promise<boolean>;
 }
 
 export interface ModuleDeps {

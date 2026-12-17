@@ -56,6 +56,12 @@ export async function openShift(
       "This branch is suspended and cannot open shifts.",
     );
   }
+  if ((await ports.billing?.suspended(tx, t.tenantId)) === true) {
+    throw new DomainError(
+      "ENTITLEMENT_REQUIRED",
+      "Your subscription is suspended. Pay the outstanding invoice in Billing to open shifts.",
+    );
+  }
   const flags = (await operatorFlags(tx, ports.tenancy, t, cmd.operatorId, "sales:shift")).sort();
   return pgErrors(async () => {
     await tx.query(

@@ -355,6 +355,27 @@ describe("runCommand entitlement", () => {
     expect(isEnabled).not.toHaveBeenCalled();
   });
 
+  it("suspended tenant: every command is refused 402, unless it is a billing command", async () => {
+    deps.entitlements = {
+      isEnabled: () => Promise.resolve(true),
+      suspended: () => Promise.resolve(true),
+    };
+    const res = await callE(build2(["w"], undefined));
+    expect(res.status).toBe(402);
+    expect(((await res.json()) as { code: string }).code).toBe("ENTITLEMENT_REQUIRED");
+    expect((await callE(build2([], undefined))).status).toBe(404); // unauthorized stays 404
+    const app = build(["w"]);
+    app.post("/e", (c) =>
+      runCommand(c, deps, {
+        permission: "t:write",
+        input: Body,
+        allowSuspended: true,
+        handler: handler as never,
+      }),
+    );
+    expect((await callE(app)).status).toBeLessThan(300);
+  });
+
   it("entitlement with bootstrapTenantId is a programming error (500)", async () => {
     deps.entitlements = { isEnabled: () => Promise.resolve(true) };
     expect((await callE(build2(["w"], "loyalty", true))).status).toBe(500);
