@@ -72,6 +72,7 @@ describe("migrations and lint", () => {
       "audit",
       "identity",
       "tenancy",
+      "billing",
       "devices",
       "catalog",
       "pricing",
