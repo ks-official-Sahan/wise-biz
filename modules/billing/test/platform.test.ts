@@ -223,6 +223,20 @@ describe("plan edits", () => {
 });
 
 describe("grants", () => {
+  it("tenant detail lists its grants; plans list returns plans", async () => {
+    const t = await tenant({ plan: STARTER, status: "active" });
+    const a = staff();
+    await send(a, "POST", "/grants", { tenantId: t, key: "sso", source: "manual", reason: "r" });
+    const d = (await (await send(a, "GET", `/tenants/${t}`)).json()) as {
+      planCode: string;
+      grants: { key: string; endsAt: string | null }[];
+    };
+    expect(d.planCode).toBe("starter");
+    expect(d.grants).toMatchObject([{ key: "sso", endsAt: null }]);
+    const plans = await (await send(a, "GET", "/plans")).json();
+    expect(JSON.stringify(plans)).toContain("starter");
+  });
+
   it("applies, stops after its end date, and can be ended early; each is audited", async () => {
     const t = await tenant({ plan: STARTER, status: "active" });
     const ents = store();
