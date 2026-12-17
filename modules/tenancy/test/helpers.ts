@@ -32,6 +32,8 @@ export const catalog = createCatalog(TENANCY_PERMISSIONS);
 export async function setup(): Promise<{
   pool: pg.Pool;
   migrator: pg.Pool;
+  /** The worker role (consumers). */
+  worker: pg.Pool;
   drop: () => Promise<void>;
 }> {
   const db = await testDatabase();
@@ -43,12 +45,15 @@ export async function setup(): Promise<{
   const pool = createPool(db.url("app"), { max: 10 });
   instrumentPool(pool);
   const migrator = createPool(db.url("migrator"));
+  const worker = createPool(db.url("worker"));
   return {
     pool,
     migrator,
+    worker,
     drop: async () => {
       await pool.end();
       await migrator.end();
+      await worker.end();
       await db.drop();
     },
   };

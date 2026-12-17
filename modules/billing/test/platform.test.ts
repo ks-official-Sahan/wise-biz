@@ -11,7 +11,7 @@ import { testDatabase } from "@wise-biz/testing/containers";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { createEntitlementStore } from "../src/entitlement-store.ts";
-import { createBillingModule } from "../src/index.ts";
+import { createBillingModule, runDowngrades } from "../src/index.ts";
 
 import type { AppEnv } from "@wise-biz/module-kit";
 import type pg from "pg";
@@ -23,6 +23,7 @@ const DAY = 86_400_000;
 let db: Awaited<ReturnType<typeof testDatabase>>;
 let app: pg.Pool;
 let admin: pg.Pool;
+let worker: pg.Pool;
 let tmp: string;
 let now = Date.now();
 const clock = { now: () => now };
@@ -44,10 +45,11 @@ beforeAll(async () => {
   ]);
   app = createPool(db.url("app"));
   admin = createPool(db.url("admin"));
+  worker = createPool(db.url("worker"));
 }, 120_000);
 
 afterAll(async () => {
-  await Promise.all([app.end(), admin.end()]);
+  await Promise.all([app.end(), admin.end(), worker.end()]);
   await db.drop();
   await rm(tmp, { recursive: true, force: true });
 });
@@ -136,6 +138,7 @@ describe("platform access", () => {
       ["POST", "/grants", { ...body, key: "sso", source: "manual" }],
       ["POST", "/grants/end", { ...body, grantId: uuidv7() }],
       ["POST", "/trial/extend", { ...body, days: 1 }],
+      ["POST", "/downgrade", { ...body, planCode: "starter" }],
     ] as const)
       expect((await send(a, m, p, b)).status, `${m} ${p}`).toBe(404);
     expect(await audit(t)).toEqual([]);
@@ -365,6 +368,76 @@ describe("trial extension", () => {
     expect(
       (await send(staff(), "POST", "/trial/extend", { tenantId: t, days: 1, reason: "x" })).status,
     ).toBe(409);
+  });
+});
+
+describe("downgrade at period end", () => {
+  const GROWTH = "01a27a53-b485-7363-8b2b-f12dcf61b0ec";
+  const planOf = async (t: string) =>
+    (
+      await admin.query<{ plan_id: string }>(
+        "select plan_id from billing.subscriptions where tenant_id = $1",
+        [t],
+      )
+    ).rows[0]?.plan_id;
+  const run = () => runDowngrades({ pool: worker, ids: { uuidv7 }, now: () => new Date(now) });
+
+  it("is scheduled by platform staff, changes nothing before the period ends, then applies once", async () => {
+    // Earlier tests edit starter's features: pin the three caps this test asserts.
+    await admin.query("delete from billing.plan_features where plan_id = $1 and key like '%.max'", [
+      STARTER,
+    ]);
+    await admin.query(
+      `insert into billing.plan_features (plan_id, key, enabled, limit_value, unlimited)
+       values ($1, 'branches.max', true, 1, false), ($1, 'terminals.max', true, 2, false), ($1, 'users.max', true, 5, false)`,
+      [STARTER],
+    );
+    const t = await tenant({ plan: GROWTH, status: "active" });
+    const end = new Date(now + 10 * DAY);
+    await admin.query(
+      "update billing.subscriptions set current_period_end = $2 where tenant_id = $1",
+      [t, end],
+    );
+    const res = await send(staff(), "POST", "/downgrade", {
+      tenantId: t,
+      planCode: "starter",
+      reason: "asked",
+    });
+    expect(res.status, await res.clone().text()).toBe(200);
+    expect(((await res.json()) as { effectiveAt: string }).effectiveAt).toBe(end.toISOString());
+    expect(await audit(t)).toContain("billing.downgrade.scheduled");
+
+    expect(await run()).toBe(0);
+    expect(await planOf(t)).toBe(GROWTH);
+
+    now += 11 * DAY;
+    expect(await run()).toBe(1);
+    expect(await planOf(t)).toBe(STARTER);
+    expect(await run()).toBe(0); // idempotent
+    expect(await audit(t)).toContain("billing.subscription.downgraded");
+    const down = (await events(t)).find((e) => e.type === "billing.subscription.downgraded");
+    expect((down?.payload as unknown as { data: { limits: object } }).data.limits).toEqual({
+      branches: 1,
+      terminals: 2,
+      users: 5,
+    });
+  });
+
+  it("refuses a tenant without a billing period, and an unknown plan", async () => {
+    const t = await tenant({ plan: GROWTH, status: "active" });
+    expect(
+      (await send(staff(), "POST", "/downgrade", { tenantId: t, planCode: "starter", reason: "x" }))
+        .status,
+    ).toBe(409);
+    expect(
+      (
+        await send(staff(), "POST", "/downgrade", {
+          tenantId: t,
+          planCode: "nope_plan",
+          reason: "x",
+        })
+      ).status,
+    ).toBe(422);
   });
 });
 

@@ -1,4 +1,4 @@
--- billing 0006: platform invoices (P2-09 #31, ADR 0039).
+-- billing 0007: platform invoices (P2-09 #31, ADR 0039).
 --   * invoices: one per subscription period, tenant rows under RLS. `number` is platform-wide and gapless.
 --   * invoice_counter: ONE platform row. Only billing.next_invoice_number() (SECURITY DEFINER) touches it: the UPDATE
 --     takes the row lock, held to the end of the issuing tx, so concurrent issuers queue and a rollback gives the

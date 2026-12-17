@@ -86,6 +86,18 @@ export const ExtendTrialBody = z.strictObject({
 export type ExtendTrialBody = z.infer<typeof ExtendTrialBody>;
 export const MAX_TRIAL_DAYS = 30;
 
+/** Schedules a plan change for the end of the current period (platform staff). Applies at `effectiveAt`, not now. */
+export const ScheduleDowngradeBody = z.strictObject({
+  tenantId: UUID,
+  planCode: z.string().regex(/^[a-z][a-z0-9_]{1,31}$/),
+  reason: REASON,
+});
+export type ScheduleDowngradeBody = z.infer<typeof ScheduleDowngradeBody>;
+export const ScheduleDowngradeResult = z.strictObject({
+  planCode: z.string(),
+  effectiveAt: z.iso.datetime({ offset: true }),
+});
+
 export const GrantView = z.strictObject({
   id: z.string(),
   key: z.string(),

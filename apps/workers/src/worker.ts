@@ -28,7 +28,7 @@ import {
   createPartitionJob,
   createPeriodic,
 } from "@wise-biz/module-audit";
-import { runLifecycle } from "@wise-biz/module-billing";
+import { runDowngrades, runLifecycle } from "@wise-biz/module-billing";
 import { runImportSweep } from "@wise-biz/module-catalog";
 import {
   createFieldCrypto,
@@ -271,6 +271,7 @@ export function startWorker(
     inventoryJob("inventory-expiring", 6 * HOUR_MS, () =>
       runExpiringBatches(inventoryDeps, env.INVENTORY_EXPIRY_HORIZON_DAYS),
     ),
+    inventoryJob("billing-downgrades", HOUR_MS, () => runDowngrades(inventoryDeps)),
     inventoryJob("inventory-drift", 24 * HOUR_MS, () => runDriftCheck(inventoryDeps)),
     inventoryJob("reporting-digest", HOUR_MS, () =>
       runDailyDigests({ pool, ids: { uuidv7 }, now: () => new Date() }),
