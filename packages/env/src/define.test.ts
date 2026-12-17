@@ -154,6 +154,18 @@ describe("assertProductionEnv", () => {
     }
   });
 
+  it("refuses the billing gateway simulator in production and never echoes its secret", () => {
+    const secret = "billing-secret-for-dev-only-0123456789abcdef";
+    expect(() => {
+      assertProductionEnv({ ...ok, BILLING_GATEWAY_SECRET: secret });
+    }).toThrow(/BILLING_GATEWAY_SECRET/);
+    try {
+      assertProductionEnv({ ...ok, BILLING_GATEWAY_SECRET: secret });
+    } catch (error) {
+      expect(String(error)).not.toContain(secret);
+    }
+  });
+
   it("refuses the payments simulator in production and never echoes its secret", () => {
     const secret = "sim-secret-for-dev-only-0123456789abcdef";
     expect(() => {

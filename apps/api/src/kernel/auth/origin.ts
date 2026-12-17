@@ -9,9 +9,12 @@ const UNSAFE = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
 /**
  * Machine-to-machine paths (signature-verified, not cookie-authenticated) that skip the origin check.
- * Payment gateway webhooks verify their own signature over the raw body (ADR 0032).
+ * Payment gateway webhooks (tenant and platform-invoice) verify their own signature over the raw body (ADR 0032).
  */
-export const MACHINE_PATH_PREFIXES: readonly string[] = ["/v1/payments/webhooks/"];
+export const MACHINE_PATH_PREFIXES: readonly string[] = [
+  "/v1/payments/webhooks/",
+  "/v1/billing/webhooks/",
+];
 
 /**
  * CSRF guard (security.md): an unsafe request that carries a cookie must come from an allowed origin

@@ -130,6 +130,13 @@ export function assertProductionEnv(source: EnvSource = process.env): void {
       "the payments simulator is not allowed in production",
     );
   }
+  if (env.BILLING_GATEWAY_SECRET !== undefined) {
+    // ADR 0039: only the simulator adapter exists for platform invoices today; it must never run against real money.
+    problems.set(
+      "BILLING_GATEWAY_SECRET",
+      "the billing simulator gateway is not allowed in production",
+    );
+  }
   if (env.DEMO_PASSWORD !== undefined) {
     problems.set("DEMO_PASSWORD", "demo seed password is not allowed in production");
   }

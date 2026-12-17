@@ -1129,6 +1129,12 @@ importers:
       '@wise-biz/module-kit':
         specifier: workspace:*
         version: link:../../packages/module-kit
+      '@wise-biz/money':
+        specifier: workspace:*
+        version: link:../../packages/money
+      '@wise-biz/payments-adapters':
+        specifier: workspace:*
+        version: link:../../packages/payments-adapters
       '@wise-biz/policy':
         specifier: workspace:*
         version: link:../../packages/policy

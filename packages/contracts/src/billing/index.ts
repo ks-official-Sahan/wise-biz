@@ -2,6 +2,8 @@ import { z } from "zod";
 
 import { defineEvent } from "../events/index.ts";
 
+import { InvoiceIssuedV1, InvoicePaidV1 } from "./invoices.ts";
+
 export const BILLING_TOPIC = "billing";
 
 /**
@@ -52,6 +54,8 @@ export const BILLING_EVENTS = [
   EntitlementsChangedV1,
   SubscriptionStatusChangedV1,
   SubscriptionSuspensionDueV1,
+  InvoiceIssuedV1,
+  InvoicePaidV1,
 ] as const;
 
 /** GET /v1/billing/subscription: what the owner console Billing page shows (read-only in the tracer). */
@@ -76,3 +80,4 @@ export const UsageSummary = z.strictObject({
 });
 export type UsageSummary = z.infer<typeof UsageSummary>;
 export * from "./platform.ts";
+export * from "./invoices.ts";
