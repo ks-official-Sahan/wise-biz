@@ -64,6 +64,7 @@ const matrix = matrixFromRows(createCatalog(procurement.permissions), [
   { role: "receiver", permission: "procurement:receive" },
 ]);
 
+let planOn = true; // the plan gate: every key answers this flag
 let db: TestDatabase;
 let pool: pg.Pool;
 let admin: pg.Pool;
@@ -159,7 +160,12 @@ function appFor(t: string, r: string) {
     await next();
   });
   app.use("*", policyMiddleware(matrix));
-  procurement.routes(app, { pool, clock: { now: () => Date.now() }, ids: { uuidv7 } });
+  procurement.routes(app, {
+    pool,
+    clock: { now: () => Date.now() },
+    ids: { uuidv7 },
+    entitlements: { isEnabled: () => Promise.resolve(planOn) },
+  });
   app.onError((err, c) => {
     const problem = toProblem(err, "req-12345678");
     return c.json(problem, problem.status as 404);
@@ -770,5 +776,26 @@ describe("receive at the till through sync", () => {
       await status(apply({ transferId: uuidv7(), operatorId: CLERK, version, lines, meta })),
     ).toBe(404);
     expect(await onHand(v, DST)).toBe(0);
+  });
+});
+
+describe("plan gate (inventory.transfers)", () => {
+  it("transfer writes are 402 ENTITLEMENT_REQUIRED without the plan key; reads stay open; on works", async () => {
+    const variantId = await seedVariant([{ qty: "5", cost: 100, expires: "2030-01-01" }]);
+    const app = appFor(T1, "manager");
+    planOn = false;
+    try {
+      const off = await call(app, "POST", "/transfers", {
+        fromLocationId: SRC,
+        toLocationId: DST,
+        lines: [{ variantId, requestedQty: "1" }],
+      });
+      expect(off.status).toBe(402);
+      expect((off.body as { code: string }).code).toBe("ENTITLEMENT_REQUIRED");
+      expect((await call(app, "GET", "/transfers")).status).toBe(200);
+    } finally {
+      planOn = true;
+    }
+    await newTransfer(app, variantId, "1");
   });
 });

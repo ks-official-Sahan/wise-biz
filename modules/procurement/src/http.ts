@@ -1,6 +1,6 @@
 import { createRoute } from "@hono/zod-openapi";
 import { withTenantTx } from "@wise-biz/db";
-import { authorize, requireTenant, runCommand } from "@wise-biz/module-kit";
+import { authorize, requireEntitlement, requireTenant, runCommand } from "@wise-biz/module-kit";
 import { z } from "zod";
 
 import {
@@ -65,7 +65,7 @@ import type { ProcurementDeps } from "./port.ts";
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import type { AppEnv, CommandOptions, ModuleDeps } from "@wise-biz/module-kit";
 import type { Permission } from "@wise-biz/policy";
-import type { MiddlewareHandler } from "hono";
+import type { Context, MiddlewareHandler } from "hono";
 
 /** authorize runs as route middleware, BEFORE validation: an unauthorised caller gets 404 and learns nothing. */
 const needs =
@@ -316,8 +316,26 @@ export function mountRoutes(
     permission: Permission,
     input: z.ZodType<I>,
     handler: CommandOptions<I>["handler"],
-  ) => runCommand(c, deps, { permission, input, handler }) as never;
+    entitlement?: string,
+  ) =>
+    runCommand(c, deps, {
+      permission,
+      input,
+      handler,
+      ...(entitlement === undefined ? {} : { entitlement }),
+    }) as never;
 
+  // Plan gate (inventory.transfers): transfer writes need the feature; reads stay open.
+  app.use("/v1/procurement/transfers", async (c, next) => {
+    if (c.req.method !== "GET")
+      await requireEntitlement(c as Context<AppEnv>, deps, "inventory.transfers");
+    await next();
+  });
+  app.use("/v1/procurement/transfers/*", async (c, next) => {
+    if (c.req.method !== "GET")
+      await requireEntitlement(c as Context<AppEnv>, deps, "inventory.transfers");
+    await next();
+  });
   app.openapi(routes.listSuppliers, async (c) => {
     const q = c.req.valid("query");
     return c.json(await reading(c, (tx, t) => listSuppliers(tx, t, q)), 200);
@@ -414,32 +432,52 @@ export function mountRoutes(
     return c.json(await reading(c, (tx, t) => getTransfer(tx, t, id)), 200);
   });
   app.openapi(routes.createTransfer, (c) =>
-    cmd(c, "procurement:write", CreateTransferSchema, (tx, b, ctx) =>
-      createTransferCommand(tx, ctx, b, ports),
+    cmd(
+      c,
+      "procurement:write",
+      CreateTransferSchema,
+      (tx, b, ctx) => createTransferCommand(tx, ctx, b, ports),
+      "inventory.transfers",
     ),
   );
   app.openapi(routes.dispatchTransfer, (c) => {
     const { id } = c.req.valid("param");
-    return cmd(c, "procurement:write", DispatchTransferSchema, (tx, b, ctx) =>
-      dispatchTransferCommand(tx, ctx, id, b, ports),
+    return cmd(
+      c,
+      "procurement:write",
+      DispatchTransferSchema,
+      (tx, b, ctx) => dispatchTransferCommand(tx, ctx, id, b, ports),
+      "inventory.transfers",
     );
   });
   app.openapi(routes.receiveTransfer, (c) => {
     const { id } = c.req.valid("param");
-    return cmd(c, "procurement:receive", ReceiveTransferSchema, (tx, b, ctx) =>
-      receiveTransferCommand(tx, ctx, id, b, ports),
+    return cmd(
+      c,
+      "procurement:receive",
+      ReceiveTransferSchema,
+      (tx, b, ctx) => receiveTransferCommand(tx, ctx, id, b, ports),
+      "inventory.transfers",
     );
   });
   app.openapi(routes.cancelTransfer, (c) => {
     const { id } = c.req.valid("param");
-    return cmd(c, "procurement:write", VersionSchema, (tx, b, ctx) =>
-      cancelTransferCommand(tx, ctx, id, b.version),
+    return cmd(
+      c,
+      "procurement:write",
+      VersionSchema,
+      (tx, b, ctx) => cancelTransferCommand(tx, ctx, id, b.version),
+      "inventory.transfers",
     );
   });
   app.openapi(routes.closeTransfer, (c) => {
     const { id } = c.req.valid("param");
-    return cmd(c, "procurement:write", VersionSchema, (tx, b, ctx) =>
-      closeTransferCommand(tx, ctx, id, b.version),
+    return cmd(
+      c,
+      "procurement:write",
+      VersionSchema,
+      (tx, b, ctx) => closeTransferCommand(tx, ctx, id, b.version),
+      "inventory.transfers",
     );
   });
 }

@@ -55,6 +55,7 @@ function analyticsApp(
     role?: string;
     ports?: StorefrontPorts;
     analytics?: (tenantId: string) => AnalyticsStore;
+    plan?: (key: string) => boolean;
   } = {},
 ): OpenAPIHono<AppEnv> {
   const matrix = matrixFromRows(createCatalog(STOREFRONT_PERMISSIONS), [
@@ -85,10 +86,16 @@ function analyticsApp(
     const p = toProblem(err, "r");
     return c.json(p, p.status as 404);
   });
-  mountAnalyticsRoutes(app, { pool, clock, ids }, opts.ports ?? emptyPorts, {
-    baseDomain: BASE,
-    ...(opts.analytics === undefined ? {} : { analytics: opts.analytics }),
-  });
+  const plan = opts.plan ?? (() => true);
+  mountAnalyticsRoutes(
+    app,
+    { pool, clock, ids, entitlements: { isEnabled: (_t, key) => Promise.resolve(plan(key)) } },
+    opts.ports ?? emptyPorts,
+    {
+      baseDomain: BASE,
+      ...(opts.analytics === undefined ? {} : { analytics: opts.analytics }),
+    },
+  );
   return app;
 }
 
@@ -213,5 +220,22 @@ describe("analytics read", () => {
     );
     expect(res.status).toBe(404);
     expect(read).not.toHaveBeenCalled();
+  });
+});
+
+describe("plan gate (analytics.advanced)", () => {
+  it("the staff dashboard is 402 ENTITLEMENT_REQUIRED without the plan key; on works", async () => {
+    const { store } = fakeStore(traffic(1));
+    const off = analyticsApp(fx.pool, {
+      tenantId: A,
+      role: "owner",
+      analytics: () => store,
+      plan: (key) => key !== "analytics.advanced",
+    });
+    const denied = await off.request("/v1/storefront/analytics?range=30");
+    expect(denied.status).toBe(402);
+    expect(((await denied.json()) as { code: string }).code).toBe("ENTITLEMENT_REQUIRED");
+    const on = analyticsApp(fx.pool, { tenantId: A, role: "owner", analytics: () => store });
+    expect((await on.request("/v1/storefront/analytics?range=30")).status).toBe(200);
   });
 });

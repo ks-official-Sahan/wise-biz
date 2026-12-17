@@ -78,7 +78,12 @@ beforeAll(async () => {
     const p = toProblem(err, "r");
     return c.json(p, p.status as 404);
   });
-  inventoryModule.routes(app, { pool, clock: { now: () => Date.now() }, ids: { uuidv7 } });
+  inventoryModule.routes(app, {
+    pool,
+    clock: { now: () => Date.now() },
+    ids: { uuidv7 },
+    entitlements: { isEnabled: () => Promise.resolve(true) },
+  });
 });
 afterAll(async () => {
   await drop();

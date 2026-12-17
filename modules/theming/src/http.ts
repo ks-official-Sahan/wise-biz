@@ -4,6 +4,7 @@ import { DomainError } from "@wise-biz/errors";
 import {
   asRouteResponse,
   authorize,
+  requireEntitlement,
   requireTenant,
   requireTerminal,
   runCommand,
@@ -57,7 +58,7 @@ import {
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import type { AppEnv, ModuleDeps } from "@wise-biz/module-kit";
 import type { ObjectStore } from "@wise-biz/storage";
-import type { MiddlewareHandler } from "hono";
+import type { Context, MiddlewareHandler } from "hono";
 
 /** authorize runs as route middleware, i.e. BEFORE validation: an unauthorised caller gets 404 and learns nothing. */
 const needs =
@@ -258,6 +259,17 @@ export function mountRoutes(app: OpenAPIHono<AppEnv>, deps: ModuleDeps, store: O
     return withTenantTx(deps.pool, tenant, (tx) => fn(tx, tenant.tenantId));
   };
 
+  // Plan gate (branding.custom_fonts): uploading or setting a body font needs the feature; reading it stays open.
+  app.use("/v1/theming/font", async (c, next) => {
+    if (c.req.method !== "GET")
+      await requireEntitlement(c as Context<AppEnv>, deps, "branding.custom_fonts");
+    await next();
+  });
+  app.use("/v1/theming/font/uploads", async (c, next) => {
+    if (c.req.method !== "GET")
+      await requireEntitlement(c as Context<AppEnv>, deps, "branding.custom_fonts");
+    await next();
+  });
   app.openapi(routes.state, async (c) => c.json(await reading(c, loadTheme), 200));
   app.openapi(routes.versions, async (c) => c.json(await reading(c, listVersions), 200));
   app.openapi(routes.cardTemplate, async (c) => c.json(await reading(c, loadCardTemplate), 200));
@@ -356,6 +368,7 @@ export function mountRoutes(app: OpenAPIHono<AppEnv>, deps: ModuleDeps, store: O
     (c) =>
       runCommand(c, deps, {
         permission: "theming:write",
+        entitlement: "branding.custom_fonts",
         input: SaveFontSchema,
         handler: (tx, b, ctx) => raced(() => saveFontCommand(tx, ctx, b, store)),
       }) as never,

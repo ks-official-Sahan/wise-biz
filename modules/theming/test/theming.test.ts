@@ -61,11 +61,13 @@ afterAll(async () => {
   await db.drop();
 });
 
+let planOn = true; // the plan gate: every key answers this flag
 const deps = (): ModuleDeps => ({
   pool,
   clock: { now: () => Date.UTC(2026, 10, 3) },
   ids: { uuidv7 },
   idempotencyCache,
+  entitlements: { isEnabled: () => Promise.resolve(planOn) },
 });
 
 /**
@@ -717,5 +719,23 @@ describe("fonts", () => {
       (await body<{ font: unknown }>(await other.request("/v1/theming/font"))).font,
     ).toBeNull();
     expect((await other.request("/v1/theming/font/file")).status).toBe(404);
+  });
+});
+
+describe("plan gate (branding.custom_fonts)", () => {
+  it("font writes are 402 ENTITLEMENT_REQUIRED without the plan key; reads stay open; on works", async () => {
+    const app = appFor(T1, "owner");
+    planOn = false;
+    try {
+      const up = await send(app, "POST", "/v1/theming/font/uploads", { bytes: 8 });
+      expect(up.status).toBe(402);
+      expect(((await up.json()) as { code: string }).code).toBe("ENTITLEMENT_REQUIRED");
+      const put = await send(app, "PUT", "/v1/theming/font", { version: 0, key: null, name: null });
+      expect(put.status).toBe(402);
+      expect((await app.request("/v1/theming/font")).status).toBe(200);
+    } finally {
+      planOn = true;
+    }
+    expect((await send(app, "POST", "/v1/theming/font/uploads", { bytes: 8 })).status).toBe(201);
   });
 });

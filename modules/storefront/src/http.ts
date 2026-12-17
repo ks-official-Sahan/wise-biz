@@ -1,7 +1,13 @@
 import { createRoute, z } from "@hono/zod-openapi";
 import { withTenantTx } from "@wise-biz/db";
 import { DomainError } from "@wise-biz/errors";
-import { authorize, parseIfMatch, requireTenant, runCommand } from "@wise-biz/module-kit";
+import {
+  authorize,
+  parseIfMatch,
+  requireEntitlement,
+  requireTenant,
+  runCommand,
+} from "@wise-biz/module-kit";
 
 import { mountAnalyticsRoutes } from "./analytics.ts";
 import { checkoutReady, mountCheckoutRoutes } from "./checkout.ts";
@@ -134,6 +140,15 @@ export function mountStorefrontRoutes(
 ): void {
   const resolver = opts.resolver ?? createHostResolver(deps.pool, deps.clock);
 
+  // Plan gate (storefront): staff writes to the site need the feature. The /public/* shopper routes are not here.
+  app.use("/v1/storefront/site", async (c, next) => {
+    if (c.req.method !== "GET") await requireEntitlement(c as Context<AppEnv>, deps, "storefront");
+    await next();
+  });
+  app.use("/v1/storefront/site/*", async (c, next) => {
+    if (c.req.method !== "GET") await requireEntitlement(c as Context<AppEnv>, deps, "storefront");
+    await next();
+  });
   app.openapi(getSiteRoute, async (c) => {
     const tenant = requireTenant(c);
     const site = await withTenantTx(deps.pool, tenant, getSite);
@@ -145,6 +160,7 @@ export function mountStorefrontRoutes(
     const ifMatch = c.req.header("if-match");
     const res = await runCommand(c, deps, {
       permission: "storefront:write",
+      entitlement: "storefront",
       input: PutSiteSchema,
       handler: (tx, body, ctx) =>
         putSiteCommand(tx, body, ctx, opts.baseDomain, parseIfMatch(ifMatch)),
@@ -158,6 +174,7 @@ export function mountStorefrontRoutes(
     if (site?.domainVerified === true) return c.json(withDnsRecords(site, opts.baseDomain), 200);
     const res = await runCommand(c, deps, {
       permission: "storefront:write",
+      entitlement: "storefront",
       input: VerifyDomainSchema,
       handler: verifyDomainCommand(opts.resolveTxt, opts.baseDomain),
     });
