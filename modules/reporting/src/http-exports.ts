@@ -73,10 +73,9 @@ async function checkExportCap(
   if (deps.entitlements?.limit === undefined) {
     throw new DomainError("INTERNAL", "entitlement declared but no entitlement port configured");
   }
+  // Off is already refused by runCommand (402). The port returns null for unlimited.
   const cap = await deps.entitlements.limit(tenantId, "exports.max_rows");
-  if (cap === undefined)
-    throw new DomainError("ENTITLEMENT_REQUIRED", 'Your plan does not include "exports.max_rows"');
-  if (cap === "unlimited") return;
+  if (cap === null) return;
   const r = await tx.query<{ n: string }>(
     `select count(*) as n from (
        select 1 from reporting.sale_facts s cross join lateral jsonb_array_elements(s.lines) l

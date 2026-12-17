@@ -759,7 +759,7 @@ const idempotencyCache: IdempotencyCache = {
 };
 /** The plan gate, read by every app this file builds: feature keys on, and the exports.max_rows cap. */
 let planOn = true;
-let planCap: number | "unlimited" = "unlimited";
+let planCap: number | null = null;
 function appFor(
   tenantId: string,
   role: string,
@@ -1402,7 +1402,7 @@ describe("plan gate (exports.max_rows)", () => {
   });
   afterEach(() => {
     planOn = true;
-    planCap = "unlimited";
+    planCap = null;
   });
   const post = (a: ReturnType<typeof appFor>) =>
     a.request("/v1/reporting/exports", {
