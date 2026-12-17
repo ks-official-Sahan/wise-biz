@@ -94,6 +94,18 @@ describe("downgrade excess", () => {
 
     const branches = await branchStatuses(tenantId);
     expect(branches.map((b) => b.status)).toEqual(["active", "suspended", "suspended"]);
+    const outbox = (await inTenant(pool, tenantId, (q) =>
+      q("select payload from infra.outbox where type = 'tenancy.branch.updated'"),
+    )) as { payload: { data: { branchId: string; status: string; name: string } } }[];
+    expect(outbox.map((o) => o.payload.data.branchId).sort()).toEqual(
+      branches
+        .filter((b) => b.status === "suspended")
+        .map((b) => b.id)
+        .sort(),
+    ); // one event per suspended branch; the redelivery added none
+    expect(
+      outbox.every((o) => o.payload.data.status === "suspended" && o.payload.data.name !== ""),
+    ).toBe(true);
     const members = (await inTenant(pool, tenantId, (q) =>
       q("select id, status from tenancy.memberships"),
     )) as { id: string; status: string }[];

@@ -1,7 +1,11 @@
 import { BILLING_DOWNGRADE_ACTOR, SubscriptionDowngradedV1 } from "@wise-biz/contracts";
 import { appendAudit, appendOutbox } from "@wise-biz/db";
 
-import { TENANCY_TENANT_TOPIC, TenantMemberStatusChangedV1 } from "../events.ts";
+import {
+  TENANCY_TENANT_TOPIC,
+  TenantBranchUpdatedV1,
+  TenantMemberStatusChangedV1,
+} from "../events.ts";
 
 import type { OutboxEvent, TxHandle } from "@wise-biz/db";
 import type pg from "pg";
@@ -42,13 +46,24 @@ export function createDowngradeConsumer(deps: DowngradeDeps): DowngradeConsumer 
       const tx = ctx.client as unknown as TxHandle;
       if (limits.branches !== null) {
         // Index: branches_pkey (tenant_id, id) prefix scan; a tenant has a handful of branches.
-        const r = await tx.query<{ id: string }>(
+        const r = await tx.query<{
+          id: string;
+          name: string;
+          kind: string;
+          timezone: string;
+          currency: string;
+          tax_region: string;
+          cutoff: string;
+          archived: boolean;
+          status: "active" | "suspended";
+        }>(
           `update tenancy.branches set status = 'suspended'
             where tenant_id = $1 and id in (
               select id from tenancy.branches
                where tenant_id = $1 and archived_at is null and status = 'active'
                order by created_at, id offset $2)
-           returning id`,
+           returning id, name, kind, timezone, currency, tax_region,
+             to_char(business_day_cutoff, 'HH24:MI') as cutoff, archived_at is not null as archived, status`,
           [tenantId, limits.branches],
         );
         await appendAudit(
@@ -64,6 +79,40 @@ export function createDowngradeConsumer(deps: DowngradeDeps): DowngradeConsumer 
             requestId: "job-tenancy-downgrade",
           })),
         );
+        const events: OutboxEvent[] = r.rows.map((b) => {
+          const id = deps.ids.uuidv7();
+          return {
+            id,
+            topic: TENANCY_TENANT_TOPIC,
+            key: tenantId,
+            type: TenantBranchUpdatedV1.type,
+            version: TenantBranchUpdatedV1.version,
+            payload: TenantBranchUpdatedV1.parse({
+              id,
+              type: TenantBranchUpdatedV1.type,
+              version: TenantBranchUpdatedV1.version,
+              source: "workers/tenancy",
+              tenantId,
+              subject: `branch/${b.id}`,
+              time: deps.now().toISOString(),
+              correlationId: ACTOR,
+              actor: { type: "system", id: ACTOR },
+              data: {
+                tenantId,
+                branchId: b.id,
+                name: b.name,
+                kind: b.kind,
+                timezone: b.timezone,
+                currency: b.currency,
+                taxRegion: b.tax_region,
+                businessDayCutoff: b.cutoff,
+                archived: b.archived,
+                status: b.status,
+              },
+            }),
+          };
+        });
+        await appendOutbox(tx, events);
       }
       if (limits.users !== null) {
         // Seats = active members + pending invites (countSeats). Owners sort first, so they are never in the excess.
@@ -96,7 +145,7 @@ export function createDowngradeConsumer(deps: DowngradeDeps): DowngradeConsumer 
             requestId: "job-tenancy-downgrade",
           })),
         );
-        const events: OutboxEvent[] = r.rows.map((m) => {
+        const memberEvents: OutboxEvent[] = r.rows.map((m) => {
           const id = deps.ids.uuidv7();
           return {
             id,
@@ -118,7 +167,7 @@ export function createDowngradeConsumer(deps: DowngradeDeps): DowngradeConsumer 
             }),
           };
         });
-        await appendOutbox(tx, events);
+        await appendOutbox(tx, memberEvents);
       }
     },
   };
