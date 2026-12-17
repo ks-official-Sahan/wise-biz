@@ -28,7 +28,7 @@ import {
   createPartitionJob,
   createPeriodic,
 } from "@wise-biz/module-audit";
-import { runDowngrades, runLifecycle } from "@wise-biz/module-billing";
+import { runDowngrades, runLifecycle, runUsageInvoices } from "@wise-biz/module-billing";
 import { runImportSweep } from "@wise-biz/module-catalog";
 import {
   createFieldCrypto,
@@ -303,6 +303,8 @@ export function startWorker(
     ),
     // Trial end, unpaid invoices, grace and suspension (P2-09 #30). Hourly: the steps are day-scale.
     inventoryJob("billing-lifecycle", HOUR_MS, () => runLifecycle(inventoryDeps)),
+    // Pay-as-you-go usage invoice for the month just closed (P2-09 #35). Hourly and idempotent: one per tenant per period.
+    inventoryJob("billing-usage-invoices", HOUR_MS, () => runUsageInvoices(inventoryDeps)),
     // ECB publishes once a working day; hourly keeps a missed run cheap. Rows dedupe on the as-of time.
     ...(env.FX_PROVIDER === "ecb"
       ? [

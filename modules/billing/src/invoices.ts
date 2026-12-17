@@ -11,7 +11,7 @@ import {
 import { appendAudit, appendOutbox, withTenantTx } from "@wise-biz/db";
 import { DomainError } from "@wise-biz/errors";
 import { authorize, requireTenant, runCommand } from "@wise-biz/module-kit";
-import { add, money, taxFromExclusive } from "@wise-biz/money";
+import { add, money, multiply, taxFromExclusive } from "@wise-biz/money";
 import { WebhookSignatureError } from "@wise-biz/payments-adapters/gateway";
 import { z } from "zod";
 
@@ -115,7 +115,7 @@ function outbox(
   };
 }
 
-/** Issue one invoice (inside the caller's tenant tx). Takes the gapless number last-but-one so the lock is short. */
+/** Issue one plan-price invoice (inside the caller's tenant tx). */
 export async function issueInvoice(
   tx: TxHandle,
   e: Env,
@@ -135,22 +135,53 @@ export async function issueInvoice(
   if (sub.status === "canceled") throw new DomainError("CONFLICT", "Subscription is canceled");
   if (sub.amount === null || Number(sub.amount) <= 0)
     throw new DomainError("VALIDATION_FAILED", "The plan has no price in that currency");
+  const end = new Date(e.now);
+  end.setUTCMonth(end.getUTCMonth() + 1);
+  return writeInvoice(tx, e, {
+    planCode: sub.plan_code,
+    currency,
+    netMinor: Number(sub.amount),
+    periodStart: e.now,
+    periodEnd: end,
+    usagePeriod: null,
+    lines: null,
+    reason,
+  });
+}
+
+interface InvoiceDraft {
+  planCode: string;
+  currency: string;
+  netMinor: number;
+  periodStart: Date;
+  periodEnd: Date;
+  usagePeriod: string | null;
+  lines: object | null;
+  reason: string;
+}
+
+/** The one numbering/VAT/insert path (plan and usage invoices). Takes the gapless number last-but-one so the lock is short. */
+async function writeInvoice(
+  tx: TxHandle,
+  e: Env,
+  d: InvoiceDraft,
+): Promise<{ body: ReturnType<typeof view>; audit: AuditDraft[]; events: OutboxEvent[] }> {
+  const { currency, reason } = d;
+  const sub = { plan_code: d.planCode };
   const cfg = await readSettings(tx);
   const vat = await tx.query<{ value: number }>(
     "select value from billing.settings where key = 'vat_rate_bps'",
   );
-  const p = priceInvoice(Number(sub.amount), currency, vat.rows[0]?.value ?? DEFAULT_VAT_BPS);
+  const p = priceInvoice(d.netMinor, currency, vat.rows[0]?.value ?? DEFAULT_VAT_BPS);
   const due = new Date(e.now.getTime() + cfg.invoiceDueDays * 86_400_000);
-  const end = new Date(e.now);
-  end.setUTCMonth(end.getUTCMonth() + 1);
   const id = e.ids.uuidv7();
   // The counter row stays locked until this tx ends: concurrent issuers queue, a rollback returns the number.
   const n = await tx.query<{ n: string }>("select billing.next_invoice_number() as n");
   const number = Number(n.rows[0]?.n);
   await tx.query(
     `insert into billing.invoices (tenant_id, id, number, plan_code, currency, subtotal_minor, vat_rate_bps, vat_minor,
-       total_minor, issued_at, due_at, period_start, period_end)
-     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$10,$12)`,
+       total_minor, issued_at, due_at, period_start, period_end, usage_period, lines)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
     [
       e.tenantId,
       id,
@@ -163,7 +194,10 @@ export async function issueInvoice(
       p.totalMinor,
       e.now,
       due,
-      end,
+      d.periodStart,
+      d.periodEnd,
+      d.usagePeriod,
+      d.lines === null ? null : JSON.stringify(d.lines),
     ],
   );
   // payment_due_at = due date of the OLDEST unpaid invoice. Index: subscriptions_tenant_uq.
@@ -199,6 +233,84 @@ export async function issueInvoice(
       }),
     ],
   };
+}
+
+export interface UsageLine {
+  key: string;
+  used: number;
+  unitMinor: number;
+  amountMinor: number;
+}
+
+/**
+ * Bill one pay-as-you-go tenant for a closed month (inside the caller's tenant tx): lines = counter x unit price per key,
+ * summed with `@wise-biz/money`, then the shared numbering/VAT path. Idempotent: an invoice for that period already
+ * there (or a zero subtotal) returns null and writes nothing; invoices_usage_period_uq is the backstop.
+ * Index: subscriptions_tenant_uq; plan_unit_prices_pkey; usage_counters_pkey; invoices_usage_period_uq.
+ */
+export async function issueUsageInvoice(
+  tx: TxHandle,
+  e: Env,
+  period: string,
+): Promise<{ number: number; totalMinor: number; lines: UsageLine[] } | null> {
+  const s = await tx.query<{
+    plan_id: string;
+    plan_code: string;
+    mode: string;
+    currency: string | null;
+  }>(
+    `select s.plan_id, p.code as plan_code, p.billing_mode as mode, s.billing_currency as currency
+       from billing.subscriptions s join billing.plans p on p.id = s.plan_id
+      where s.tenant_id = $1 and s.status <> 'canceled' for update of s`,
+    [e.tenantId],
+  );
+  const sub = s.rows[0];
+  if (sub?.mode !== "payg" || sub.currency === null) return null;
+  const cur = sub.currency;
+  const dup = await tx.query(
+    "select 1 from billing.invoices where tenant_id = $1 and usage_period = $2",
+    [e.tenantId, period],
+  );
+  if (dup.rows.length > 0) return null;
+  const used = await tx.query<{ key: string; used: string; unit: string }>(
+    `select c.key, c.used, u.amount_minor as unit
+       from billing.usage_counters c
+       join billing.plan_unit_prices u on u.plan_id = $2 and u.currency = $4 and u.key = c.key
+      where c.tenant_id = $1 and c.period = $3 and c.used > 0 order by c.key`,
+    [e.tenantId, sub.plan_id, period, sub.currency],
+  );
+  const lines: UsageLine[] = used.rows.map((r) => ({
+    key: r.key,
+    used: Number(r.used),
+    unitMinor: Number(r.unit),
+    amountMinor: multiply(money(Number(r.unit), cur), Number(r.used)).minor,
+  }));
+  const net = lines.reduce((acc, l) => add(acc, money(l.amountMinor, cur)), money(0, cur));
+  if (net.minor <= 0) return null;
+  const start = new Date(`${period}T00:00:00Z`);
+  const end = new Date(start);
+  end.setUTCMonth(end.getUTCMonth() + 1);
+  const r = await writeInvoice(tx, e, {
+    planCode: sub.plan_code,
+    currency: cur,
+    netMinor: net.minor,
+    periodStart: start,
+    periodEnd: end,
+    usagePeriod: period,
+    lines,
+    reason: `usage ${period}`,
+  });
+  await appendAudit(
+    tx,
+    r.audit.map((a) => ({
+      ...a,
+      actorType: "system",
+      actorId: e.actor.id,
+      requestId: e.requestId,
+    })),
+  );
+  await appendOutbox(tx, r.events);
+  return { number: r.body.number, totalMinor: r.body.totalMinor, lines };
 }
 
 /**

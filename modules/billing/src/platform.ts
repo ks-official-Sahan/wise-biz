@@ -6,7 +6,9 @@ import {
   BILLING_TOPIC,
   ExtendTrialBody,
   MAX_TRIAL_DAYS,
+  MoveToPaygBody,
   ScheduleDowngradeBody,
+  SetPaygEligibleBody,
 } from "@wise-biz/contracts";
 import { appendAudit, appendOutbox, withTenantTx } from "@wise-biz/db";
 import { withPlatformTx } from "@wise-biz/db/platform";
@@ -403,6 +405,93 @@ export function mountPlatformRoutes(
             },
           ],
           events: [changed(ctx, b.tenantId, row.version)],
+        };
+      },
+    });
+    return afterCommit(c, res);
+  });
+
+  // Pay-as-you-go (ADR 0038). Eligibility is a platform-set flag; the move is refused unless it is set.
+  app.post(`${BASE}/payg/eligibility`, async (c) => {
+    const res = await runCommand(c, deps, {
+      bootstrapTenantId: (i) => i.tenantId,
+      allowSuspended: true,
+      input: SetPaygEligibleBody,
+      handler: async (tx, b) => {
+        // Index: subscriptions_tenant_uq.
+        const r = await tx.query<{ before: boolean }>(
+          `update billing.subscriptions s set payg_eligible = $2, updated_at = now()
+             from (select payg_eligible as before from billing.subscriptions where tenant_id = $1) o
+            where s.tenant_id = $1 returning o.before`,
+          [b.tenantId, b.eligible],
+        );
+        if (r.rows[0] === undefined)
+          throw new DomainError("NOT_FOUND", "Tenant has no subscription");
+        return {
+          status: 200,
+          body: { tenantId: b.tenantId, eligible: b.eligible },
+          audit: [
+            {
+              action: "billing.payg.eligibility_set",
+              entity: "billing.subscription",
+              entityId: b.tenantId,
+              before: { eligible: r.rows[0].before },
+              after: { eligible: b.eligible },
+              reason: b.reason,
+            },
+          ],
+          noEvents: true,
+        };
+      },
+    });
+    return afterCommit(c, res);
+  });
+
+  app.post(`${BASE}/payg/move`, async (c) => {
+    const res = await runCommand(c, deps, {
+      bootstrapTenantId: (i) => i.tenantId,
+      allowSuspended: true,
+      input: MoveToPaygBody,
+      handler: async (tx, b, ctx) => {
+        // Index: subscriptions_tenant_uq; plans_code_uq. FOR UPDATE: a concurrent eligibility change waits.
+        const cur = await tx.query<{ plan_code: string; eligible: boolean; status: string }>(
+          `select p.code as plan_code, s.payg_eligible as eligible, s.status
+             from billing.subscriptions s join billing.plans p on p.id = s.plan_id
+            where s.tenant_id = $1 for update of s`,
+          [b.tenantId],
+        );
+        const row = cur.rows[0];
+        if (row === undefined) throw new DomainError("NOT_FOUND", "Tenant has no subscription");
+        if (!row.eligible)
+          throw new DomainError("CONFLICT", "Tenant is not pay-as-you-go eligible");
+        if (row.plan_code === "payg")
+          throw new DomainError("CONFLICT", "Tenant is already pay-as-you-go");
+        if (row.status === "canceled")
+          throw new DomainError("CONFLICT", "Subscription is canceled");
+        // A trial ends by moving: the tenant is billed per unit from now.
+        const u = await tx.query<{ version: number }>(
+          `update billing.subscriptions
+              set plan_id = (select id from billing.plans where code = 'payg' and tenant_id is null),
+                  billing_currency = $2, trial_ends_at = null, updated_at = now(),
+                  status = case when status = 'trialing' then 'active' else status end,
+                  status_since = case when status = 'trialing' then now() else status_since end
+            where tenant_id = $1 returning entitlements_version as version`,
+          [b.tenantId, b.currency],
+        );
+        return {
+          status: 200,
+          body: { tenantId: b.tenantId, planCode: "payg", currency: b.currency },
+          audit: [
+            {
+              action: "billing.payg.moved",
+              entity: "billing.subscription",
+              entityId: b.tenantId,
+              before: { planCode: row.plan_code },
+              after: { planCode: "payg", currency: b.currency },
+              reason: b.reason,
+            },
+          ],
+          events: [changed(ctx, b.tenantId, u.rows[0]?.version ?? 1)],
         };
       },
     });

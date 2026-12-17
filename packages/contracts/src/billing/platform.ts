@@ -86,6 +86,21 @@ export const ExtendTrialBody = z.strictObject({
 export type ExtendTrialBody = z.infer<typeof ExtendTrialBody>;
 export const MAX_TRIAL_DAYS = 30;
 
+/** Pay-as-you-go (ADR 0038): platform staff mark a tenant eligible, then move it. Moving an ineligible tenant is refused. */
+export const SetPaygEligibleBody = z.strictObject({
+  tenantId: UUID,
+  eligible: z.boolean(),
+  reason: REASON,
+});
+export type SetPaygEligibleBody = z.infer<typeof SetPaygEligibleBody>;
+export const MoveToPaygBody = z.strictObject({
+  tenantId: UUID,
+  /** Currency of the monthly usage invoice. */
+  currency: z.enum(PLAN_CURRENCIES),
+  reason: REASON,
+});
+export type MoveToPaygBody = z.infer<typeof MoveToPaygBody>;
+
 /** Schedules a plan change for the end of the current period (platform staff). Applies at `effectiveAt`, not now. */
 export const ScheduleDowngradeBody = z.strictObject({
   tenantId: UUID,
