@@ -87,6 +87,8 @@ export function deliverInTx(
   timeoutMs: number,
   consumer: ConsumerDefinition,
   event: EventMessage,
+  /** Runs after the dead-letter row committed (kafka: copy to `*.dlq`). A throw counts as a parking failure. */
+  afterDeadLetter?: (error: string, attempts: number) => Promise<void>,
 ): Promise<"ok" | "failed"> {
   return deliver(
     deps,
@@ -107,8 +109,8 @@ export function deliverInTx(
         },
         timeoutMs,
       ),
-    (error, attempts) =>
-      inTx(
+    async (error, attempts) => {
+      await inTx(
         event,
         async (client) => {
           await recordDeadLetter(client, {
@@ -129,6 +131,8 @@ export function deliverInTx(
           });
         },
         timeoutMs,
-      ),
+      );
+      await afterDeadLetter?.(error, attempts);
+    },
   );
 }

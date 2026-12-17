@@ -12,10 +12,12 @@
   "scripts": {
     "lint": "eslint . --max-warnings 0",
     "typecheck": "tsc --noEmit",
+    "topics:provision": "node --env-file-if-exists=../../.env scripts/provision-topics.mts",
     "test": "vitest run --coverage"
   },
   "dependencies": {
     "@confluentinc/kafka-javascript": "1.11.1",
+    "@platformatic/kafka": "2.22.0",
     "@wise-biz/contracts": "workspace:*",
     "@wise-biz/db": "workspace:*",
     "@wise-biz/ids": "workspace:*",
