@@ -13,6 +13,14 @@ import type { WbModule } from "@wise-biz/module-kit";
 export { createTokenIssuer } from "./token-issuer.ts";
 export type { TokenIssuer } from "./token-issuer.ts";
 export { createBillingUsageConsumer } from "./consumer.ts";
+export {
+  DEFAULT_SETTINGS,
+  nextStep,
+  readSettings,
+  runLifecycle,
+  subscriptionSuspended,
+} from "./lifecycle.ts";
+export type { LifecycleDeps, LifecycleResult, LifecycleSettings } from "./lifecycle.ts";
 export { createEntitlementStore } from "./entitlement-store.ts";
 export type { EntitlementInputs, EntitlementStore } from "./entitlement-store.ts";
 

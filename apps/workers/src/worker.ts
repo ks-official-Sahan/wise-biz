@@ -28,6 +28,7 @@ import {
   createPartitionJob,
   createPeriodic,
 } from "@wise-biz/module-audit";
+import { runLifecycle } from "@wise-biz/module-billing";
 import { runImportSweep } from "@wise-biz/module-catalog";
 import {
   createFieldCrypto,
@@ -299,6 +300,8 @@ export function startWorker(
     inventoryJob("devices-missed-heartbeats", 5 * 60_000, () =>
       runMissedHeartbeats(inventoryDeps, env.DEVICE_SILENT_MINUTES),
     ),
+    // Trial end, unpaid invoices, grace and suspension (P2-09 #30). Hourly: the steps are day-scale.
+    inventoryJob("billing-lifecycle", HOUR_MS, () => runLifecycle(inventoryDeps)),
     // ECB publishes once a working day; hourly keeps a missed run cheap. Rows dedupe on the as-of time.
     ...(env.FX_PROVIDER === "ecb"
       ? [

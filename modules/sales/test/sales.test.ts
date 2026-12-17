@@ -241,6 +241,29 @@ describe("OpenShift", () => {
   });
 });
 
+describe("suspended subscription (P2-09 #30)", () => {
+  it("refuses a new shift, never cuts off an open one", async () => {
+    const t = terminal();
+    const shiftId = await open(t);
+    const suspended: SalesPorts = { ...ports, billing: { suspended: () => Promise.resolve(true) } };
+    const cmd = OpenShiftSchema.parse({
+      id: uuidv7(),
+      operatorId: OPERATOR,
+      businessDate: TODAY,
+      openedAt: new Date().toISOString(),
+      currency: "USD",
+      openingFloatMinor: 0,
+      meta: meta(t),
+    });
+    await fails(
+      tx((x) => openShift(x, suspended, t, cmd)),
+      "ENTITLEMENT_REQUIRED",
+    );
+    const r = await tx((x) => completeSale(x, suspended, t, sale(t, shiftId)));
+    expect(r.body.status).toBe("completed");
+  });
+});
+
 describe("CompleteSale", () => {
   it("writes the sale, lines, tenders, chain, stock, invoice, audit and events in one go", async () => {
     const t = terminal();

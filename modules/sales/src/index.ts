@@ -54,6 +54,7 @@ export type {
   SalesOptions,
   SalesPorts,
   StockMovement,
+  BillingPort,
   TenancyPort,
   TerminalContext,
 } from "./ports.ts";

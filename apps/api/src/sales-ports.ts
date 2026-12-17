@@ -1,3 +1,4 @@
+import { subscriptionSuspended } from "@wise-biz/module-billing";
 import { batchSalePrices, recordMovements, selectBatchesFefo } from "@wise-biz/module-inventory";
 import { knownFxRates, quote } from "@wise-biz/module-pricing";
 
@@ -9,6 +10,7 @@ import type { OperatorFacts, SalesPorts } from "@wise-biz/module-sales";
  * other. After extraction these become the contracts the services expose.
  */
 export const salesPorts: SalesPorts = {
+  billing: { suspended: subscriptionSuspended },
   inventory: { recordMovements, batches: batchSalePrices, selectBatchesFefo },
   pricing: {
     // The quote takes the batch facts through the same bridge, so a batch's own sale price wins as on the device.

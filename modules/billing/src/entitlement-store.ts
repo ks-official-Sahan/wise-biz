@@ -191,9 +191,15 @@ export function createEntitlementStore(opts: {
       };
     },
     async limit(tenantId, key) {
-      const f = resolve(await inputsFor(tenantId)).features.get(key);
+      const r = resolve(await inputsFor(tenantId));
+      // Grace freezes growth: a cap of 0 refuses every create at the shared requireWithinLimit check.
+      if (r.state === "growth_frozen") return 0;
+      const f = r.features.get(key);
       if (f?.enabled !== true) return 0;
       return typeof f.limit === "number" ? f.limit : null;
+    },
+    async suspended(tenantId) {
+      return resolve(await inputsFor(tenantId)).state === "suspended";
     },
     async summary(tenantId) {
       const inputs = await inputsFor(tenantId);
