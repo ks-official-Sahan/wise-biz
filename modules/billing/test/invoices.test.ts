@@ -14,7 +14,7 @@ import fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { createEntitlementStore } from "../src/entitlement-store.ts";
-import { createBillingModule, priceInvoice } from "../src/index.ts";
+import { createBillingModule, priceInvoice, runDowngrades } from "../src/index.ts";
 
 import type { AppEnv } from "@wise-biz/module-kit";
 import type pg from "pg";
@@ -71,9 +71,8 @@ async function tenant(status = "active") {
 }
 
 const billing = createBillingModule({ gateway: { adapter: sim } });
-function appFor(roles: string[], tenantId: string | null = null) {
+function appFor(roles: string[], tenantId: string | null = null, mod = billing) {
   const a = new OpenAPIHono<AppEnv>();
-  const mod = billing;
   const matrix = matrixFromRows(createCatalog(mod.permissions), [
     { role: "owner", permission: "billing:view" },
     { role: "owner", permission: "billing:manage" },
@@ -329,5 +328,121 @@ describe("gateway credentials", () => {
     expect(res.status).toBe(400);
     expect(out.join("")).not.toContain(SECRET);
     expect((await subOf(t))?.payment_due_at).not.toBeNull();
+  });
+});
+
+describe("invoice list, pay and webhook error branches", () => {
+  interface Ev {
+    type: string;
+    providerRef: string;
+    currency: string;
+    amountMinor: number;
+  }
+  let next: Ev | undefined;
+  let redirect: string | undefined = undefined;
+  const stub = {
+    provider: "simulator",
+    createIntent: () => Promise.resolve({ providerRef: `ref-${uuidv7()}`, redirectUrl: redirect }),
+    parseWebhook: () => Promise.resolve(next),
+  };
+  const mod = createBillingModule({ gateway: { adapter: stub as never } });
+  const noGw = createBillingModule();
+  const hookStub = () =>
+    appFor([], null, mod).request("/v1/billing/webhooks/simulator", { method: "POST", body: "{}" });
+
+  it("lists newest first with a keyset cursor, rejects a bad query", async () => {
+    const t = await tenant();
+    for (let i = 0; i < 3; i++) await issue(t);
+    const a = appFor(["owner"], t);
+    const p1 = (await (await a.request("/v1/billing/invoices?limit=2")).json()) as {
+      items: { number: number }[];
+      nextCursor: number | null;
+    };
+    expect(p1.items).toHaveLength(2);
+    expect(p1.nextCursor).toBe(p1.items[1]?.number);
+    const p2 = (await (
+      await a.request(`/v1/billing/invoices?limit=2&cursor=${String(p1.nextCursor)}`)
+    ).json()) as { items: unknown[]; nextCursor: number | null };
+    expect(p2.items).toHaveLength(1);
+    expect(p2.nextCursor).toBeNull();
+    expect((await a.request("/v1/billing/invoices?limit=0")).status).toBe(422);
+  });
+
+  it("pay: no gateway 409, unknown invoice 404, paid 409, gateway without a page 409", async () => {
+    const t = await tenant();
+    const inv = (await (await issue(t)).json()) as { id: string };
+    expect(
+      (await post(appFor(["owner"], t, noGw), "/v1/billing/invoices/pay", { invoiceId: inv.id }))
+        .status,
+    ).toBe(409);
+    const a = appFor(["owner"], t, mod);
+    expect((await post(a, "/v1/billing/invoices/pay", { invoiceId: uuidv7() })).status).toBe(404);
+    expect((await post(a, "/v1/billing/invoices/pay", { invoiceId: inv.id })).status).toBe(409);
+    redirect = "http://x.test/p";
+    expect((await post(a, "/v1/billing/invoices/pay", { invoiceId: inv.id })).status).toBe(200);
+    await post(staff(), "/v1/platform/billing/invoices/mark-paid", {
+      tenantId: t,
+      invoiceId: inv.id,
+      reference: "BANK-REF-1",
+      reason: "slip",
+    });
+    expect((await post(a, "/v1/billing/invoices/pay", { invoiceId: inv.id })).status).toBe(409);
+  });
+
+  it("webhook: wrong provider 404, other events ack, unknown ref 503, amount mismatch not settled", async () => {
+    expect(
+      (
+        await appFor([], null, mod).request("/v1/billing/webhooks/other", {
+          method: "POST",
+          body: "{}",
+        })
+      ).status,
+    ).toBe(404);
+    next = { type: "payment.failed", providerRef: "x", currency: "LKR", amountMinor: 1 };
+    expect((await hookStub()).status).toBe(200);
+    next = { type: "payment.succeeded", providerRef: "nope", currency: "LKR", amountMinor: 1 };
+    expect((await hookStub()).status).toBe(503);
+
+    const t = await tenant();
+    const inv = (await (await issue(t)).json()) as { id: string };
+    redirect = "http://x.test/p";
+    await post(appFor(["owner"], t, mod), "/v1/billing/invoices/pay", { invoiceId: inv.id });
+    const row = (
+      await admin.query<{ provider_ref: string }>(
+        "select provider_ref from billing.invoices where id = $1",
+        [inv.id],
+      )
+    ).rows[0];
+    next = {
+      type: "payment.succeeded",
+      providerRef: row?.provider_ref ?? "",
+      currency: "LKR",
+      amountMinor: 1,
+    };
+    expect((await hookStub()).status).toBe(200);
+    expect((await subOf(t))?.payment_due_at).not.toBeNull();
+  });
+
+  it("a failing scheduled downgrade is logged and retried, not thrown", async () => {
+    const t = await tenant();
+    await admin.query(
+      "update billing.subscriptions set pending_plan_id = $2, pending_effective_at = now() - interval '1 day' where tenant_id = $1",
+      [t, STARTER],
+    );
+    const errors: object[] = [];
+    const worker = createPool(db.url("worker"));
+    const broken = {
+      query: (...a: unknown[]) => (worker.query as (...x: unknown[]) => unknown)(...a),
+      connect: () => Promise.reject(new Error("db down")),
+    };
+    const n = await runDowngrades({
+      pool: broken as never,
+      ids: { uuidv7 },
+      now: () => new Date(),
+      logger: { error: (o: object) => void errors.push(o) },
+    });
+    await worker.end();
+    expect(n).toBe(0);
+    expect(errors).toHaveLength(1);
   });
 });

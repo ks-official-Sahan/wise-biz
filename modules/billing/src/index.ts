@@ -13,7 +13,7 @@ import type { InvoiceGateway } from "./invoices.ts";
 import type { WbModule } from "@wise-biz/module-kit";
 
 export type { InvoiceGateway } from "./invoices.ts";
-export { settleInvoice, priceInvoice } from "./invoices.ts";
+export { settleInvoice, priceInvoice, prorateUpgrade } from "./invoices.ts";
 export { createTokenIssuer } from "./token-issuer.ts";
 export type { TokenIssuer } from "./token-issuer.ts";
 export { runDowngrades } from "./downgrade.ts";

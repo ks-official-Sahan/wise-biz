@@ -33,6 +33,13 @@ export const MarkPaidBody = z.strictObject({
 });
 export type MarkPaidBody = z.infer<typeof MarkPaidBody>;
 
+/** Owner upgrades to a dearer plan now; the tenant is billed the prorated difference for the rest of the period. */
+export const UpgradeBody = z.strictObject({
+  planCode: z.string().min(1).max(64),
+  currency: z.enum(PLAN_CURRENCIES),
+});
+export type UpgradeBody = z.infer<typeof UpgradeBody>;
+
 export const InvoiceView = z.strictObject({
   id: z.string(),
   number: z.number().int().min(1),

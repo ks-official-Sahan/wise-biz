@@ -6,12 +6,13 @@ import {
   IssueInvoiceBody,
   MarkPaidBody,
   SubscriptionStatusChangedV1,
+  UpgradeBody,
   invoiceLabel,
 } from "@wise-biz/contracts";
 import { appendAudit, appendOutbox, withTenantTx } from "@wise-biz/db";
 import { DomainError } from "@wise-biz/errors";
 import { authorize, requireTenant, runCommand } from "@wise-biz/module-kit";
-import { add, money, taxFromExclusive } from "@wise-biz/money";
+import { add, money, multiply, sub as minus, taxFromExclusive } from "@wise-biz/money";
 import { WebhookSignatureError } from "@wise-biz/payments-adapters/gateway";
 import { z } from "zod";
 
@@ -135,14 +136,65 @@ export async function issueInvoice(
   if (sub.status === "canceled") throw new DomainError("CONFLICT", "Subscription is canceled");
   if (sub.amount === null || Number(sub.amount) <= 0)
     throw new DomainError("VALIDATION_FAILED", "The plan has no price in that currency");
+  return writeInvoice(tx, e, {
+    planCode: sub.plan_code,
+    currency,
+    subtotalMinor: Number(sub.amount),
+    periodEnd: MONTH_END(e.now),
+    reason,
+  });
+}
+
+const MONTH_END = (from: Date): Date => {
+  const d = new Date(from);
+  d.setUTCMonth(d.getUTCMonth() + 1);
+  return d;
+};
+const MONTH_PERIOD = (end: Date): Date => {
+  const d = new Date(end);
+  d.setUTCMonth(d.getUTCMonth() - 1);
+  return d;
+};
+
+/**
+ * Charge for moving from `oldMinor` to `newMinor` now: the price difference times the remaining fraction of the period
+ * (remainingMs / periodMs, clamped to [0, 1]). The only rounding is `@wise-biz/money`'s (half-even).
+ */
+export function prorateUpgrade(
+  oldMinor: number,
+  newMinor: number,
+  currency: string,
+  remainingMs: number,
+  periodMs: number,
+): number {
+  const num = Math.min(Math.max(Math.trunc(remainingMs), 0), periodMs);
+  return multiply(minus(money(newMinor, currency), money(oldMinor, currency)), {
+    num,
+    den: periodMs,
+  }).minor;
+}
+
+interface InvoiceDraft {
+  planCode: string;
+  currency: string;
+  subtotalMinor: number;
+  periodEnd: Date;
+  reason: string;
+}
+
+/** Shared by the period invoice and the prorated upgrade invoice: number, VAT, due date, payment_due_at, audit, event. */
+async function writeInvoice(
+  tx: TxHandle,
+  e: Env,
+  d: InvoiceDraft,
+): Promise<{ body: ReturnType<typeof view>; audit: AuditDraft[]; events: OutboxEvent[] }> {
+  const { currency, reason } = d;
   const cfg = await readSettings(tx);
   const vat = await tx.query<{ value: number }>(
     "select value from billing.settings where key = 'vat_rate_bps'",
   );
-  const p = priceInvoice(Number(sub.amount), currency, vat.rows[0]?.value ?? DEFAULT_VAT_BPS);
+  const p = priceInvoice(d.subtotalMinor, currency, vat.rows[0]?.value ?? DEFAULT_VAT_BPS);
   const due = new Date(e.now.getTime() + cfg.invoiceDueDays * 86_400_000);
-  const end = new Date(e.now);
-  end.setUTCMonth(end.getUTCMonth() + 1);
   const id = e.ids.uuidv7();
   // The counter row stays locked until this tx ends: concurrent issuers queue, a rollback returns the number.
   const n = await tx.query<{ n: string }>("select billing.next_invoice_number() as n");
@@ -155,7 +207,7 @@ export async function issueInvoice(
       e.tenantId,
       id,
       number,
-      sub.plan_code,
+      d.planCode,
       currency,
       p.subtotalMinor,
       vat.rows[0]?.value ?? DEFAULT_VAT_BPS,
@@ -163,7 +215,7 @@ export async function issueInvoice(
       p.totalMinor,
       e.now,
       due,
-      end,
+      d.periodEnd,
     ],
   );
   // payment_due_at = due date of the OLDEST unpaid invoice. Index: subscriptions_tenant_uq.
@@ -397,6 +449,111 @@ export function mountInvoiceRoutes(
         };
       },
     });
+    return res;
+  });
+
+  // Self-serve upgrade: the plan changes NOW (the subscriptions trigger bumps entitlements_version, the cache is dropped
+  // after commit) and a prorated invoice is issued in the same tx. A suspended tenant may upgrade (it stays suspended until
+  // the invoice is paid). A trial has no period: it is billed the full new price for a fresh month. Cancels a pending downgrade.
+  app.post("/v1/billing/upgrade", async (c) => {
+    const res = await runCommand(c, deps, {
+      permission: "billing:manage",
+      allowSuspended: true,
+      input: UpgradeBody,
+      handler: async (tx, b, ctx) => {
+        const tenantId = ctx.tenant.tenantId;
+        const r = await tx.query<{
+          status: string;
+          plan_id: string;
+          period_end: Date | null;
+          old_price: string | null;
+          new_id: string | null;
+          new_mode: string | null;
+          new_price: string | null;
+        }>(
+          // Index: subscriptions_tenant_uq, plans_code_uq, plan_prices pkey (plan_id, currency).
+          `select s.status, s.plan_id, s.current_period_end as period_end, op.amount_minor as old_price,
+                  np.id as new_id, np.billing_mode as new_mode, npp.amount_minor as new_price
+             from billing.subscriptions s
+             left join billing.plan_prices op on op.plan_id = s.plan_id and op.currency = $3
+             left join billing.plans np on np.code = $2 and np.tenant_id is null
+             left join billing.plan_prices npp on npp.plan_id = np.id and npp.currency = $3
+            where s.tenant_id = $1 for update of s`,
+          [tenantId, b.planCode, b.currency],
+        );
+        const s = r.rows[0];
+        if (s === undefined) throw new DomainError("NOT_FOUND", "Tenant has no subscription");
+        if (s.new_id === null || s.new_mode !== "fixed" || b.planCode === "trial")
+          throw new DomainError("VALIDATION_FAILED", "unknown plan code");
+        if (s.status === "canceled") throw new DomainError("CONFLICT", "Subscription is canceled");
+        if (s.new_price === null || Number(s.new_price) <= 0)
+          throw new DomainError("VALIDATION_FAILED", "The plan has no price in that currency");
+        const oldMinor = Number(s.old_price ?? 0);
+        const newMinor = Number(s.new_price);
+        if (s.plan_id === s.new_id || newMinor <= oldMinor)
+          throw new DomainError("CONFLICT", "Not an upgrade; schedule a downgrade instead");
+        const now = ctx.now;
+        const live = s.period_end !== null && s.period_end > now;
+        const periodEnd = live && s.period_end !== null ? s.period_end : MONTH_END(now);
+        const subtotal = live
+          ? prorateUpgrade(
+              oldMinor,
+              newMinor,
+              b.currency,
+              periodEnd.getTime() - now.getTime(),
+              periodEnd.getTime() - MONTH_PERIOD(periodEnd).getTime(),
+            )
+          : newMinor;
+        const u = await tx.query<{ v: number }>(
+          `update billing.subscriptions
+              set plan_id = $2, current_period_end = $3, pending_plan_id = null, pending_effective_at = null,
+                  status = case when status = 'trialing' then 'active' else status end
+            where tenant_id = $1 returning entitlements_version as v`,
+          [tenantId, s.new_id, periodEnd],
+        );
+        const version = u.rows[0]?.v ?? 1;
+        const e: Env = {
+          tenantId,
+          now,
+          ids: ctx.ids,
+          requestId: ctx.requestId,
+          actor: { type: "user", id: ctx.userId },
+        };
+        const inv = await writeInvoice(tx, e, {
+          planCode: b.planCode,
+          currency: b.currency,
+          subtotalMinor: subtotal,
+          periodEnd,
+          reason: "upgrade",
+        });
+        return {
+          status: 200,
+          body: { planCode: b.planCode, version, invoice: inv.body },
+          audit: [
+            {
+              action: "billing.plan.upgraded",
+              entity: "billing.subscription",
+              entityId: tenantId,
+              before: { planId: s.plan_id },
+              after: { planCode: b.planCode, subtotalMinor: subtotal },
+            },
+            ...inv.audit,
+          ],
+          events: [
+            {
+              id: ctx.ids.uuidv7(),
+              topic: BILLING_TOPIC,
+              key: tenantId,
+              type: EntitlementsChangedV1.type,
+              version: EntitlementsChangedV1.version,
+              payload: { tenantId, version },
+            },
+            ...inv.events,
+          ],
+        };
+      },
+    });
+    if (res.ok) onChanged(requireTenant(c as Context<AppEnv>).tenantId);
     return res;
   });
 
