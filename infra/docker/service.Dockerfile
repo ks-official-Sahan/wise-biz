@@ -18,6 +18,15 @@ COPY . .
 # Production dependencies of this app and of the workspace packages it uses, linked from the store (no network).
 RUN --mount=type=cache,id=pnpm,target=/pnpm/store --mount=type=cache,id=pnpm-meta,target=/root/.cache/pnpm \
     pnpm install --offline --frozen-lockfile --prod --filter "@wise-biz/${APP}..." --ignore-scripts
+# Scripts stay off for every dependency, except the one native client: @confluentinc/kafka-javascript downloads its
+# prebuilt librdkafka binding in its install script (needs network; docs/adr/0045-kafka-native-binary-in-images.md).
+# Skipped for apps that do not depend on it. `ls` then `test` fails the build if the binding did not land.
+RUN set -eu; \
+    pkg=$(ls -d node_modules/.pnpm/@confluentinc+kafka-javascript@*/node_modules/@confluentinc/kafka-javascript 2>/dev/null | head -1 || true); \
+    if [ -n "$pkg" ]; then \
+      pnpm rebuild @confluentinc/kafka-javascript; \
+      test -n "$(find "$pkg/build" -name '*.node' | head -1)"; \
+    fi
 
 FROM node:${NODE_VERSION}-slim AS run
 ARG APP

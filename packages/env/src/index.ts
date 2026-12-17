@@ -16,6 +16,8 @@ export {
   identityDbEnv,
   inviteEnv,
   pinEnv,
+  eventBusEnv,
+  kafkaClientEnv,
   kafkaEnv,
   mailEnv,
   observabilityEnv,

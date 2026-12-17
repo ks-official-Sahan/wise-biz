@@ -5,6 +5,7 @@ import {
   assertProductionEnv,
   consoleEnv,
   demoSeedEnv,
+  eventBusEnv,
   defineEnv,
   inviteEnv,
   mailEnv,
@@ -145,5 +146,43 @@ describe("registry", () => {
     for (const key of ["mail", "invite", "console", "webauthn", "demoSeed"]) {
       expect(ALL_ENV_FRAGMENTS).toHaveProperty(key);
     }
+  });
+});
+
+describe("EVENT_BUS=kafka in production", () => {
+  const kafka = {
+    ...prod,
+    EVENT_BUS: "kafka",
+    KAFKA_BROKERS: "b:9093",
+    KAFKA_TLS: "true",
+    KAFKA_SASL_MECHANISM: "scram-sha-512",
+    KAFKA_SASL_USERNAME: "wb",
+    KAFKA_SASL_PASSWORD: "a-real-password-value",
+  };
+  it("defaults to pg and needs no Kafka settings", () => {
+    expect(defineEnv(eventBusEnv, {}).EVENT_BUS).toBe("pg");
+    expect(() => {
+      assertProductionEnv({ ...prod, EVENT_BUS: "pg" });
+    }).not.toThrow();
+  });
+  it("requires brokers, TLS and SASL", () => {
+    expect(() => {
+      assertProductionEnv(kafka);
+    }).not.toThrow();
+    for (const key of [
+      "KAFKA_BROKERS",
+      "KAFKA_TLS",
+      "KAFKA_SASL_USERNAME",
+      "KAFKA_SASL_PASSWORD",
+    ]) {
+      expect(() => {
+        assertProductionEnv({ ...kafka, [key]: "" });
+      }).toThrow(new RegExp(key));
+    }
+  });
+  it("rejects a placeholder SASL password and does not echo it", () => {
+    expect(() => {
+      assertProductionEnv({ ...kafka, KAFKA_SASL_PASSWORD: "change-me-please" });
+    }).toThrow(/KAFKA_SASL_PASSWORD: dev placeholder/);
   });
 });

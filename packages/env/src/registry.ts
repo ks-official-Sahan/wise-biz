@@ -11,6 +11,7 @@ import {
   identityDbEnv,
   inviteEnv,
   pinEnv,
+  eventBusEnv,
   kafkaEnv,
   mailEnv,
   observabilityEnv,
@@ -30,6 +31,7 @@ export type EnvShape = Readonly<Record<string, z.ZodType>>;
 export const ALL_ENV_FRAGMENTS = {
   database: databaseEnv,
   redis: redisEnv,
+  eventBus: eventBusEnv,
   kafka: kafkaEnv,
   auth: authEnv,
   storage: storageEnv,

@@ -120,6 +120,21 @@ describe("relay leases", () => {
   });
 });
 
+describe("releaseClaims refund", () => {
+  it("refundAttempt gives the claim's attempt back; a plain release keeps it", async () => {
+    await seed(2, [A]);
+    const rows = await claimOutboxBatch(worker, { workerId: W });
+    const k = keys(rows);
+    await releaseClaims(worker, k.slice(0, 1), W, { refundAttempt: true });
+    await releaseClaims(worker, k.slice(1), W);
+    const r = await sql<{ id: string; attempts: number }>(
+      "select id, attempts from infra.outbox order by attempts",
+    );
+    expect(r.map((x) => x.attempts)).toEqual([0, 1]);
+    expect(r[0]?.id).toBe(k[0]?.id);
+  });
+});
+
 describe("prune", () => {
   it("pruneOutbox deletes only old published rows, in batches", async () => {
     await seed(10, [A]);

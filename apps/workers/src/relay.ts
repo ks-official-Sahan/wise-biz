@@ -115,9 +115,9 @@ export function createRelay(opts: RelayOptions): Relay {
       wakers.add(done);
     });
 
-  async function release(rows: readonly OutboxKey[]): Promise<void> {
+  async function release(rows: readonly OutboxKey[], refundAttempt = false): Promise<void> {
     try {
-      await releaseClaims(pool, rows.map(keyOf), workerId);
+      await releaseClaims(pool, rows.map(keyOf), workerId, { refundAttempt });
     } catch (err) {
       // lease expiry still frees the rows; just say so
       logError({ err, workerId, count: rows.length }, "relay releaseClaims failed");
@@ -147,7 +147,7 @@ export function createRelay(opts: RelayOptions): Relay {
       await markPublished(pool, delivered.map(keyOf), workerId);
     }
     if (result.failed.length > 0) {
-      await release(result.failed);
+      await release(result.failed, result.transient === true); // outage: do not count the attempt
       metric("relay_error", result.failed.length);
       throw new Error(`${String(result.failed.length)} event(s) failed to deliver`);
     }

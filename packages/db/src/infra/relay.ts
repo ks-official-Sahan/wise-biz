@@ -109,19 +109,25 @@ export async function markPublished(
   return res.rowCount ?? 0;
 }
 
-/** Drop this worker's lease so the rows are retried at once (after a publish failure). Returns rows changed. */
+/**
+ * Drop this worker's lease so the rows are retried at once (after a publish failure). `refundAttempt` gives back
+ * the attempt the claim counted: a broker outage is not the row's fault and must not walk it to quarantine.
+ * Returns rows changed.
+ */
 export async function releaseClaims(
   pool: Pool,
   keys: readonly OutboxKey[],
   workerId: string,
+  opts: { refundAttempt?: boolean } = {},
 ): Promise<number> {
   if (keys.length === 0) return 0;
   const res = await pool.query(
-    `update infra.outbox o set claimed_until = null
+    `update infra.outbox o set claimed_until = null,
+            attempts = case when $4::boolean then greatest(o.attempts - 1, 0) else o.attempts end
        from unnest($1::uuid[], $2::uuid[]) as k(tenant_id, id)
       where o.tenant_id = k.tenant_id and o.id = k.id
         and o.published_at is null and o.claimed_by = $3`,
-    [...split(keys), workerId],
+    [...split(keys), workerId, opts.refundAttempt === true],
   );
   return res.rowCount ?? 0;
 }

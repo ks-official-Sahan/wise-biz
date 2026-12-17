@@ -47,4 +47,6 @@ export type EventRef = Readonly<{ tenantId: string; id: string }>;
 export type PublishResult = Readonly<{
   delivered: readonly EventRef[];
   failed: readonly EventRef[];
+  /** True when every failure was transport-level (broker unreachable, timeout): the rows are fine, retry without counting an attempt. */
+  transient?: boolean;
 }>;

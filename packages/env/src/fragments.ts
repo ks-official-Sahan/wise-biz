@@ -22,7 +22,21 @@ export const redisEnv = {
   REDIS_URL: redisUrl,
 };
 
+/** Which `EventBus` adapter the workers run: in-process, Postgres (default), or Kafka. */
+export const eventBusEnv = {
+  EVENT_BUS: z.enum(["memory", "pg", "kafka"]).default("pg"),
+};
+
+/** TLS and SASL for the Kafka client. Required outside local development when EVENT_BUS=kafka (assertProductionEnv). */
+export const kafkaClientEnv = {
+  KAFKA_TLS: z.stringbool().optional(),
+  KAFKA_SASL_MECHANISM: z.enum(["plain", "scram-sha-256", "scram-sha-512"]).optional(),
+  KAFKA_SASL_USERNAME: z.string().min(1).optional(),
+  KAFKA_SASL_PASSWORD: z.string().min(1).optional(),
+};
+
 export const kafkaEnv = {
+  ...kafkaClientEnv,
   KAFKA_BROKERS: z
     .string()
     .transform((v) =>

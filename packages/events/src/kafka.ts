@@ -12,6 +12,25 @@ import type { BusLogger, EventMessage, EventRef, OnMetric, PublishResult } from 
 import type { Pool } from "pg";
 
 export const DEFAULT_KAFKA_HANDLER_TIMEOUT_MS = 30_000;
+/** Bound on one produce (librdkafka `message.timeout.ms`) and on the first connect. Far below the relay lease. */
+export const DEFAULT_KAFKA_SEND_TIMEOUT_MS = 15_000;
+
+/** SASL credentials. Secret parameters: passed straight to the client, never logged. */
+export type KafkaSasl = Readonly<{
+  mechanism: "plain" | "scram-sha-256" | "scram-sha-512";
+  username: string;
+  password: string;
+}>;
+
+/** Test seams at the adapter boundary (crash and outage simulation). A throw simulates the failure. */
+export type KafkaFaults = Readonly<{
+  /** Before each producer connect attempt. */
+  connect?: () => void | Promise<void>;
+  /** Before each producer send, per topic. */
+  send?: (topic: string) => void | Promise<void>;
+  /** After a record's handler tx committed, before its offset is stored (crash between commit and offset). */
+  afterHandle?: (event: EventMessage, consumer: string) => void | Promise<void>;
+}>;
 
 export type KafkaBusOptions = Readonly<{
   /** Bootstrap servers, `host:port`. */
@@ -32,7 +51,31 @@ export type KafkaBusOptions = Readonly<{
   partitionsConsumedConcurrently?: number;
   /** Wait before a record whose dead-letter parking failed is re-read (default 1000 ms). */
   redeliverDelayMs?: number;
+  /** TLS to the brokers. */
+  ssl?: boolean;
+  sasl?: KafkaSasl;
+  /** Produce and first-connect bound (default 15 s). */
+  sendTimeoutMs?: number;
+  faults?: KafkaFaults;
 }>;
+
+/** Errors that mean the record itself is bad; everything else is the broker or the network and is transient. */
+const PERMANENT =
+  /UNKNOWN_TOPIC|unknown topic|MSG_SIZE_TOO_LARGE|message size too large|INVALID_MSG|invalid message/i;
+const isTransient = (err: unknown): boolean =>
+  !PERMANENT.test(
+    `${(err as { code?: unknown } | null)?.code as string} ${String((err as Error | null)?.message)}`,
+  );
+
+const withTimeout = <T>(p: Promise<T>, ms: number, what: string): Promise<T> =>
+  new Promise<T>((resolve, reject) => {
+    const t = setTimeout(() => {
+      reject(new Error(`${what} timed out after ${String(ms)} ms`));
+    }, ms);
+    p.then(resolve, reject).finally(() => {
+      clearTimeout(t);
+    });
+  });
 
 /** Wire format (record value). Headers ride inside so non-string values survive the round trip. */
 type Envelope = Readonly<{
@@ -113,14 +156,32 @@ export function createKafkaBus(opts: KafkaBusOptions): EventBus {
   const router = new ConsumerRouter();
   const pending: ConsumerDefinition[] = [];
   const running: KafkaJS.Consumer[] = [];
+  const sendTimeoutMs = opts.sendTimeoutMs ?? DEFAULT_KAFKA_SEND_TIMEOUT_MS;
+  const faults = opts.faults;
   const kafka = new KafkaJS.Kafka({
-    kafkaJS: { clientId: opts.clientId ?? "wise-biz", brokers: [...opts.brokers] },
+    kafkaJS: {
+      clientId: opts.clientId ?? "wise-biz",
+      brokers: [...opts.brokers],
+      ...(opts.ssl !== undefined && { ssl: opts.ssl }),
+      ...(opts.sasl !== undefined && { sasl: { ...opts.sasl } }),
+    },
   });
-  const producer = kafka.producer({ kafkaJS: { idempotent: true, acks: -1 } });
+  const producer = kafka.producer({
+    kafkaJS: { idempotent: true, acks: -1 },
+    "message.timeout.ms": sendTimeoutMs, // default 300 s would outlive the relay lease
+  });
   let producerUp: Promise<void> | undefined;
   let stopped = false;
 
-  const connectProducer = (): Promise<void> => (producerUp ??= producer.connect());
+  // A failed connect is not cached: the next publish tries again.
+  const connectProducer = (): Promise<void> =>
+    (producerUp ??= (async () => {
+      await faults?.connect?.();
+      await withTimeout(producer.connect(), sendTimeoutMs, "kafka producer connect");
+    })().catch((err: unknown) => {
+      producerUp = undefined;
+      throw err;
+    }));
 
   async function startConsumer(c: ConsumerDefinition): Promise<void> {
     const mine = new ConsumerRouter();
@@ -133,10 +194,7 @@ export function createKafkaBus(opts: KafkaBusOptions): EventBus {
         allowAutoTopicCreation: false,
       },
     });
-    await consumer.connect();
-    await consumer.subscribe({ topics: [...opts.topics] });
-    running.push(consumer);
-    await consumer.run({
+    const runConfig: KafkaJS.ConsumerRunConfig = {
       partitionsConsumedConcurrently: opts.partitionsConsumedConcurrently ?? 4,
       eachMessage: async ({ topic, message }) => {
         let event: EventMessage;
@@ -175,12 +233,34 @@ export function createKafkaBus(opts: KafkaBusOptions): EventBus {
           await sleep(redeliverDelayMs);
           throw new Error("dead-letter parking failed; record will be re-read");
         }
+        await faults?.afterHandle?.(event, c.name);
       },
-    });
+    };
+    running.push(consumer);
+    try {
+      await consumer.connect();
+      await consumer.subscribe({ topics: [...opts.topics] });
+      await consumer.run(runConfig);
+    } catch (err) {
+      running.splice(running.indexOf(consumer), 1);
+      await consumer.disconnect().catch(() => undefined);
+      throw err;
+    }
   }
 
   async function run(batch: readonly EventMessage[]): Promise<PublishResult> {
-    await connectProducer();
+    try {
+      await connectProducer();
+    } catch (err) {
+      safe(() => {
+        logger.error({ count: batch.length, ...describeError(err) }, "kafka connect failed");
+      });
+      return {
+        delivered: [],
+        failed: batch.map((e): EventRef => ({ tenantId: e.tenantId, id: e.id })),
+        transient: true,
+      };
+    }
     const byTopic = new Map<string, EventMessage[]>();
     for (const e of batch) {
       const list = byTopic.get(e.topic);
@@ -189,10 +269,12 @@ export function createKafkaBus(opts: KafkaBusOptions): EventBus {
     }
     const delivered: EventRef[] = [];
     const failed: EventRef[] = [];
+    const state = { permanent: false };
     await Promise.all(
       [...byTopic].map(async ([topic, events]) => {
         const refs = events.map((e): EventRef => ({ tenantId: e.tenantId, id: e.id }));
         try {
+          await faults?.send?.(topic);
           await producer.send({
             topic,
             messages: events.map((e) => ({
@@ -210,16 +292,29 @@ export function createKafkaBus(opts: KafkaBusOptions): EventBus {
             );
           });
           failed.push(...refs);
+          if (!isTransient(err)) state.permanent = true;
         }
       }),
     );
-    return { delivered, failed };
+    return failed.length > 0 && !state.permanent
+      ? { delivered, failed, transient: true }
+      : { delivered, failed };
   }
 
   async function start(): Promise<void> {
     if (stopped) throw new Error("event bus stopped");
     await connectProducer();
-    await Promise.all(pending.splice(0).map(startConsumer));
+    const batch = pending.splice(0);
+    const results = await Promise.allSettled(batch.map(startConsumer));
+    const errors: unknown[] = [];
+    results.forEach((r, i) => {
+      const c = batch[i];
+      if (r.status === "rejected" && c !== undefined) {
+        errors.push(r.reason);
+        pending.push(c); // retried by the next start()
+      }
+    });
+    if (errors.length > 0) throw new AggregateError(errors, "kafka consumers failed to start");
   }
 
   return {
@@ -229,7 +324,15 @@ export function createKafkaBus(opts: KafkaBusOptions): EventBus {
     },
     publish: async (batch) => {
       if (stopped) throw new Error("event bus stopped");
-      await start(); // consumers registered since the last start begin reading before the first send
+      try {
+        await start(); // consumers registered since the last start begin reading before the first send
+      } catch (err) {
+        // A consumer that cannot start must not block publishing; the worker retries start().
+        // A connect failure is reported per event by run() (transient), not thrown.
+        safe(() => {
+          logger.error(describeError(err), "kafka consumer start failed; will retry");
+        });
+      }
       return run(batch);
     },
     start,

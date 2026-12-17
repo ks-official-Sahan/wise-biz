@@ -19,7 +19,6 @@ import {
   storefrontEnv,
   workerEnv,
 } from "@wise-biz/env";
-import { createPgBus } from "@wise-biz/events";
 import { uuidv7 } from "@wise-biz/ids";
 import { createMailer, mailerLogHooks } from "@wise-biz/mailer";
 import {
@@ -56,6 +55,7 @@ import { captureQuotaBlocked } from "@wise-biz/observability";
 import { createSimulatorClient } from "@wise-biz/payments-adapters/simulator";
 import { createMemoryStore, guardFromEnv, storeFromEnv } from "@wise-biz/storage";
 
+import { BUS_ENV, createBus, startBusInBackground } from "./bus.ts";
 import { createConsumers } from "./consumers.ts";
 import { createLogger } from "./logger.ts";
 import { OLDEST_UNCHAINED_SQL, createMetrics } from "./metrics.ts";
@@ -64,7 +64,7 @@ import { createRelay } from "./relay.ts";
 import { settleSteps } from "./shutdown.ts";
 
 import type { EnvSource } from "@wise-biz/env";
-import type { ConsumerDefinition, OnMetric } from "@wise-biz/events";
+import type { ConsumerDefinition, EventBus, OnMetric } from "@wise-biz/events";
 import type { AuditOnMetric } from "@wise-biz/module-audit";
 import type { CampaignMailer } from "@wise-biz/module-customers";
 import type { MailPort, PushPort } from "@wise-biz/module-notifications";
@@ -76,6 +76,7 @@ export const WORKER_ENV = {
   ...workerEnv,
   ...chainerEnv,
   ...paymentsEnv,
+  ...BUS_ENV,
   REDIS_URL: redisEnv.REDIS_URL.optional(),
 };
 /** Only the default consumer set needs these (invite email); an explicit consumer list does not require them. */
@@ -106,6 +107,7 @@ export function startWorker(
   consumers?: readonly ConsumerDefinition[],
   onMetricOverride?: OnMetric,
   onAuditMetricOverride?: AuditOnMetric,
+  busOverride?: EventBus,
 ): RunningWorker {
   assertProductionEnv(source);
   const env = defineEnv(WORKER_ENV, source);
@@ -189,13 +191,12 @@ export function startWorker(
   });
   const onMetric = onMetricOverride ?? metrics.onMetric;
   const onAuditMetric = onAuditMetricOverride ?? metrics.onAuditMetric;
-  const bus = createPgBus({
-    pool,
-    logger,
-    onMetric,
-    handlerTimeoutMs: env.WORKER_HANDLER_TIMEOUT_MS,
-  });
+  const bus =
+    busOverride ??
+    createBus(env, { pool, logger, onMetric, handlerTimeoutMs: env.WORKER_HANDLER_TIMEOUT_MS });
   for (const c of consumerSet) bus.subscribe(c);
+  // Kafka consumers must run even when the outbox is idle; retried in the background, never blocks the relay.
+  const stopBusStart = env.EVENT_BUS === "kafka" ? startBusInBackground(bus, logger) : undefined;
   const relay = createRelay({
     pool,
     bus,
@@ -403,6 +404,7 @@ export function startWorker(
       const failed = [
         ...(await settleSteps(
           [
+            { name: "bus-start", run: () => Promise.resolve(stopBusStart?.()) },
             { name: "relay", run: () => relay.stop() },
             ...loops.map((l, i) => ({ name: `loop-${String(i)}`, run: () => l.stop() })),
           ],

@@ -154,5 +154,19 @@ export function assertProductionEnv(source: EnvSource = process.env): void {
       "wildcard origin is not allowed in production (credentials are on)",
     );
   }
+  if (env.EVENT_BUS === "kafka") {
+    // The broker link carries every tenant's events: encrypted and authenticated, never open.
+    for (const key of [
+      "KAFKA_BROKERS",
+      "KAFKA_SASL_MECHANISM",
+      "KAFKA_SASL_USERNAME",
+      "KAFKA_SASL_PASSWORD",
+    ]) {
+      if ((env[key] ?? "") === "") problems.set(key, "required when EVENT_BUS=kafka");
+    }
+    if (!/^(true|1|yes|on|y)$/i.test(env.KAFKA_TLS ?? "")) {
+      problems.set("KAFKA_TLS", "must be true when EVENT_BUS=kafka");
+    }
+  }
   if (problems.size > 0) throw new EnvError(problems);
 }
