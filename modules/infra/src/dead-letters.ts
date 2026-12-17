@@ -1,7 +1,15 @@
-import { appendAudit } from "@wise-biz/db";
+import { createHash } from "node:crypto";
+
+import { appendAudit, lockIdempotencyKey, saveIdempotencyResponse } from "@wise-biz/db";
 import { withPlatformTx } from "@wise-biz/db/platform";
 import { DomainError } from "@wise-biz/errors";
-import { requireUser } from "@wise-biz/module-kit";
+import {
+  DEFAULT_IDEMPOTENCY_TTL_MS,
+  IDEMPOTENCY_HEADER,
+  REPLAYED_HEADER,
+  requestHash,
+  requireUser,
+} from "@wise-biz/module-kit";
 import { PLATFORM_ADMIN_ROLE } from "@wise-biz/policy";
 import { z } from "zod";
 
@@ -22,6 +30,10 @@ export const staffOnly: MiddlewareHandler<AppEnv> = async (c, next) => {
     throw new DomainError("NOT_FOUND", "Not found");
   await next();
 };
+
+/** Idempotency rows are tenant-keyed; staff batches span tenants, so they live under this fixed scope, per actor. */
+const PLATFORM_SCOPE = "00000000-0000-0000-0000-000000000000";
+const KEY_RE = /^[A-Za-z0-9_-]{8,255}$/;
 
 const uuid = z.uuid();
 const Filter = z.strictObject({
@@ -223,6 +235,9 @@ export function mountDeadLetterRoutes(app: OpenAPIHono<AppEnv>, deps: ModuleDeps
 
   /** Replay request and discard share target selection; only the UPDATE differs. */
   const batch = (kind: "replay" | "discard") => async (c: Context<AppEnv>) => {
+    const header = c.req.header(IDEMPOTENCY_HEADER);
+    if (header === undefined || !KEY_RE.test(header))
+      throw new DomainError("VALIDATION_FAILED", `${IDEMPOTENCY_HEADER} header is required`);
     const body = BatchBody.safeParse(await c.req.json().catch(() => null));
     if (!body.success) invalid(body.error.issues, "request");
     const b = body.data;
@@ -230,59 +245,89 @@ export function mountDeadLetterRoutes(app: OpenAPIHono<AppEnv>, deps: ModuleDeps
       throw new DomainError("VALIDATION_FAILED", "send exactly one of ids or filter");
     const userId = actor(c);
     const requestId = c.get("requestId");
-    const { done, more } = await withPlatformTx(
+    const path = `${BASE}/${kind}`;
+    const key = `dl:${createHash("sha256").update(`${userId}:${header}`).digest("hex")}`;
+    const hash = requestHash("POST", path, body.data);
+    const stored = await withPlatformTx(
       deps.pool,
       { reason: b.reason, requestId, actorId: userId },
       async (tx) => {
-        // Target set: open rows only (replay also needs the stored envelope and no pending request).
-        const params: unknown[] = [];
-        const where = ["status = 'open'"];
-        if (kind === "replay") where.push("type is not null", "replay_requested_at is null");
-        let limit = MAX_BATCH + 1;
-        if (b.ids !== undefined) {
-          params.push(
-            b.ids.map((i) => i.tenantId),
-            b.ids.map((i) => i.id),
+        await tx.query("select set_config('app.tenant_id', $1, true)", [PLATFORM_SCOPE]);
+        const lock = await lockIdempotencyKey(tx, { key, requestHash: hash });
+        if (lock.state === "replay") return { bodyText: lock.response.bodyText, replayed: true };
+        if (lock.state === "mismatch")
+          throw new DomainError(
+            "IDEMPOTENCY_MISMATCH",
+            `${IDEMPOTENCY_HEADER} was used with a different request`,
           );
-          where.push(`(tenant_id, id) in (select * from unnest($1::uuid[], $2::uuid[]))`);
-          limit = b.ids.length;
-        } else if (b.filter !== undefined) {
-          where.push(...conditions(b.filter, params));
-        }
-        params.push(limit);
-        // Index: dead_letters_pkey (ids) / dead_letters_tenant_status_idx / dead_letters_status_idx (filter).
-        const picked = await tx.query<{ tenant_id: string; id: string }>(
-          `select tenant_id, id from infra.dead_letters where ${where.join(" and ")}
+        await tx.query("select set_config('app.tenant_id', '', true)");
+        const result = await (async () => {
+          // Target set: open rows only (replay also needs the stored envelope and no pending request).
+          const params: unknown[] = [];
+          const where = ["status = 'open'"];
+          if (kind === "replay") where.push("type is not null", "replay_requested_at is null");
+          let limit = MAX_BATCH + 1;
+          if (b.ids !== undefined) {
+            params.push(
+              b.ids.map((i) => i.tenantId),
+              b.ids.map((i) => i.id),
+            );
+            where.push(`(tenant_id, id) in (select * from unnest($1::uuid[], $2::uuid[]))`);
+            limit = b.ids.length;
+          } else if (b.filter !== undefined) {
+            where.push(...conditions(b.filter, params));
+          }
+          params.push(limit);
+          // Index: dead_letters_pkey (ids) / dead_letters_tenant_status_idx / dead_letters_status_idx (filter).
+          const picked = await tx.query<{ tenant_id: string; id: string }>(
+            `select tenant_id, id from infra.dead_letters where ${where.join(" and ")}
               order by failed_at, id limit $${String(params.length)}`,
-          params,
-        );
-        const more = picked.rows.length > MAX_BATCH;
-        const rows = picked.rows.slice(0, MAX_BATCH);
-        if (rows.length === 0) return { done: 0, more: false };
-        const set =
-          kind === "replay"
-            ? "replay_requested_at = now(), replay_requested_by = $3, replay_reason = $4"
-            : "status = 'discarded', resolved_by = $3, resolved_at = now(), discard_reason = $4, replay_requested_at = null";
-        const updated = await tx.query<{ tenant_id: string }>(
-          `update infra.dead_letters set ${set}
+            params,
+          );
+          const more = picked.rows.length > MAX_BATCH;
+          const rows = picked.rows.slice(0, MAX_BATCH);
+          if (rows.length === 0) return { done: 0, more: false };
+          const set =
+            kind === "replay"
+              ? "replay_requested_at = now(), replay_requested_by = $3, replay_reason = $4"
+              : "status = 'discarded', resolved_by = $3, resolved_at = now(), discard_reason = $4, replay_requested_at = null";
+          const updated = await tx.query<{ tenant_id: string }>(
+            `update infra.dead_letters set ${set}
               where (tenant_id, id) in (select * from unnest($1::uuid[], $2::uuid[])) and status = 'open'
               returning tenant_id`,
-          [rows.map((r) => r.tenant_id), rows.map((r) => r.id), userId, b.reason],
-        );
-        await auditPerTenant(tx, updated.rows, {
-          action:
-            kind === "replay"
-              ? "infra.dead_letter.replay_requested"
-              : "infra.dead_letter.discarded",
-          actorId: userId,
-          reason: b.reason,
-          requestId,
-          ...(b.filter === undefined ? {} : { filter: b.filter }),
+            [rows.map((r) => r.tenant_id), rows.map((r) => r.id), userId, b.reason],
+          );
+          await auditPerTenant(tx, updated.rows, {
+            action:
+              kind === "replay"
+                ? "infra.dead_letter.replay_requested"
+                : "infra.dead_letter.discarded",
+            actorId: userId,
+            reason: b.reason,
+            requestId,
+            ...(b.filter === undefined ? {} : { filter: b.filter }),
+          });
+          return { done: updated.rows.length, more };
+        })();
+        const out =
+          kind === "replay"
+            ? { requested: result.done, more: result.more }
+            : { discarded: result.done, more: result.more };
+        const bodyText = JSON.stringify(out);
+        await tx.query("select set_config('app.tenant_id', $1, true)", [PLATFORM_SCOPE]);
+        await saveIdempotencyResponse(tx, {
+          key,
+          requestHash: hash,
+          response: { status: 200, bodyText, headers: {} },
+          ttlMs: DEFAULT_IDEMPOTENCY_TTL_MS,
         });
-        return { done: updated.rows.length, more };
+        return { bodyText, replayed: false };
       },
     );
-    return c.json(kind === "replay" ? { requested: done, more } : { discarded: done, more });
+    return c.body(stored.bodyText, 200, {
+      "content-type": "application/json; charset=UTF-8",
+      ...(stored.replayed ? { [REPLAYED_HEADER]: "true" } : {}),
+    });
   };
   app.post(`${BASE}/replay`, batch("replay"));
   app.post(`${BASE}/discard`, batch("discard"));

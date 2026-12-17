@@ -38,12 +38,13 @@ afterAll(async () => {
 
 const mod = createInfraModule();
 function appFor(roles: string[]) {
+  const userId = uuidv7(); // stable per app: idempotency keys are scoped to the actor
   const a = new OpenAPIHono<AppEnv>();
   a.use("*", async (c, next) => {
     c.set("requestId", "r");
     c.set("auth", {
       kind: "user",
-      userId: uuidv7(),
+      userId,
       sessionId: uuidv7(),
       tenantId: null,
       roles,
@@ -67,10 +68,19 @@ function appFor(roles: string[]) {
 }
 const staff = appFor([PLATFORM_ADMIN_ROLE]);
 const nobody = appFor(["owner"]);
-const call = (a: OpenAPIHono<AppEnv>, method: string, path: string, body?: unknown) =>
+const call = (
+  a: OpenAPIHono<AppEnv>,
+  method: string,
+  path: string,
+  body?: unknown,
+  key: string | null = `k-${uuidv7()}`,
+) =>
   a.request(`/v1/platform/dead-letters${path}`, {
     method,
-    headers: { "content-type": "application/json" },
+    headers: {
+      "content-type": "application/json",
+      ...(method === "POST" && key !== null ? { "idempotency-key": key } : {}),
+    },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
 
@@ -222,6 +232,27 @@ describe("replay and discard", () => {
     });
     expect(log?.after).toMatchObject({ count: 1 });
     expect(JSON.stringify(log)).not.toContain("card-4242");
+  });
+
+  it("needs an Idempotency-Key; a repeat returns the same answer with one audit row", async () => {
+    const t = uuidv7();
+    const a = await park(t, "c1");
+    const req = { reason: "poison", ids: [{ tenantId: t, id: a.id }] };
+    expect((await call(staff, "POST", "/discard", req, null)).status).toBe(422);
+    expect((await call(staff, "POST", "/discard", req, "short")).status).toBe(422);
+    expect((await row(t, a.id))?.status).toBe("open");
+    expect((await call(nobody, "POST", "/discard", req, null)).status).toBe(404);
+    const key = `idem-${uuidv7()}`;
+    const first = await call(staff, "POST", "/discard", req, key);
+    const second = await call(staff, "POST", "/discard", req, key);
+    expect(first.status).toBe(200);
+    expect(await first.text()).toBe(await second.text());
+    expect(second.headers.get("idempotency-replayed")).toBe("true");
+    expect(
+      (await audits(t)).filter((x) => x.action === "infra.dead_letter.discarded"),
+    ).toHaveLength(1);
+    const other = await call(staff, "POST", "/discard", { ...req, reason: "different" }, key);
+    expect(other.status).toBe(422);
   });
 
   it("filtered replay and discard span tenants; body needs reason and exactly one selector", async () => {
