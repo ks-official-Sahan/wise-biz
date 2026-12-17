@@ -36,6 +36,11 @@ export type PolicyRowsLoader = (
   requestId: string,
 ) => Promise<readonly PolicyRow[]>;
 
+/** Who holds the reserved platform_admin role; asked only for /v1/platform/* requests. */
+export interface PlatformAdminLookup {
+  isPlatformAdmin(userId: string, requestId: string): Promise<boolean>;
+}
+
 /** What the kernel needs from Redis (policy cache + rate limiter). Every call may reject; callers decide fail-open/closed. */
 export interface KernelRedis {
   get(key: string): Promise<string | null>;

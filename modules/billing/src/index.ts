@@ -5,6 +5,7 @@ import { defineModule } from "@wise-biz/module-kit";
 import { definePermissions } from "@wise-biz/policy";
 
 import { mountRoutes } from "./http.ts";
+import { mountPlatformRoutes } from "./platform.ts";
 
 import type { EntitlementStore } from "./entitlement-store.ts";
 import type { WbModule } from "@wise-biz/module-kit";
@@ -28,6 +29,7 @@ export function createBillingModule(): WbModule {
         throw new Error("billing needs deps.entitlements built by createEntitlementStore");
       }
       mountRoutes(app, store as EntitlementStore);
+      mountPlatformRoutes(app, deps, store as EntitlementStore);
     },
   });
 }

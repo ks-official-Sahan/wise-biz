@@ -63,6 +63,16 @@ PIN rules: per-tenant unique, hashed with Argon2id + pepper, 5 tries → lockout
 - Decision cached per (user, tenant, version) in Redis and shipped to devices as a signed snapshot for offline checks.
 - Super-roles: `owner` (tenant), `platform_admin` (platform). Never grantable via UI: platform permissions.
 
+### Granting `platform_admin`
+
+The reserved role is a user-level fact in `tenancy.platform_admins`, not a tenant role (tenants cannot create or grant it: `tenancy.roles` refuses the name and the app roles have SELECT only). Ops grants or revokes it to an existing user with the migrator credentials:
+
+```bash
+DATABASE_MIGRATOR_URL=... node scripts/platform-admin.mts grant|revoke <userId> <operator> <reason>
+```
+
+The row keeps who, why and when (`granted_by`, `reason`, `revoked_at`, `revoked_by`). The API looks the user up only on `/v1/platform/*` and adds the role for that request. Revoke takes effect on the next request.
+
 Overrides: when an operator lacks permission (edit qty after add, price override, discount above limit, void, return without receipt, open drawer without sale), the UI asks for a supervisor PIN or step-up. The audit row records requester, approver, reason, before/after.
 
 ## Devices
