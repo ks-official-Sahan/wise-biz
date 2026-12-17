@@ -89,3 +89,5 @@ export function resolveEntitlements(input: ResolveInput): ResolvedEntitlements {
       return { state: "normal", features: merged };
   }
 }
+
+export * from "./token.ts";

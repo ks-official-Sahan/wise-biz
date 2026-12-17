@@ -17,6 +17,7 @@
   "dependencies": {
     "@hono/zod-openapi": "1.6.3",
     "@wise-biz/contracts": "workspace:*",
+    "@wise-biz/crypto": "workspace:*",
     "@wise-biz/db": "workspace:*",
     "@wise-biz/errors": "workspace:*",
     "@wise-biz/ids": "workspace:*",

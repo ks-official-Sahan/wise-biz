@@ -36,6 +36,7 @@ import { createSyncPorts } from "./sync-ports.ts";
 import type { AnalyticsStore } from "@sahan-sac/analytics-kit";
 import type { NonceStore } from "@wise-biz/http-signatures";
 import type { Mailer } from "@wise-biz/mailer";
+import type { TokenIssuer } from "@wise-biz/module-billing";
 import type { CustomersDeps } from "@wise-biz/module-customers";
 import type { BranchExists, IsActiveMember } from "@wise-biz/module-devices";
 import type { GapEvidencePorts, LocationExists } from "@wise-biz/module-inventory";
@@ -83,6 +84,8 @@ export function createModules(
   } = {
     gateway: undefined,
   },
+  /** Signs the entitlement token terminals pull (ADR 0040); absent in dev without a key: terminals then see none. */
+  entitlementTokens?: TokenIssuer,
 ): readonly WbModule[] {
   // Customers is built first: its terminal quick-create (a sync command) shares the module's key cache.
   // Orders is built before sync: its terminal commands (advance, complete, redeem) go through sync push.
@@ -111,6 +114,7 @@ export function createModules(
       branchExists,
       nonces: devices.nonces,
       pin: { pepper: new TextEncoder().encode(devices.pinPepper), isActiveMember },
+      ...(entitlementTokens && { entitlementKeys: entitlementTokens.publicKeys }),
     }),
     createCatalogModule({ store }),
     // A batch with its own sale price wins over the list in the quote (inventory owns batches).
@@ -129,6 +133,7 @@ export function createModules(
       ),
       {},
       realtime,
+      entitlementTokens,
     ),
     createSearchModule(),
     // Public digital receipts (/r/:code) and pay links (/p/:code); the sale-to-link consumer runs in apps/workers.

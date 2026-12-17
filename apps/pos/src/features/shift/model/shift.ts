@@ -1,5 +1,7 @@
 import { businessDateOf } from "../../tender/model/sale-command.ts";
 
+import { SHIFT_BLOCK_COPY, shiftBlock } from "./entitlement-gate.ts";
+
 import type { OutboxTx, Queryable } from "@wise-biz/sync";
 
 export interface ShiftRow {
@@ -51,7 +53,7 @@ export type CashMovementKind = "pay_in" | "pay_out" | "float_add" | "drop";
 
 export class ShiftError extends Error {
   override readonly name = "ShiftError";
-  readonly code: "no_shift" | "bad_amount" | "reason_required" | "forbidden";
+  readonly code: "no_shift" | "bad_amount" | "reason_required" | "forbidden" | "plan_blocked";
   constructor(code: ShiftError["code"], message: string) {
     super(message);
     this.code = code;
@@ -81,6 +83,8 @@ export async function ensureShift(
   const open = await tx.get<Raw>(
     "SELECT * FROM local_shifts WHERE closed_at IS NULL ORDER BY opened_at DESC LIMIT 1",
   );
+  // Only a terminal with no shift at all is stopped: an open shift (even across midnight) keeps selling.
+  if (open === undefined) assertMayOpen();
   if (open !== undefined) {
     if (open.business_date === o.businessDate) return toShift(open);
     await tx.run("UPDATE local_shifts SET closed_at = ?, auto_closed = 1 WHERE id = ?", [
@@ -115,6 +119,12 @@ async function openTx(
   return { id, openedAt: at, businessDate, currency, openingFloatMinor: floatMinor };
 }
 
+/** Opening a shift needs a current, unsuspended plan record on the terminal (ADR 0040). In memory: no IO. */
+function assertMayOpen(): void {
+  const b = shiftBlock();
+  if (b !== undefined) throw new ShiftError("plan_blocked", SHIFT_BLOCK_COPY[b]);
+}
+
 /** Opens a shift with the counted float. An already open shift is returned unchanged. */
 export async function openShift(
   deps: ShiftDeps,
@@ -125,6 +135,7 @@ export async function openShift(
   return deps.transaction(async (tx) => {
     const open = await tx.get<Raw>("SELECT * FROM local_shifts WHERE closed_at IS NULL LIMIT 1");
     if (open !== undefined) return toShift(open);
+    assertMayOpen();
     const at = deps.now();
     return openTx(
       tx,

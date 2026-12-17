@@ -16,6 +16,7 @@ import {
   CreateEnrollmentCodeSchema,
   DeviceListSchema,
   DeviceSchema,
+  EnrolledSchema,
   EnrollSchema,
   EnrollmentCodeSchema,
   HeartbeatHistoryQuerySchema,
@@ -33,6 +34,8 @@ import type { AppEnv, ModuleDeps } from "@wise-biz/module-kit";
 import type { MiddlewareHandler } from "hono";
 
 export interface DevicesHttpOptions {
+  /** Entitlement token public keys (kid -> key) returned at enrollment so a device can verify tokens offline (ADR 0040). */
+  entitlementKeys?: Readonly<Record<string, string>>;
   branchExists: BranchExists;
   nonces: DeviceAuthDeps["nonces"];
   /** Operator PINs: the server pepper and a membership check (tenancy owns memberships). */
@@ -68,7 +71,7 @@ const enrollRoute = createRoute({
   tags: ["devices"],
   summary: "Terminal: redeem a code with a new Ed25519 key (request signed with that key)",
   request: { body: { required: true, ...json(EnrollSchema) } },
-  responses: { 201: { description: "Enrolled and active", ...json(DeviceSchema) } },
+  responses: { 201: { description: "Enrolled and active", ...json(EnrolledSchema) } },
 });
 
 const listRoute = createRoute({
@@ -146,7 +149,7 @@ export function mountRoutes(
       body,
       c.get("requestId"),
     );
-    return c.json(device, 201);
+    return c.json({ ...device, entitlementKeys: opts.entitlementKeys ?? {} }, 201);
   });
 
   app.openapi(listRoute, async (c) => {
