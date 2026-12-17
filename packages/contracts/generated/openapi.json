@@ -8324,6 +8324,10 @@
           "name": {
             "type": "string"
           },
+          "status": {
+            "enum": ["active", "suspended"],
+            "type": "string"
+          },
           "taxRegion": {
             "type": "string"
           },
@@ -8339,7 +8343,8 @@
           "currency",
           "taxRegion",
           "businessDayCutoff",
-          "archived"
+          "archived",
+          "status"
         ],
         "type": "object"
       },
@@ -8407,6 +8412,10 @@
           },
           "name": {
             "maxLength": 1000,
+            "type": "string"
+          },
+          "status": {
+            "enum": ["active", "suspended"],
             "type": "string"
           },
           "taxRegion": {
@@ -8835,6 +8844,30 @@
           }
         },
         "required": ["membershipId", "roleIds", "branchIds"],
+        "type": "object"
+      },
+      "TenancyMemberStatusUpdate": {
+        "properties": {
+          "status": {
+            "enum": ["active", "suspended"],
+            "type": "string"
+          }
+        },
+        "required": ["status"],
+        "type": "object"
+      },
+      "TenancyMemberStatusUpdated": {
+        "properties": {
+          "membershipId": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "status": {
+            "enum": ["active", "suspended"],
+            "type": "string"
+          }
+        },
+        "required": ["membershipId", "status"],
         "type": "object"
       },
       "TenancyMyPermissions": {
@@ -11268,6 +11301,54 @@
           }
         },
         "summary": "Current plan and subscription status",
+        "tags": ["billing"]
+      }
+    },
+    "/v1/billing/usage": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "items": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "key": {
+                            "enum": ["sales", "terminal_days"],
+                            "type": "string"
+                          },
+                          "limit": {
+                            "minimum": 0,
+                            "type": ["integer", "null"]
+                          },
+                          "used": {
+                            "minimum": 0,
+                            "type": "integer"
+                          }
+                        },
+                        "required": ["key", "used", "limit"],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "period": {
+                      "format": "date",
+                      "type": "string"
+                    }
+                  },
+                  "required": ["period", "items"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "This period's usage against plan quotas",
         "tags": ["billing"]
       }
     },
@@ -21471,6 +21552,44 @@
           }
         },
         "summary": "Replace a member's roles and, optionally, branch scope",
+        "tags": ["tenancy"]
+      }
+    },
+    "/v1/tenancy/members/{id}/status": {
+      "put": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid7"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TenancyMemberStatusUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenancyMemberStatusUpdated"
+                }
+              }
+            },
+            "description": "Updated"
+          }
+        },
+        "summary": "Suspend or re-activate a member (suspended: cannot sign in; the last active owner cannot be suspended)",
         "tags": ["tenancy"]
       }
     },

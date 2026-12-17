@@ -102,7 +102,12 @@ beforeAll(async () => {
     const p = toProblem(err, "r");
     return c.json(p, p.status as 404);
   });
-  devicesModule.routes(app, { pool, clock, ids });
+  devicesModule.routes(app, {
+    pool,
+    clock,
+    ids,
+    entitlements: { isEnabled: () => Promise.resolve(true), limit: () => Promise.resolve(null) },
+  });
   // A selling route, as sales/sync will mount it.
   app.post("/v1/test/sell", (c) => c.json(requireTerminal(c), 200));
 });

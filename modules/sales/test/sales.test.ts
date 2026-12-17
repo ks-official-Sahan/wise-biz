@@ -69,6 +69,7 @@ const ports: SalesPorts = {
       ),
   },
   tenancy: {
+    branchOpen: () => Promise.resolve(true),
     operators: (_tx, _tenant, ids) =>
       Promise.resolve(
         new Map(
