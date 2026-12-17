@@ -238,6 +238,7 @@ export async function startServer(
       auth: sessionResolver({
         sessions: identity,
         memberships: tenancy,
+        platformAdmins: tenancy,
         cookieName: SESSION_COOKIE_NAME,
       }),
       policyRows: (tenantId, requestId) => tenancy.loadPolicyRows(tenantId, requestId),

@@ -1,0 +1,407 @@
+import {
+  CreateGrantBody,
+  EditPlanBody,
+  EndGrantBody,
+  EntitlementsChangedV1,
+  BILLING_TOPIC,
+  ExtendTrialBody,
+  MAX_TRIAL_DAYS,
+} from "@wise-biz/contracts";
+import { appendAudit, appendOutbox, withTenantTx } from "@wise-biz/db";
+import { withPlatformTx } from "@wise-biz/db/platform";
+import { FEATURE_KEYS } from "@wise-biz/entitlements";
+import { DomainError } from "@wise-biz/errors";
+import { requireUser, runCommand } from "@wise-biz/module-kit";
+import { PLATFORM_ADMIN_ROLE } from "@wise-biz/policy";
+
+import type { EntitlementStore } from "./entitlement-store.ts";
+import type { OpenAPIHono } from "@hono/zod-openapi";
+import type { OutboxEvent, TxHandle } from "@wise-biz/db";
+import type { AppEnv, CommandContext, ModuleDeps } from "@wise-biz/module-kit";
+import type { Context, MiddlewareHandler } from "hono";
+
+interface FeatureRow {
+  key: string;
+  enabled: boolean;
+  limit_value: number | null;
+  unlimited: boolean;
+}
+
+const BASE = "/v1/platform/billing";
+const FEATURES = new Set<string>(FEATURE_KEYS);
+
+// Defence in depth: apps/api's platformGuard already covers /v1/platform/*, but a module must not rely on mount order.
+const staffOnly: MiddlewareHandler<AppEnv> = async (c, next) => {
+  const auth = c.get("auth");
+  if (auth.kind !== "user" || !auth.roles.includes(PLATFORM_ADMIN_ROLE))
+    throw new DomainError("NOT_FOUND", "Not found");
+  await next();
+};
+
+function changed(ctx: CommandContext, tenantId: string, version: number): OutboxEvent {
+  return {
+    id: ctx.ids.uuidv7(),
+    topic: BILLING_TOPIC,
+    key: tenantId,
+    type: EntitlementsChangedV1.type,
+    version: EntitlementsChangedV1.version,
+    payload: { tenantId, version },
+  };
+}
+
+/** The target tenant's subscription (the tenant must have one, or it is unknown to billing: 404). */
+async function subscriptionOf(tx: TxHandle, tenantId: string) {
+  const r = await tx.query<{ entitlements_version: number }>(
+    "select entitlements_version from billing.subscriptions where tenant_id = $1",
+    [tenantId],
+  );
+  if (r.rows[0] === undefined) throw new DomainError("NOT_FOUND", "Tenant has no subscription");
+  return r.rows[0].entitlements_version;
+}
+
+async function versionOf(tx: TxHandle, tenantId: string): Promise<number> {
+  const r = await tx.query<{ v: number }>(
+    "select entitlements_version as v from billing.subscriptions where tenant_id = $1",
+    [tenantId],
+  );
+  return r.rows[0]?.v ?? 1;
+}
+
+/** Plan edits, grants and trial extension for platform staff. Cache invalidation happens after each commit. */
+export function mountPlatformRoutes(
+  app: OpenAPIHono<AppEnv>,
+  deps: ModuleDeps,
+  store: EntitlementStore,
+): void {
+  app.use(`${BASE}/*`, staffOnly);
+  const actor = (c: Context<AppEnv>) => requireUser(c).userId;
+
+  app.get(`${BASE}/plans`, async (c) => {
+    const rows = await withPlatformTx(
+      deps.pool,
+      { reason: "list plans", requestId: c.get("requestId"), actorId: actor(c) },
+      async (tx) => {
+        const plans = await tx.query<{
+          id: string;
+          code: string;
+          name: string;
+          billing_mode: string;
+        }>(
+          "select id, code, name, billing_mode from billing.plans where tenant_id is null order by code",
+        );
+        const feats = await tx.query<FeatureRow & { plan_id: string }>(
+          "select plan_id, key, enabled, limit_value, unlimited from billing.plan_features where tenant_id is null order by key",
+        );
+        const prices = await tx.query<{ plan_id: string; currency: string; amount_minor: string }>(
+          "select plan_id, currency, amount_minor from billing.plan_prices where tenant_id is null order by currency",
+        );
+        return { plans: plans.rows, feats: feats.rows, prices: prices.rows };
+      },
+    );
+    return c.json({
+      items: rows.plans.map((p) => ({
+        code: p.code,
+        name: p.name,
+        billingMode: p.billing_mode,
+        features: rows.feats
+          .filter((f) => f.plan_id === p.id)
+          .map((f) => ({
+            key: f.key,
+            enabled: f.enabled,
+            ...(f.unlimited
+              ? { unlimited: true }
+              : f.limit_value === null
+                ? {}
+                : { limit: f.limit_value }),
+          })),
+        prices: rows.prices
+          .filter((x) => x.plan_id === p.id)
+          .map((x) => ({ currency: x.currency, amountMinor: Number(x.amount_minor) })),
+      })),
+    });
+  });
+
+  app.put(`${BASE}/plans/:code`, async (c) => {
+    const parsed = EditPlanBody.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success)
+      throw new DomainError("VALIDATION_FAILED", "invalid request", {
+        fieldErrors: parsed.error.issues.map((i) => ({
+          path: i.path.join("."),
+          message: i.message,
+        })),
+      });
+    const body = parsed.data;
+    const keys = body.features.map((f) => f.key);
+    if (new Set(keys).size !== keys.length || keys.some((k) => !FEATURES.has(k)))
+      throw new DomainError("VALIDATION_FAILED", "unknown or duplicate feature key");
+    if (new Set(body.prices.map((p) => p.currency)).size !== body.prices.length)
+      throw new DomainError("VALIDATION_FAILED", "duplicate price currency");
+    const code = c.req.param("code");
+    const userId = actor(c);
+    const requestId = c.get("requestId");
+
+    const affected = await withPlatformTx(
+      deps.pool,
+      { reason: body.reason, requestId, actorId: userId },
+      async (tx) => {
+        const plan = await tx.query<{ id: string }>(
+          "select id from billing.plans where tenant_id is null and code = $1",
+          [code],
+        );
+        const planId = plan.rows[0]?.id;
+        if (planId === undefined) throw new DomainError("NOT_FOUND", "Plan not found");
+        const before = await tx.query<FeatureRow>(
+          "select key, enabled, limit_value, unlimited from billing.plan_features where plan_id = $1 order by key",
+          [planId],
+        );
+        await tx.query("delete from billing.plan_features where plan_id = $1", [planId]);
+        await tx.query("delete from billing.plan_prices where plan_id = $1", [planId]);
+        if (body.features.length > 0)
+          await tx.query(
+            `insert into billing.plan_features (tenant_id, plan_id, key, enabled, limit_value, unlimited)
+             select null, $1, k, e, l, u from unnest($2::text[], $3::boolean[], $4::int[], $5::boolean[]) as t(k, e, l, u)`,
+            [
+              planId,
+              keys,
+              body.features.map((f) => f.enabled),
+              body.features.map((f) => f.limit ?? null),
+              body.features.map((f) => f.unlimited === true),
+            ],
+          );
+        if (body.prices.length > 0)
+          await tx.query(
+            `insert into billing.plan_prices (tenant_id, plan_id, currency, amount_minor)
+             select null, $1, c, a from unnest($2::text[], $3::bigint[]) as t(c, a)`,
+            [planId, body.prices.map((p) => p.currency), body.prices.map((p) => p.amountMinor)],
+          );
+        // Index: subscriptions_plan_only_idx (plan_id). Platform policy only matches while no tenant is set.
+        const subs = await tx.query<{ tenant_id: string }>(
+          "select tenant_id from billing.subscriptions where plan_id = $1 order by tenant_id",
+          [planId],
+        );
+        const ctx = { ids: deps.ids } as CommandContext;
+        const done: string[] = [];
+        for (const { tenant_id: tenantId } of subs.rows) {
+          // Switch scope to the tenant: its version bump, audit row and event are tenant rows under RLS.
+          await tx.query("select set_config('app.tenant_id', $1, true)", [tenantId]);
+          const v = await tx.query<{ v: number }>(
+            `update billing.subscriptions set entitlements_version = entitlements_version + 1, updated_at = now()
+             where tenant_id = $1 returning entitlements_version as v`,
+            [tenantId],
+          );
+          await appendAudit(tx, [
+            {
+              actorType: "user",
+              actorId: userId,
+              action: "billing.plan.edited",
+              entity: "billing.plan",
+              entityId: planId,
+              before: { code, features: before.rows },
+              after: { code, features: body.features, prices: body.prices },
+              reason: body.reason,
+              requestId,
+            },
+          ]);
+          await appendOutbox(tx, [changed(ctx, tenantId, v.rows[0]?.v ?? 1)]);
+          done.push(tenantId);
+        }
+        return done;
+      },
+    );
+    for (const t of affected) store.invalidate(t);
+    return c.json({ code, affectedTenants: affected.length });
+  });
+
+  app.get(`${BASE}/tenants/:tenantId`, async (c) => {
+    const tenantId = c.req.param("tenantId");
+    const s = await store.summary(tenantId);
+    const grants = await withTenantTx(
+      deps.pool,
+      { tenantId, userId: actor(c), requestId: c.get("requestId") },
+      (tx) =>
+        tx.query<{
+          id: string;
+          key: string;
+          enabled: boolean;
+          limit_value: number | null;
+          unlimited: boolean;
+          source: string;
+          reason: string;
+          starts_at: Date;
+          ends_at: Date | null;
+        }>(
+          `select id, key, enabled, limit_value, unlimited, source, reason, starts_at, ends_at
+           from billing.entitlement_grants where tenant_id = $1 order by created_at desc, id desc limit 200`,
+          [tenantId],
+        ),
+    );
+    return c.json({
+      planCode: s.inputs.planCode,
+      status: s.inputs.status,
+      trialEndsAt: s.inputs.trialEndsAt,
+      grants: grants.rows.map((g) => ({
+        id: g.id,
+        key: g.key,
+        enabled: g.enabled,
+        limit: g.limit_value,
+        unlimited: g.unlimited,
+        source: g.source,
+        reason: g.reason,
+        startsAt: g.starts_at.toISOString(),
+        endsAt: g.ends_at === null ? null : g.ends_at.toISOString(),
+      })),
+    });
+  });
+
+  /** Run a tenant-scoped command, then drop that tenant's cached entitlements (post-commit, so the next read sees it). */
+  const afterCommit = async (c: Context<AppEnv>, res: Response): Promise<Response> => {
+    const raw: unknown = await c.req.json().catch(() => null);
+    const t = (raw as { tenantId?: unknown } | null)?.tenantId;
+    if (res.ok && typeof t === "string") store.invalidate(t);
+    return res;
+  };
+
+  app.post(`${BASE}/grants`, async (c) => {
+    const res = await runCommand(c, deps, {
+      bootstrapTenantId: (i) => i.tenantId,
+      input: CreateGrantBody,
+      handler: async (tx, b, ctx) => {
+        if (!FEATURES.has(b.key)) throw new DomainError("VALIDATION_FAILED", "unknown feature key");
+        await subscriptionOf(tx, b.tenantId);
+        const startsAt = b.startsAt === undefined ? ctx.now : new Date(b.startsAt);
+        const endsAt = b.endsAt == null ? null : new Date(b.endsAt);
+        if (endsAt !== null && endsAt <= startsAt)
+          throw new DomainError("VALIDATION_FAILED", "endsAt must be after startsAt");
+        const id = ctx.ids.uuidv7();
+        await tx.query(
+          `insert into billing.entitlement_grants
+             (tenant_id, id, key, enabled, limit_value, unlimited, source, reason, starts_at, ends_at)
+           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+          [
+            b.tenantId,
+            id,
+            b.key,
+            b.enabled,
+            b.limit ?? null,
+            b.unlimited === true,
+            b.source,
+            b.reason,
+            startsAt,
+            endsAt,
+          ],
+        );
+        const version = await versionOf(tx, b.tenantId);
+        return {
+          status: 201,
+          body: { id, version },
+          audit: [
+            {
+              action: "billing.grant.created",
+              entity: "billing.entitlement_grant",
+              entityId: id,
+              after: {
+                key: b.key,
+                enabled: b.enabled,
+                limit: b.limit ?? null,
+                unlimited: b.unlimited === true,
+                source: b.source,
+                startsAt,
+                endsAt,
+              },
+              reason: b.reason,
+            },
+          ],
+          events: [changed(ctx, b.tenantId, version)],
+        };
+      },
+    });
+    return afterCommit(c, res);
+  });
+
+  app.post(`${BASE}/grants/end`, async (c) => {
+    const res = await runCommand(c, deps, {
+      bootstrapTenantId: (i) => i.tenantId,
+      input: EndGrantBody,
+      handler: async (tx, b, ctx) => {
+        await subscriptionOf(tx, b.tenantId);
+        // A grant that has not started yet cannot end before its start (window check): it ends 1 ms after, so never applies.
+        const r = await tx.query<{ ends_at: Date }>(
+          `update billing.entitlement_grants
+             set ends_at = case when starts_at < $3::timestamptz then $3::timestamptz else starts_at + interval '1 millisecond' end
+           where tenant_id = $1 and id = $2 and (ends_at is null or ends_at > $3::timestamptz)
+           returning ends_at`,
+          [b.tenantId, b.grantId, ctx.now],
+        );
+        if (r.rows[0] === undefined)
+          throw new DomainError("NOT_FOUND", "No active grant with that id");
+        const version = await versionOf(tx, b.tenantId);
+        return {
+          status: 200,
+          body: { id: b.grantId, endsAt: r.rows[0].ends_at.toISOString(), version },
+          audit: [
+            {
+              action: "billing.grant.ended",
+              entity: "billing.entitlement_grant",
+              entityId: b.grantId,
+              after: { endsAt: r.rows[0].ends_at },
+              reason: b.reason,
+            },
+          ],
+          events: [changed(ctx, b.tenantId, version)],
+        };
+      },
+    });
+    return afterCommit(c, res);
+  });
+
+  app.post(`${BASE}/trial/extend`, async (c) => {
+    const res = await runCommand(c, deps, {
+      bootstrapTenantId: (i) => i.tenantId,
+      input: ExtendTrialBody,
+      handler: async (tx, b, ctx) => {
+        await subscriptionOf(tx, b.tenantId);
+        // One conditional UPDATE enforces the cap: total trial = created_at (the trial start) to the new end, <= 30 days.
+        // Index: subscriptions_tenant_uq. The trigger does not bump on trial_ends_at, so the version is bumped here.
+        const r = await tx.query<{ before: Date | null; after: Date; version: number }>(
+          `update billing.subscriptions s
+             set trial_ends_at = s.trial_ends_at + make_interval(days => $2),
+                 entitlements_version = s.entitlements_version + 1, updated_at = now()
+           from (select trial_ends_at as before from billing.subscriptions where tenant_id = $1) o
+           where s.tenant_id = $1 and s.status = 'trialing' and s.trial_ends_at is not null
+             and s.trial_ends_at + make_interval(days => $2) <= s.created_at + make_interval(days => $3)
+           returning o.before, s.trial_ends_at as after, s.entitlements_version as version`,
+          [b.tenantId, b.days, MAX_TRIAL_DAYS],
+        );
+        const row = r.rows[0];
+        if (row === undefined) {
+          const cur = await tx.query<{ status: string; trial_ends_at: Date | null }>(
+            "select status, trial_ends_at from billing.subscriptions where tenant_id = $1",
+            [b.tenantId],
+          );
+          if (cur.rows[0]?.status !== "trialing" || cur.rows[0].trial_ends_at === null)
+            throw new DomainError("CONFLICT", "Tenant is not on a trial");
+          throw new DomainError(
+            "VALIDATION_FAILED",
+            `A trial cannot exceed ${String(MAX_TRIAL_DAYS)} days in total`,
+          );
+        }
+        return {
+          status: 200,
+          body: { trialEndsAt: row.after.toISOString(), version: row.version },
+          audit: [
+            {
+              action: "billing.trial.extended",
+              entity: "billing.subscription",
+              entityId: b.tenantId,
+              before: { trialEndsAt: row.before },
+              after: { trialEndsAt: row.after, days: b.days },
+              reason: b.reason,
+            },
+          ],
+          events: [changed(ctx, b.tenantId, row.version)],
+        };
+      },
+    });
+    return afterCommit(c, res);
+  });
+}

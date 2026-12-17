@@ -1,6 +1,6 @@
 import { join } from "node:path";
 
-import { withTenantTx } from "@wise-biz/db";
+import { withTenantTx, withUserTx } from "@wise-biz/db";
 import { defineModule } from "@wise-biz/module-kit";
 
 import { drizzleTenancyRepository } from "./adapters/db/tenancy-repository.ts";
@@ -68,6 +68,8 @@ export interface TenancyPorts {
   /** ONE query under the tenant's RLS scope. null = no active membership (fail closed). */
   loadMembership(userId: string, tenantId: string, requestId: string): Promise<Membership | null>;
   loadPolicyRows(tenantId: string, requestId: string): Promise<PolicyRow[]>;
+  /** The reserved platform_admin role is a user-level row (tenancy.platform_admins, PK user_id; revoked rows are invisible). */
+  isPlatformAdmin(userId: string, requestId: string): Promise<boolean>;
 }
 
 export function createTenancyPorts(pool: pg.Pool, repo = drizzleTenancyRepository): TenancyPorts {
@@ -76,6 +78,13 @@ export function createTenancyPorts(pool: pg.Pool, repo = drizzleTenancyRepositor
       withTenantTx(pool, { tenantId, userId, requestId }, (tx) =>
         repo.loadMembership(tx, userId, tenantId),
       ),
+    isPlatformAdmin: (userId, requestId) =>
+      withUserTx(pool, { userId, requestId }, async (tx) => {
+        const res = await tx.query("select 1 from tenancy.platform_admins where user_id = $1", [
+          userId,
+        ]);
+        return res.rowCount === 1;
+      }),
     loadPolicyRows: (tenantId, requestId) =>
       withTenantTx(pool, { tenantId, requestId }, (tx) => repo.loadPolicyRows(tx, tenantId)),
   };
