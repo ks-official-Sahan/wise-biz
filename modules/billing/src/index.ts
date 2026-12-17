@@ -12,6 +12,8 @@ import type { WbModule } from "@wise-biz/module-kit";
 
 export { createTokenIssuer } from "./token-issuer.ts";
 export type { TokenIssuer } from "./token-issuer.ts";
+export { runDowngrades } from "./downgrade.ts";
+export type { DowngradeDeps } from "./downgrade.ts";
 export { createBillingUsageConsumer } from "./consumer.ts";
 export { createEntitlementStore } from "./entitlement-store.ts";
 export type { EntitlementInputs, EntitlementStore } from "./entitlement-store.ts";

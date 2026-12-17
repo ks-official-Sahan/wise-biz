@@ -65,7 +65,7 @@ const event = <T>(
   ctx: { ids: { uuidv7(): string }; now: Date; requestId: string },
   tenantId: string,
   deviceId: string,
-  actor: { type: "user" | "device"; id: string },
+  actor: { type: "user" | "device" | "system"; id: string },
   data: unknown,
 ) => {
   const e = def.parse({
@@ -280,7 +280,10 @@ export async function updateDeviceCommand(
   if (input.branchId !== undefined && !(await branchExists(tx, tenantId, input.branchId)))
     notFound();
   if (input.status === "active" && before.status !== "active") {
-    // pending -> active adds a counted device; suspended -> active is already counted (adds 0), refused only if over.
+    // pending -> active adds one to the counted set (active + suspended). suspended -> active counts ACTIVE devices only,
+    // plus this one: a downgrade leaves more suspended than the plan allows, and the owner picks which ones come back.
+    // Within the limit this equals the old "already counted, adds 0" rule (P2-09 #33).
+    const countedStatuses = before.status === "pending" ? "('active', 'suspended')" : "('active')";
     await requireWithinLimit(
       tx,
       deps,
@@ -289,12 +292,12 @@ export async function updateDeviceCommand(
       async (t) => {
         const c = await t.query<{ n: number }>(
           // devices_pkey (tenant_id, id) prefix scan: a tenant has tens of terminals.
-          "select count(*)::int as n from devices.devices where tenant_id = $1 and status in ('active', 'suspended')",
+          `select count(*)::int as n from devices.devices where tenant_id = $1 and status in ${countedStatuses}`,
           [tenantId],
         );
         return c.rows[0]?.n ?? 0;
       },
-      before.status === "pending" ? 1 : 0,
+      1,
     );
   }
   const statusChanged = input.status !== undefined && input.status !== before.status;
@@ -474,6 +477,62 @@ export async function quarantineDevice(tx: TxHandle, input: QuarantineInput): Pr
       { ...data, from: "active", status: "suspended" },
     ),
   ]);
+}
+
+export interface SuspendExcessInput {
+  readonly tenantId: string;
+  /** The new plan's terminals.max. */
+  readonly max: number;
+  readonly requestId: string;
+  readonly now: Date;
+  readonly ids: { uuidv7(): string };
+}
+
+/**
+ * A downgrade took effect: suspend active terminals beyond `max`, newest first to go (the oldest enrolments stay).
+ * Never deletes; the owner re-activates the ones to keep through the normal status endpoint. Idempotent: within the
+ * limit nothing is over. Runs in the caller's tenant transaction; actor is the system.
+ */
+export async function suspendExcessDevices(
+  tx: TxHandle,
+  input: SuspendExcessInput,
+): Promise<number> {
+  // Index: devices_pkey (tenant_id, id) prefix scan; a tenant has tens of terminals.
+  const r = await tx.query<{ id: string; branch_id: string }>(
+    `update devices.devices set status = 'suspended', status_changed_at = $3
+      where tenant_id = $1 and id in (
+        select id from devices.devices where tenant_id = $1 and status = 'active'
+         order by enrolled_at, id offset $2)
+     returning id, branch_id`,
+    [input.tenantId, input.max, input.now],
+  );
+  await appendAudit(
+    tx,
+    r.rows.map((d) => ({
+      actorType: "system" as const,
+      actorId: "billing-downgrade",
+      action: "devices.device.suspended",
+      entity: "devices.device",
+      entityId: d.id,
+      before: { status: "active" },
+      after: { status: "suspended", reason: "plan_downgrade" },
+      requestId: input.requestId,
+    })),
+  );
+  await appendOutbox(
+    tx,
+    r.rows.map((d) =>
+      event(
+        DeviceStatusChangedV1,
+        input,
+        input.tenantId,
+        d.id,
+        { type: "system", id: "billing-downgrade" },
+        { deviceId: d.id, branchId: d.branch_id, from: "active", status: "suspended" },
+      ),
+    ),
+  );
+  return r.rows.length;
 }
 
 /** The key of an ACTIVE terminal (32 raw bytes): a suspended or revoked one verifies nothing, mid-batch included. */

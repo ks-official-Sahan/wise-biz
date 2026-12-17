@@ -17,7 +17,23 @@ export const EntitlementsChangedV1 = defineEvent(
   }),
 );
 
-export const BILLING_EVENTS = [EntitlementsChangedV1] as const;
+/**
+ * A scheduled downgrade took effect at period end (P2-09 #33). `limits` are the resolved caps after the change (plan
+ * plus active grants), null = unlimited. Tenancy and devices consume it to suspend what no longer fits; billing
+ * never reads their tables. Subject: the tenant id.
+ */
+const Cap = z.number().int().min(0).nullable();
+export const SubscriptionDowngradedV1 = defineEvent(
+  "billing.subscription.downgraded",
+  1,
+  z.strictObject({
+    tenantId: z.string().min(1).max(64),
+    planCode: z.string().min(1).max(64),
+    limits: z.strictObject({ branches: Cap, terminals: Cap, users: Cap }),
+  }),
+);
+
+export const BILLING_EVENTS = [EntitlementsChangedV1, SubscriptionDowngradedV1] as const;
 
 /** GET /v1/billing/subscription: what the owner console Billing page shows (read-only in the tracer). */
 export const SubscriptionSummary = z.strictObject({
