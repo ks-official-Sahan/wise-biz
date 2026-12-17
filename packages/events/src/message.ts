@@ -30,7 +30,10 @@ export type MetricName =
   | "relay_pruned_processed"
   | "relay_maintenance_error"
   | "relay_loop_error"
-  | "dead_letter_failed";
+  | "dead_letter_failed"
+  | "consumer_lag_ms"
+  | "handle_ms"
+  | "produce_ms";
 export type OnMetric = (name: MetricName, value: number, labels: Labels) => void;
 
 /** Structural subset of a pino logger (pino's Logger satisfies it). */

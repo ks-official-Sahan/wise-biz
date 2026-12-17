@@ -275,6 +275,7 @@ export function createKafkaBus(opts: KafkaBusOptions): EventBus {
         const refs = events.map((e): EventRef => ({ tenantId: e.tenantId, id: e.id }));
         try {
           await faults?.send?.(topic);
+          const t0 = Date.now();
           await producer.send({
             topic,
             messages: events.map((e) => ({
@@ -283,6 +284,7 @@ export function createKafkaBus(opts: KafkaBusOptions): EventBus {
               headers: recordHeaders(e.headers),
             })),
           });
+          safe(() => opts.onMetric?.("produce_ms", Date.now() - t0, {}));
           delivered.push(...refs);
         } catch (err) {
           safe(() => {

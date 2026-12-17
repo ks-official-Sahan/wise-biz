@@ -151,11 +151,7 @@ export function createRelay(opts: RelayOptions): Relay {
       metric("relay_error", result.failed.length);
       throw new Error(`${String(result.failed.length)} event(s) failed to deliver`);
     }
-    const first = rows[0];
-    if (first) {
-      metric("relay_batch", rows.length);
-      metric("relay_lag_ms", Math.max(0, Date.now() - first.createdAt.getTime()));
-    }
+    if (rows.length > 0) metric("relay_batch", rows.length); // relay lag is a DB probe (metrics.ts), not publish-time
     return rows.length;
   }
 

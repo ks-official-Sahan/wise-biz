@@ -20,6 +20,7 @@
     "provision-neon": "node scripts/provision-neon.mts"
   },
   "dependencies": {
+    "@opentelemetry/api": "1.9.1",
     "@wise-biz/audit-chain": "workspace:*",
     "drizzle-orm": "0.45.4",
     "pg": "8.23.1"

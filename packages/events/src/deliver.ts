@@ -1,5 +1,33 @@
+import {
+  ROOT_CONTEXT,
+  SpanKind,
+  SpanStatusCode,
+  createTraceState,
+  isSpanContextValid,
+  trace,
+} from "@opentelemetry/api";
+
 import type { ConsumerDefinition } from "./consumer.ts";
 import type { BusLogger, EventMessage, OnMetric } from "./message.ts";
+import type { Context, Span } from "@opentelemetry/api";
+
+const TRACEPARENT = /^00-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})$/;
+
+/** Parent context from the event's W3C headers (set by the API at outbox write). Invalid or absent: a new root. */
+function parentOf(headers: Readonly<Record<string, unknown>>): Context {
+  const m = typeof headers.traceparent === "string" ? TRACEPARENT.exec(headers.traceparent) : null;
+  if (!m) return ROOT_CONTEXT;
+  const [traceId, spanId, flags] = m.slice(1) as [string, string, string]; // the regex guarantees three groups
+  const ts = headers.tracestate;
+  const sc = {
+    traceId,
+    spanId,
+    traceFlags: Number.parseInt(flags, 16),
+    isRemote: true,
+    ...(typeof ts === "string" && ts !== "" ? { traceState: createTraceState(ts) } : {}),
+  };
+  return isSpanContextValid(sc) ? trace.setSpanContext(ROOT_CONTEXT, sc) : ROOT_CONTEXT;
+}
 
 export type BackoffOptions = Readonly<{
   /** First retry delay (default 100 ms); doubles each retry. */
@@ -50,11 +78,8 @@ export type DeliverDeps = Readonly<{
 }>;
 
 /**
- * Run `attemptOnce` up to consumer.maxAttempts with exponential backoff.
- * `attemptOnce` returns "done" | "duplicate" or throws. After the last failure `deadLetter` is called.
- * Returns "ok" (handled or parked) or "failed" (parking itself failed: the caller must not treat the
- * event as delivered). Logs and metrics are wrapped in `safe` and sit outside every try that decides
- * the outcome, so a throwing hook after a commit can never cause a retry or a dead letter.
+ * One consumer delivery as a CONSUMER span continuing the producer's trace. Also records consumer lag (now minus the
+ * event's createdAt, at delivery start) and handle time. Attributes are ids and names only: no payload, no error text.
  */
 export async function deliver(
   deps: DeliverDeps,
@@ -62,6 +87,47 @@ export async function deliver(
   event: EventMessage,
   attemptOnce: (attempt: number) => Promise<"done" | "duplicate">,
   deadLetter: (error: string, attempts: number) => Promise<void>,
+): Promise<"ok" | "failed"> {
+  const started = Date.now();
+  const labels = { consumer: consumer.name };
+  const span = trace.getTracer("wise-biz-events").startSpan(
+    `consume ${event.type}`,
+    {
+      kind: SpanKind.CONSUMER,
+      attributes: {
+        "wb.consumer": consumer.name,
+        "wb.event.type": event.type,
+        "wb.event.id": event.id,
+        "wb.tenant_id": event.tenantId,
+      },
+    },
+    parentOf(event.headers),
+  );
+  safe(() =>
+    deps.onMetric?.("consumer_lag_ms", Math.max(0, started - event.createdAt.getTime()), labels),
+  );
+  try {
+    return await deliverLoop(deps, consumer, event, attemptOnce, deadLetter, span);
+  } finally {
+    safe(() => deps.onMetric?.("handle_ms", Date.now() - started, labels));
+    span.end();
+  }
+}
+
+/**
+ * Run `attemptOnce` up to consumer.maxAttempts with exponential backoff.
+ * `attemptOnce` returns "done" | "duplicate" or throws. After the last failure `deadLetter` is called.
+ * Returns "ok" (handled or parked) or "failed" (parking itself failed: the caller must not treat the
+ * event as delivered). Logs and metrics are wrapped in `safe` and sit outside every try that decides
+ * the outcome, so a throwing hook after a commit can never cause a retry or a dead letter.
+ */
+async function deliverLoop(
+  deps: DeliverDeps,
+  consumer: ConsumerDefinition,
+  event: EventMessage,
+  attemptOnce: (attempt: number) => Promise<"done" | "duplicate">,
+  deadLetter: (error: string, attempts: number) => Promise<void>,
+  span: Span,
 ): Promise<"ok" | "failed"> {
   const { logger, onMetric } = deps;
   const base = deps.backoff?.baseMs ?? 100;
@@ -96,9 +162,11 @@ export async function deliver(
       logger.error({ ...ids, ...describeError(err) }, "dead-letter parking failed");
     });
     safe(() => onMetric?.("dead_letter_failed", 1, labels));
+    safe(() => span.setStatus({ code: SpanStatusCode.ERROR, message: "dead_letter_failed" }));
     return "failed";
   }
   safe(() => onMetric?.("dead_letter", 1, labels));
+  safe(() => span.setStatus({ code: SpanStatusCode.ERROR, message: "dead_lettered" }));
   safe(() => {
     logger.error({ ...ids, ...describeError(lastError) }, "event dead-lettered");
   });

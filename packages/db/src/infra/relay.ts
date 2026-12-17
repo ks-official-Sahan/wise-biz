@@ -40,33 +40,7 @@ const posInt = (n: number, what: string): void => {
   if (!Number.isInteger(n) || n < 1) throw new Error(`${what} must be an integer >= 1`);
 };
 
-/**
- * Lease up to `limit` ready rows in ONE auto-commit statement (all tenants, arrival order). Each claim bumps
- * attempts and sets claimed_until/claimed_by; rows locked by another claimer are skipped, rows whose lease is
- * still live are excluded, rows at maxAttempts or quarantined are never returned.
- */
-export async function claimOutboxBatch(
-  pool: Pick<pg.Pool, "connect">,
-  opts: { limit?: number; leaseMs?: number; maxAttempts?: number; workerId: string },
-): Promise<OutboxRow[]> {
-  const { limit = 500, leaseMs = 300_000, maxAttempts = 10, workerId } = opts;
-  posInt(limit, "claimOutboxBatch: limit");
-  posInt(leaseMs, "claimOutboxBatch: leaseMs");
-  posInt(maxAttempts, "claimOutboxBatch: maxAttempts");
-  if (workerId === "") throw new Error("claimOutboxBatch: workerId required");
-  // One short tx per claim, serialized across replicas: the per-key check below reads rows another claimer may be
-  // leasing, so two claims must not interleave. Lock key is arbitrary but fixed.
-  const client = await pool.connect();
-  let res: { rows: RawRow[] };
-  try {
-    await client.query("BEGIN");
-    await client.query("select pg_advisory_xact_lock(hashtext('infra.outbox.claim'))");
-    // A candidate is skipped while an older unpublished row of the same (topic, key) is blocked: leased by another
-    // claimer, or out of attempts and waiting for quarantine. Claimable older rows sort first in `cand`, so they
-    // are claimed in order. One probe per distinct key (not per row), over outbox_key_unpublished_idx.
-    // Index: outbox_unpublished_idx for candidates, outbox_key_unpublished_idx for the blocker probe.
-    res = await client.query<RawRow>(
-      `with cand as (
+export const CLAIM_OUTBOX_SQL = `with cand as (
          select tenant_id, id, topic, key, created_at from infra.outbox
           where published_at is null and quarantined_at is null and attempts < $3
             and (claimed_until is null or claimed_until < now())
@@ -92,9 +66,34 @@ export async function claimOutboxBatch(
           and not exists (
             select 1 from blocker x
              where x.topic = c.topic and x.key = c.key and (x.created_at, x.id) < (c.created_at, c.id))
-    returning o.*`,
-      [leaseMs, workerId, maxAttempts, limit],
-    );
+    returning o.*`;
+
+/**
+ * Lease up to `limit` ready rows in ONE auto-commit statement (all tenants, arrival order). Each claim bumps
+ * attempts and sets claimed_until/claimed_by; rows locked by another claimer are skipped, rows whose lease is
+ * still live are excluded, rows at maxAttempts or quarantined are never returned.
+ */
+export async function claimOutboxBatch(
+  pool: Pick<pg.Pool, "connect">,
+  opts: { limit?: number; leaseMs?: number; maxAttempts?: number; workerId: string },
+): Promise<OutboxRow[]> {
+  const { limit = 500, leaseMs = 300_000, maxAttempts = 10, workerId } = opts;
+  posInt(limit, "claimOutboxBatch: limit");
+  posInt(leaseMs, "claimOutboxBatch: leaseMs");
+  posInt(maxAttempts, "claimOutboxBatch: maxAttempts");
+  if (workerId === "") throw new Error("claimOutboxBatch: workerId required");
+  // One short tx per claim, serialized across replicas: the per-key check below reads rows another claimer may be
+  // leasing, so two claims must not interleave. Lock key is arbitrary but fixed.
+  const client = await pool.connect();
+  let res: { rows: RawRow[] };
+  try {
+    await client.query("BEGIN");
+    await client.query("select pg_advisory_xact_lock(hashtext('infra.outbox.claim'))");
+    // A candidate is skipped while an older unpublished row of the same (topic, key) is blocked: leased by another
+    // claimer, or out of attempts and waiting for quarantine. Claimable older rows sort first in `cand`, so they
+    // are claimed in order. One probe per distinct key (not per row), over outbox_key_unpublished_idx.
+    // Index: outbox_unpublished_idx for candidates, outbox_key_unpublished_idx for the blocker probe.
+    res = await client.query<RawRow>(CLAIM_OUTBOX_SQL, [leaseMs, workerId, maxAttempts, limit]);
     await client.query("COMMIT");
   } catch (err) {
     await client.query("ROLLBACK").catch(() => undefined);
@@ -299,4 +298,18 @@ export async function recordDeadLetter(
     ],
   );
   return res.rows[0]?.inserted === true;
+}
+
+/** SQL for `oldestUnpublishedAgeMs`: the predicate matches outbox_unpublished_idx exactly (partial index). */
+export const OLDEST_UNPUBLISHED_SQL =
+  "select extract(epoch from now() - min(created_at)) * 1000 as age_ms from infra.outbox where published_at is null and quarantined_at is null";
+
+/**
+ * Age in ms of the oldest unpublished, non-quarantined outbox row, or null when none. Read on every relay probe, so
+ * it keeps rising while the broker is down (the publish-time lag only moves on success).
+ */
+export async function oldestUnpublishedAgeMs(pool: Pick<pg.Pool, "query">): Promise<number | null> {
+  const r = await pool.query<{ age_ms: string | null }>(OLDEST_UNPUBLISHED_SQL);
+  const v = r.rows[0]?.age_ms;
+  return v === null || v === undefined ? null : Number(v);
 }

@@ -17,6 +17,7 @@
     "start": "node src/main.ts"
   },
   "dependencies": {
+    "@opentelemetry/api": "1.9.1",
     "@opentelemetry/sdk-node": "0.223.0",
     "@sentry/node": "10.76.2",
     "@wise-biz/contracts": "workspace:*",

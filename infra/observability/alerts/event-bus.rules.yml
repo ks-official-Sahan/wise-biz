@@ -1,0 +1,27 @@
+# Event bus alerts (P2-01f). Metric names are the OTel instruments in apps/workers/src/metrics.ts as exported by the
+# Prometheus bridge (dots become underscores; unit "s" adds _seconds; histograms add _bucket).
+# Checked by apps/workers/test/alerts.test.ts so a renamed instrument fails the build, not the pager.
+groups:
+  - name: wise-biz-event-bus
+    rules:
+      - alert: WbConsumerLagP95High
+        expr: histogram_quantile(0.95, sum by (le, consumer) (rate(wb_consumer_lag_seconds_bucket[5m]))) > 5
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: "Consumer {{ $labels.consumer }}: p95 lag above 5 s"
+      - alert: WbRelayLagHigh
+        expr: max(wb_relay_lag_seconds) > 30
+        for: 2m
+        labels:
+          severity: page
+        annotations:
+          summary: "Outbox relay: oldest unpublished row older than 30 s"
+      - alert: WbDeadLetterGrowth
+        expr: sum by (consumer) (delta(wb_dead_letters_open[15m])) > 0
+        for: 5m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "Consumer {{ $labels.consumer }}: open dead letters grew in the last 15 min"

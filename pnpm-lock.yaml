@@ -871,6 +871,9 @@ importers:
 
   apps/workers:
     dependencies:
+      '@opentelemetry/api':
+        specifier: 1.9.1
+        version: 1.9.1
       '@opentelemetry/sdk-node':
         specifier: 0.223.0
         version: 0.223.0(@opentelemetry/api@1.9.1)(supports-color@7.2.0)
@@ -2598,6 +2601,9 @@ importers:
 
   packages/db:
     dependencies:
+      '@opentelemetry/api':
+        specifier: 1.9.1
+        version: 1.9.1
       '@wise-biz/audit-chain':
         specifier: workspace:*
         version: link:../audit-chain
@@ -2700,6 +2706,9 @@ importers:
       '@confluentinc/kafka-javascript':
         specifier: 1.11.1
         version: 1.11.1(supports-color@7.2.0)
+      '@opentelemetry/api':
+        specifier: 1.9.1
+        version: 1.9.1
       '@platformatic/kafka':
         specifier: 2.22.0
         version: 2.22.0(supports-color@7.2.0)

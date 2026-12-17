@@ -1,3 +1,5 @@
+import { isSpanContextValid, trace } from "@opentelemetry/api";
+
 import { isUuidV7 } from "../tx.ts";
 
 import type { TxHandle } from "../tx.ts";
@@ -19,6 +21,25 @@ const HEADER_KEY = /^[a-z0-9-]{1,64}$/;
 const RESERVED_HEADERS = new Set(["tenant-id", "event-id"]);
 const COLS = 7;
 
+/**
+ * W3C trace context of the active span, copied into the event headers so the relay and consumers continue the trace.
+ * Only traceparent/tracestate: baggage is never copied. Caller-set headers win.
+ */
+function withTraceHeaders(e: OutboxEvent): OutboxEvent {
+  const sc = trace.getActiveSpan()?.spanContext();
+  if (!sc || !isSpanContextValid(sc)) return e;
+  const flags = (sc.traceFlags & 0xff).toString(16).padStart(2, "0");
+  const state = sc.traceState?.serialize();
+  return {
+    ...e,
+    headers: {
+      traceparent: `00-${sc.traceId}-${sc.spanId}-${flags}`,
+      ...(state ? { tracestate: state } : {}),
+      ...e.headers,
+    },
+  };
+}
+
 function json(value: unknown, what: string, id: string): string {
   let s: unknown; // JSON.stringify(undefined|function|symbol) returns undefined despite its typing
   try {
@@ -37,7 +58,8 @@ function json(value: unknown, what: string, id: string): string {
  */
 export async function appendOutbox(tx: TxHandle, events: readonly OutboxEvent[]): Promise<void> {
   if (events.length === 0) return;
-  const rows = events.map((e) => {
+  const rows = events.map((src) => {
+    const e = withTraceHeaders(src);
     if (!isUuidV7(e.id)) throw new Error(`appendOutbox: event id ${e.id} is not a UUIDv7`);
     if (!Number.isInteger(e.version) || e.version < 1)
       throw new Error(`appendOutbox: event ${e.id} version must be an integer >= 1`);

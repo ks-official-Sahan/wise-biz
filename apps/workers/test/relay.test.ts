@@ -455,7 +455,7 @@ describe("startWorker", () => {
     await until(async () => (await unpublished(db.admin, tenant)) === 0);
     await w.stop();
     expect(counts.size).toBe(2);
-    expect(metrics).toEqual(expect.arrayContaining(["processed", "relay_batch", "relay_lag_ms"]));
+    expect(metrics).toEqual(expect.arrayContaining(["processed", "relay_batch"]));
   });
 
   it("builds the default consumer set from env and stops cleanly", async () => {

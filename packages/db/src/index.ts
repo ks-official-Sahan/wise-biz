@@ -13,6 +13,7 @@ export type { OutboxEvent } from "./infra/outbox.ts";
 export {
   claimOutboxBatch,
   markPublished,
+  oldestUnpublishedAgeMs,
   pruneOutbox,
   pruneProcessedEvents,
   quarantineExhausted,

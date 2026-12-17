@@ -17,6 +17,7 @@
   },
   "dependencies": {
     "@confluentinc/kafka-javascript": "1.11.1",
+    "@opentelemetry/api": "1.9.1",
     "@platformatic/kafka": "2.22.0",
     "@wise-biz/contracts": "workspace:*",
     "@wise-biz/db": "workspace:*",
