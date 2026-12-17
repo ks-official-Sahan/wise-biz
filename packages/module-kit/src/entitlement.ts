@@ -19,6 +19,9 @@ export async function requireEntitlement(
     throw new DomainError("INTERNAL", "entitlement declared but no entitlement port configured");
   }
   if (!(await deps.entitlements.isEnabled(tenantId, key))) {
-    throw new DomainError("ENTITLEMENT_REQUIRED", `Your plan does not include "${key}"`);
+    const plans = await deps.entitlements.plansWith(tenantId, key);
+    throw new DomainError("ENTITLEMENT_REQUIRED", `Your plan does not include "${key}"`, {
+      details: { entitlement: { key, plans } },
+    });
   }
 }

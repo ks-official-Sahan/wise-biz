@@ -1,6 +1,7 @@
 import { join } from "node:path";
 
 import { createPool, migrate } from "@wise-biz/db";
+import { toProblem } from "@wise-biz/errors";
 import { uuidv7 } from "@wise-biz/ids";
 import { requireWithinLimit } from "@wise-biz/module-kit";
 import { testDatabase } from "@wise-biz/testing/containers";
@@ -243,9 +244,13 @@ describe("what each state allows", () => {
     const t = await sub("grace");
     const tx = { query: () => Promise.resolve({ rows: [] }) };
     const deps = { entitlements: store() } as never;
-    await expect(
-      requireWithinLimit(tx as never, deps, t, "branches.max", () => Promise.resolve(0)),
-    ).rejects.toMatchObject({ code: "LIMIT_REACHED" });
+    const err = await requireWithinLimit(tx as never, deps, t, "branches.max", () =>
+      Promise.resolve(0),
+    ).catch((e: unknown) => e);
+    expect(err).toMatchObject({ code: "LIMIT_REACHED" });
+    const body = toProblem(err, "r");
+    expect(body).toMatchObject({ status: 402, entitlement: { key: "branches.max", limit: 0 } });
+    expect(body.entitlement?.plans).toEqual(expect.arrayContaining(["growth", "enterprise"]));
     // selling features stay on in grace
     expect(await store().isEnabled(t, "loyalty")).toBe(true);
     expect(await store().suspended(t)).toBe(false);

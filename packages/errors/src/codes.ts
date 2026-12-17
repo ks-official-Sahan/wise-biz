@@ -42,7 +42,7 @@ export const ERROR_CODES = Object.freeze({
     title: "Plan upgrade required",
     slug: "entitlement-required",
   },
-  /** A countable limit (`terminals.max`, ...) is full: the problem carries the feature key, the limit and the plans above it. */
+  /** A countable limit (`terminals.max`, ...) is full: the problem carries `entitlement`: the feature key, the limit and the plans above it. */
   LIMIT_REACHED: { status: 402, title: "Plan limit reached", slug: "limit-reached" },
   PAYLOAD_TOO_LARGE: { status: 413, title: "Payload too large", slug: "payload-too-large" },
   RATE_LIMITED: { status: 429, title: "Too many requests", slug: "rate-limited" },

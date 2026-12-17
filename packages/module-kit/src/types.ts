@@ -63,6 +63,11 @@ export interface EntitlementPort {
    * (fail closed).
    */
   limit(tenantId: string, key: string): Promise<number | null>;
+  /**
+   * Codes of the plans that enable `key`, or (with `above`) give more than `above` of it. Refusal path only: it
+   * names the upgrade in the 402 body.
+   */
+  plansWith(tenantId: string, key: string, above?: number): Promise<string[]>;
   /** True when the subscription is suspended or canceled: user commands other than billing are refused (402). */
   suspended(tenantId: string): Promise<boolean>;
 }

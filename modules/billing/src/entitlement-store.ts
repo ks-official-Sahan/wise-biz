@@ -118,6 +118,29 @@ export async function load(pool: pg.Pool, tenantId: string): Promise<Entitlement
 }
 
 /**
+ * Codes of platform plans that enable `key` and, given `above`, allow more than that (or unlimited). Refusal path only.
+ * Platform rows are readable under any tenant context (platform_rows_read); plan_features has no key index, but the
+ * table is a few dozen rows, so the scan is cheaper than an index lookup.
+ */
+export async function plansWith(
+  pool: pg.Pool,
+  tenantId: string,
+  key: string,
+  above?: number,
+): Promise<string[]> {
+  const { rows } = await withTenantTx(pool, { tenantId, requestId: "plans-with" }, (tx) =>
+    tx.query<{ code: string }>(
+      `select p.code from billing.plans p join billing.plan_features f on f.plan_id = p.id
+      where p.tenant_id is null and f.key = $1 and f.enabled
+        and ($2::int is null or f.unlimited or f.limit_value > $2::int)
+      order by p.created_at, p.code`,
+      [key, above ?? null],
+    ),
+  );
+  return rows.map((r) => r.code);
+}
+
+/**
  * Per-tenant cache of entitlement inputs with a version and a short TTL backstop. `invalidate` is called by the
  * `billing.entitlements.changed` consumer; an entry newer than the event's version survives a stale event.
  * Single-flight: concurrent misses for one tenant share one load.
@@ -176,6 +199,11 @@ export function createEntitlementStore(opts: {
         throw new DomainError(
           "LIMIT_REACHED",
           `Plan limit reached for "${key}" (${String(limit)} per month)`,
+          {
+            details: {
+              entitlement: { key, limit, plans: await plansWith(opts.pool, tenantId, key, limit) },
+            },
+          },
         );
       }
     },
@@ -201,6 +229,7 @@ export function createEntitlementStore(opts: {
       if (f?.enabled !== true) return 0;
       return typeof f.limit === "number" ? f.limit : null;
     },
+    plansWith: (tenantId, key, above) => plansWith(opts.pool, tenantId, key, above),
     async suspended(tenantId) {
       return resolve(await inputsFor(tenantId)).state === "suspended";
     },
