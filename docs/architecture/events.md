@@ -57,7 +57,7 @@ Schemas: zod in `@wise-biz/contracts/events`, exported as JSON Schema + AsyncAPI
 | `audit.export` | `tenantId` | 6 | SIEM export |
 | `*.dlq` | same | 6 | ops console |
 
-Key choice keeps per-branch or per-entity ordering. Increase partitions before hot tenants appear; never key by a single global value.
+Key choice keeps per-branch or per-entity ordering. Increase partitions before hot tenants appear; never key by a single global value. Partition counts only ever rise: provisioning refuses to lower one, with or without a flag, because Kafka cannot shrink a topic. Pick the starting count with that in mind.
 
 ## Consumer rules
 
@@ -110,6 +110,8 @@ Keyed by `tenantId` so a quote's events and the order it became stay in order. I
 Platform staff (`platform_admin`, 404 for anyone else) manage parked events under `/v1/platform/dead-letters` (list, detail, replay, discard). The routes live in `modules/infra`, which owns `infra.dead_letters`, so no module reads another module's table. A dead letter keeps the event envelope (topic, key, type, version, headers, created_at) next to the payload; rows parked before migration 0004 have no envelope and cannot be replayed (discard only).
 
 Replay is bus-independent. The API only marks the row (`replay_requested_at`, `replay_reason`) and audits it. The worker job `infra-dead-letter-replay` (5 s) picks requested rows, rebuilds the `EventMessage`, finds the one consumer named on the row in its own consumer set and runs it through the shared `deliverInTx` (`packages/events/src/tx.ts`): the same dedupe, retries and re-parking as a live delivery. It never publishes, so nothing fans out to other consumers and nothing is re-produced to a Kafka topic. Success = the `processed_events` row exists, then the dead letter becomes `replayed`. A repeat is a no-op through that dedupe. A failure re-parks the row (`open`, new error, request cleared). A consumer the worker does not run drops the request and leaves the row open. With several worker replicas a row can be claimed twice only in a narrow window; dedupe makes that safe.
+
+Replay and discard POSTs need an `Idempotency-Key` header (api-conventions.md). Staff batches span tenants, so the key is stored under the nil tenant scope, per actor; a repeat returns the stored answer with `Idempotency-Replayed: true` and writes no second audit row. Why replay runs in-process: ADR 0047.
 
 Payloads are shown on the detail route only (audited), never listed, never written to audit rows or logs.
 

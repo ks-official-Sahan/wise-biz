@@ -20,7 +20,7 @@ Use `@platformatic/kafka` 2.22.0 (pinned) for topic provisioning only. ADR 0043 
 - Every topic, including each `*.dlq` partner, uses `cleanup.policy=delete`.
 - `sales` and `inventory` keep 30 days of retention.
 - events.md mentions "compacted snapshots" for those two topics. Compacting the event topics themselves would drop event history per key and break a rebuild from offset 0. Snapshot topics are therefore deferred until a projection needs one, and they will get their own topology rows.
-- Partition counts can only rise. Lowering one is always refused, because Kafka cannot shrink a topic. A `cleanup.policy` change is refused unless `--force` is given. Retention is aligned to the topology on every run.
+- Partition counts can only rise. Lowering one is always refused, with or without `--force`, because Kafka cannot shrink a topic. A `cleanup.policy` change is refused unless `--force` is given. Retention is aligned to the topology on every run.
 
 ## Alternatives rejected
 - **Confluent callback admin plus manual config checks:** it still cannot read or alter configs, so drift would go undetected.
