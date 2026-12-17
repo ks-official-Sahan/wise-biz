@@ -38,6 +38,7 @@ export interface EntitlementStore extends EntitlementPort {
 }
 
 const TRIAL_CODE = "trial";
+const PAYG_CODE = "payg";
 
 interface Row {
   version: number | null;
@@ -161,7 +162,9 @@ export function createEntitlementStore(opts: {
       return resolve(await inputsFor(tenantId)).features.get(key)?.enabled === true;
     },
     async checkQuota(tenantId, key) {
-      const limit = resolve(await inputsFor(tenantId)).features.get(key)?.limit;
+      const inputs = await inputsFor(tenantId);
+      if (inputs.planCode === PAYG_CODE) return; // pay-as-you-go is billed per unit, never stopped by quota
+      const limit = resolve(inputs).features.get(key)?.limit;
       if (typeof limit !== "number") return; // unlimited, PAYG (no limit row) or not metered
       const period = currentPeriod(opts.clock.now());
       const used = await withTenantTx(
