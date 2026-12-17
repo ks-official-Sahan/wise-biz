@@ -33,13 +33,13 @@ afterAll(async () => {
   await drop();
 });
 
-const seed = async (n: number, tenants = [A, B]): Promise<void> => {
+const seed = async (n: number, tenants = [A, B], distinctKeys = false): Promise<void> => {
   await worker.query("delete from infra.outbox");
   for (const t of tenants)
     await withTenantTx(app, ctx(t), (tx) =>
       appendOutbox(
         tx,
-        Array.from({ length: n }, () => event()),
+        Array.from({ length: n }, () => event(distinctKeys ? { key: uuid7() } : {})),
       ),
     );
 };
@@ -85,8 +85,8 @@ describe("relay leases", () => {
     expect(await claimOutboxBatch(worker, { workerId: W, maxAttempts: 99 })).toHaveLength(0);
   });
 
-  it("two concurrent claimers get disjoint sets covering 1000 rows", async () => {
-    await seed(500);
+  it("two concurrent claimers get disjoint sets covering 1000 rows (distinct keys)", async () => {
+    await seed(500, [A, B], true);
     const [r1, r2] = await Promise.all([
       claimOutboxBatch(worker, { limit: 700, workerId: "a" }),
       claimOutboxBatch(worker, { limit: 700, workerId: "b" }),
@@ -117,6 +117,19 @@ describe("relay leases", () => {
       "select claimed_until from infra.outbox where published_at is not null",
     );
     expect(pub.every((r) => r.claimed_until === null)).toBe(true);
+  });
+});
+
+describe("per-key claim order", () => {
+  it("a second claimer cannot take a key's newer row while an older one is leased elsewhere", async () => {
+    await seed(3, [A]); // same topic and key for all three, arrival order
+    const first = await claimOutboxBatch(worker, { workerId: "r1", limit: 1 });
+    expect(first).toHaveLength(1);
+    const second = await claimOutboxBatch(worker, { workerId: "r2", limit: 10 });
+    expect(second.filter((r) => r.tenantId === A)).toHaveLength(0); // blocked behind r1's lease
+    await releaseClaims(worker, keys(first), "r1");
+    const third = await claimOutboxBatch(worker, { workerId: "r2", limit: 10 });
+    expect(third.filter((r) => r.tenantId === A)).toHaveLength(3);
   });
 });
 

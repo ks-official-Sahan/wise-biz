@@ -190,7 +190,10 @@ describe("relay robustness", () => {
   const sleepMs = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
   it("a failing claim surfaces the error and counts relay_error", async () => {
-    const pool = { query: () => Promise.reject(new Error("conn lost")) } as unknown as pg.Pool;
+    const pool = {
+      query: () => Promise.reject(new Error("conn lost")),
+      connect: () => Promise.reject(new Error("conn lost")),
+    } as unknown as pg.Pool;
     const metrics: string[] = [];
     const relay = createRelay({
       pool,
@@ -393,11 +396,8 @@ describe("relay robustness", () => {
     let n = 0;
     const real = db.worker;
     const pool = {
-      query: (...a: unknown[]) =>
-        n++ < 2
-          ? Promise.reject(new Error("blip"))
-          : (real.query as (...x: unknown[]) => Promise<unknown>)(...a),
-      connect: () => real.connect(),
+      query: real.query.bind(real),
+      connect: () => (n++ < 2 ? Promise.reject(new Error("blip")) : real.connect()),
     } as unknown as pg.Pool;
     const relay = createRelay({
       pool,

@@ -6,6 +6,7 @@ import {
 
 import { TOPOLOGY } from "./topology.ts";
 
+import type { KafkaSasl } from "./kafka.ts";
 import type { TopicSpec } from "./topology.ts";
 
 export type ProvisionOptions = Readonly<{
@@ -16,6 +17,10 @@ export type ProvisionOptions = Readonly<{
   /** Allow cleanup.policy changes. Partitions can never be lowered (Kafka cannot shrink); see ProvisionRefusedError. */
   force?: boolean;
   clientId?: string;
+  /** TLS to the brokers. */
+  ssl?: boolean;
+  /** SASL credentials (secret parameters: handed to the client, never logged). */
+  sasl?: KafkaSasl;
 }>;
 
 export type ProvisionReport = Readonly<{
@@ -52,6 +57,14 @@ export async function provisionTopics(opts: ProvisionOptions): Promise<Provision
   const admin = new Admin({
     clientId: opts.clientId ?? "wise-biz-provision",
     bootstrapBrokers: [...opts.brokers],
+    ...(opts.ssl === true && { tls: {} }),
+    ...(opts.sasl !== undefined && {
+      sasl: {
+        mechanism: opts.sasl.mechanism.toUpperCase() as "PLAIN" | "SCRAM-SHA-256" | "SCRAM-SHA-512",
+        username: opts.sasl.username,
+        password: opts.sasl.password,
+      },
+    }),
   });
   try {
     const listed = new Set(await admin.listTopics());

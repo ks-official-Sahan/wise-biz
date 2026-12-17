@@ -47,6 +47,14 @@ Schemas: zod in `@wise-biz/contracts/events`, exported as JSON Schema + AsyncAPI
 | `devices` | `tenantId` | 12 | notifications, security monitoring |
 | `tenancy`, `billing` | `tenantId` | 6 | entitlements cache, notifications |
 | `audit` | `tenantId` | 12 | SIEM export, WORM archive |
+| `theming` | `tenantId` | 6 | storefront cache, POS sync |
+| `support` | `tenantId` | 6 | notifications |
+| `storefront.site` | `tenantId` | 6 | storefront cache, search |
+| `reporting` | `tenantId` | 6 | notifications |
+| `procurement` | `tenantId` | 6 | inventory, notifications |
+| `tenancy.tenant` | `tenantId` | 6 | entitlements cache, notifications |
+| `devices.device` | `tenantId` | 12 | notifications, security monitoring |
+| `audit.export` | `tenantId` | 6 | SIEM export |
 | `*.dlq` | same | 6 | ops console |
 
 Key choice keeps per-branch or per-entity ordering. Increase partitions before hot tenants appear; never key by a single global value.

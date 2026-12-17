@@ -206,3 +206,57 @@ describe("relay on Kafka: crash recovery", () => {
     expect(counts.size).toBe(30);
   });
 });
+
+describe("relay on Kafka: per-key order across replicas", () => {
+  it("two relays with interleaved same-key rows: the consumer sees each key in outbox order", async () => {
+    const tenant = uuidv7();
+    const seen = new Map<string, number[]>();
+    const bus = createKafkaBus({
+      brokers: [redpanda.brokers],
+      topics: [TOPIC],
+      pool: db.worker,
+      logger: silentLogger,
+      groupPrefix: `${uuidv7()}.`,
+      redeliverDelayMs: 50,
+    });
+    bus.subscribe(
+      defineConsumer({
+        name: `order.${uuidv7()}`,
+        events: ["test.thing.happened@v1"],
+        handle: (e) => {
+          if (e.tenantId === tenant) {
+            const p = e.payload as { k: string; i: number };
+            seen.set(p.k, [...(seen.get(p.k) ?? []), p.i]);
+          }
+          return Promise.resolve();
+        },
+      }),
+    );
+    buses.push(bus);
+    const a = createRelay({ pool: db.worker, bus, logger: silentLogger, batchSize: 5 });
+    const b = createRelay({ pool: db.worker, bus, logger: silentLogger, batchSize: 5 });
+    const KEYS = ["x", "y", "z"];
+    const PER = 20;
+    for (let i = 0; i < PER; i++) {
+      await withTenantTx(db.app, { tenantId: tenant, requestId: "test" }, (tx) =>
+        appendOutbox(
+          tx,
+          KEYS.map((k) => ({
+            id: uuidv7(),
+            topic: TOPIC,
+            key: `${tenant}:${k}`,
+            type: "test.thing.happened",
+            version: 1,
+            payload: { k, i },
+          })),
+        ),
+      );
+    }
+    await until(async () => {
+      await Promise.all([a.tick(), b.tick()]);
+      return (await unpublished(db.admin, tenant)) === 0;
+    });
+    await until(() => Promise.resolve(KEYS.every((k) => seen.get(k)?.length === PER)));
+    for (const k of KEYS) expect(seen.get(k)).toEqual(Array.from({ length: PER }, (_, i) => i));
+  });
+});

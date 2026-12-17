@@ -46,7 +46,7 @@ const posInt = (n: number, what: string): void => {
  * still live are excluded, rows at maxAttempts or quarantined are never returned.
  */
 export async function claimOutboxBatch(
-  pool: Pool,
+  pool: Pick<pg.Pool, "connect">,
   opts: { limit?: number; leaseMs?: number; maxAttempts?: number; workerId: string },
 ): Promise<OutboxRow[]> {
   const { limit = 500, leaseMs = 300_000, maxAttempts = 10, workerId } = opts;
@@ -54,21 +54,54 @@ export async function claimOutboxBatch(
   posInt(leaseMs, "claimOutboxBatch: leaseMs");
   posInt(maxAttempts, "claimOutboxBatch: maxAttempts");
   if (workerId === "") throw new Error("claimOutboxBatch: workerId required");
-  const res = await pool.query<RawRow>(
-    `update infra.outbox o
-        set claimed_until = now() + make_interval(secs => $1::float8 / 1000.0),
-            claimed_by = $2,
-            attempts = o.attempts + 1
-       from (select tenant_id, id from infra.outbox
-              where published_at is null and quarantined_at is null and attempts < $3
-                and (claimed_until is null or claimed_until < now())
-              order by created_at, id
-              limit $4
-                for update skip locked) c
-      where o.tenant_id = c.tenant_id and o.id = c.id
-  returning o.*`,
-    [leaseMs, workerId, maxAttempts, limit],
-  );
+  // One short tx per claim, serialized across replicas: the per-key check below reads rows another claimer may be
+  // leasing, so two claims must not interleave. Lock key is arbitrary but fixed.
+  const client = await pool.connect();
+  let res: { rows: RawRow[] };
+  try {
+    await client.query("BEGIN");
+    await client.query("select pg_advisory_xact_lock(hashtext('infra.outbox.claim'))");
+    // A candidate is skipped while an older unpublished row of the same (topic, key) is blocked: leased by another
+    // claimer, or out of attempts and waiting for quarantine. Claimable older rows sort first in `cand`, so they
+    // are claimed in order. One probe per distinct key (not per row), over outbox_key_unpublished_idx.
+    // Index: outbox_unpublished_idx for candidates, outbox_key_unpublished_idx for the blocker probe.
+    res = await client.query<RawRow>(
+      `with cand as (
+         select tenant_id, id, topic, key, created_at from infra.outbox
+          where published_at is null and quarantined_at is null and attempts < $3
+            and (claimed_until is null or claimed_until < now())
+          order by created_at, id
+          limit $4
+            for update skip locked),
+       blocker as (
+         select k.topic, k.key, b.created_at, b.id
+           from (select distinct topic, key from cand) k
+           cross join lateral (
+             select p.created_at, p.id from infra.outbox p
+              where p.topic = k.topic and p.key = k.key
+                and p.published_at is null and p.quarantined_at is null
+                and (p.claimed_until > now() or p.attempts >= $3)
+              order by p.created_at, p.id
+              limit 1) b)
+       update infra.outbox o
+          set claimed_until = now() + make_interval(secs => $1::float8 / 1000.0),
+              claimed_by = $2,
+              attempts = o.attempts + 1
+         from cand c
+        where o.tenant_id = c.tenant_id and o.id = c.id
+          and not exists (
+            select 1 from blocker x
+             where x.topic = c.topic and x.key = c.key and (x.created_at, x.id) < (c.created_at, c.id))
+    returning o.*`,
+      [leaseMs, workerId, maxAttempts, limit],
+    );
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    throw err;
+  } finally {
+    client.release();
+  }
   return res.rows
     .map((r) => ({
       tenantId: r.tenant_id,

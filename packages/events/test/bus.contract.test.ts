@@ -445,7 +445,7 @@ describe("topic provisioning", () => {
     const brokers = [redpanda.brokers];
     const first = await provisionTopics({ brokers });
     expect(first.created).toHaveLength(TOPOLOGY.length);
-    expect(TOPOLOGY.reduce((n, t) => n + t.partitions, 0)).toBe(336);
+    expect(TOPOLOGY.reduce((n, t) => n + t.partitions, 0)).toBe(438);
     expect(await partitionCount("sales")).toBe(48);
     expect(await partitionCount("sales.dlq")).toBe(6);
     const second = await provisionTopics({ brokers });
