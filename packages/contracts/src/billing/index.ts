@@ -17,7 +17,42 @@ export const EntitlementsChangedV1 = defineEvent(
   }),
 );
 
-export const BILLING_EVENTS = [EntitlementsChangedV1] as const;
+/** The lifecycle job moved a subscription (trialing/active -> past_due -> grace -> suspended). Subject: the tenant id. */
+const LifecycleStatus = z.enum([
+  "trialing",
+  "active",
+  "past_due",
+  "grace",
+  "suspended",
+  "canceled",
+]);
+export const SubscriptionStatusChangedV1 = defineEvent(
+  "billing.subscription.status_changed",
+  1,
+  z.strictObject({
+    tenantId: z.string().min(1).max(64),
+    from: LifecycleStatus,
+    to: LifecycleStatus,
+    /** When the next step happens if nothing is paid: past_due -> grace, grace -> suspended. Null when none. */
+    nextStepAt: z.iso.datetime({ offset: true }).nullable(),
+  }),
+);
+
+/** Grace ends in a few days: told once per grace period, before the suspension. */
+export const SubscriptionSuspensionDueV1 = defineEvent(
+  "billing.subscription.suspension_due",
+  1,
+  z.strictObject({
+    tenantId: z.string().min(1).max(64),
+    suspendsAt: z.iso.datetime({ offset: true }),
+  }),
+);
+
+export const BILLING_EVENTS = [
+  EntitlementsChangedV1,
+  SubscriptionStatusChangedV1,
+  SubscriptionSuspensionDueV1,
+] as const;
 
 /** GET /v1/billing/subscription: what the owner console Billing page shows (read-only in the tracer). */
 export const SubscriptionSummary = z.strictObject({

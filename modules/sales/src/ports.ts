@@ -144,10 +144,17 @@ export interface GatewayTenderPort {
   ): Promise<number>;
 }
 
+/** Billing (P2-09 #30): a suspended subscription opens no new shifts; an open shift is never cut off. */
+export interface BillingPort {
+  suspended(tx: TxHandle, tenantId: string): Promise<boolean>;
+}
+
 export interface SalesPorts {
   readonly inventory: InventoryPort;
   readonly pricing: PricingPort;
   readonly tenancy: TenancyPort;
+  /** Wired by the composition root; absent only in unit doubles. */
+  readonly billing?: BillingPort;
   /** Absent: a gateway tender cannot be verified and is flagged `gateway_tender_unverified`. */
   readonly gateway?: GatewayTenderPort;
 }

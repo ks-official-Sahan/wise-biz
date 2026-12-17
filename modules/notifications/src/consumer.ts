@@ -15,6 +15,8 @@ const EVENTS = [
   "devices.device.quarantined@v1",
   "reporting.export.ready@v1",
   "reporting.digest.ready@v1",
+  "billing.subscription.status_changed@v1",
+  "billing.subscription.suspension_due@v1",
 ] as const;
 
 export interface NotificationsDeps {
@@ -75,6 +77,22 @@ function money(minor: number, currency: string): string {
   const digits = f.resolvedOptions().maximumFractionDigits ?? 2;
   return f.format(minor / 10 ** digits);
 }
+const StatusChanged = z.object({ to: z.string(), nextStepAt: z.string().nullable() });
+const SuspensionDue = z.object({ suspendsAt: z.string() });
+const STATUS_TEXT: Record<string, { title: string; body: string }> = {
+  past_due: {
+    title: "Your subscription payment is overdue",
+    body: "Pay the outstanding invoice in Billing to avoid a limited account.",
+  },
+  grace: {
+    title: "Your account is in grace",
+    body: "You can keep selling, but new branches, terminals and users are paused until the invoice is paid.",
+  },
+  suspended: {
+    title: "Your subscription is suspended",
+    body: "Open shifts keep running. Pay the outstanding invoice in Billing to open new shifts and make changes.",
+  },
+};
 const ExportReady = z.object({
   exportId: z.string(),
   requestedBy: z.string(),
@@ -174,6 +192,34 @@ export function createNotificationsConsumer(deps: NotificationsDeps): Notificati
           `${lines.join("; ")}. Open Reports for the detail.`,
           event.id,
           "/reports",
+        );
+      } else if (event.type === "billing.subscription.status_changed") {
+        const p = envelope(StatusChanged).parse(event.payload).data;
+        const t = STATUS_TEXT[p.to];
+        if (t === undefined) return;
+        await tell(
+          ctx.client,
+          event.tenantId,
+          "subscription",
+          "billing:view",
+          { tenantWide: true },
+          t.title,
+          t.body,
+          event.id,
+          "/billing",
+        );
+      } else if (event.type === "billing.subscription.suspension_due") {
+        const p = envelope(SuspensionDue).parse(event.payload).data;
+        await tell(
+          ctx.client,
+          event.tenantId,
+          "subscription",
+          "billing:view",
+          { tenantWide: true },
+          "Your subscription will be suspended soon",
+          `Suspension starts on ${p.suspendsAt.slice(0, 10)} unless the invoice is paid. Open Billing to pay.`,
+          event.id,
+          "/billing",
         );
       } else if (event.type === "devices.heartbeat.missed") {
         const p = envelope(Missed).parse(event.payload).data;

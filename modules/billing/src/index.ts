@@ -10,6 +10,14 @@ import type { EntitlementStore } from "./entitlement-store.ts";
 import type { WbModule } from "@wise-biz/module-kit";
 
 export { createBillingUsageConsumer } from "./consumer.ts";
+export {
+  DEFAULT_SETTINGS,
+  nextStep,
+  readSettings,
+  runLifecycle,
+  subscriptionSuspended,
+} from "./lifecycle.ts";
+export type { LifecycleDeps, LifecycleResult, LifecycleSettings } from "./lifecycle.ts";
 export { createEntitlementStore } from "./entitlement-store.ts";
 export type { EntitlementInputs, EntitlementStore } from "./entitlement-store.ts";
 

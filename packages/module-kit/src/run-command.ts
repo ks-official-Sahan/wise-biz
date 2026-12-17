@@ -71,6 +71,8 @@ export interface CommandOptions<I> {
   precheckResource?: AuthorizeResource;
   /** Feature key (`@wise-biz/entitlements`) the tenant's plan must include. Off -> 402 ENTITLEMENT_REQUIRED, before the permission check. */
   entitlement?: string;
+  /** Billing commands set this: a suspended tenant may still pay. Every other command is refused (402) while suspended. */
+  allowSuspended?: boolean;
   handler: (tx: TxHandle, input: I, ctx: CommandContext) => Promise<CommandResult>;
 }
 
@@ -188,6 +190,15 @@ export async function runCommand<I>(
     }
     authorize(c, opts.permission, opts.precheckResource);
     tenant = requireTenant(c);
+    if (
+      opts.allowSuspended !== true &&
+      (await deps.entitlements?.suspended?.(tenant.tenantId)) === true
+    ) {
+      throw new DomainError(
+        "ENTITLEMENT_REQUIRED",
+        "Your subscription is suspended. Pay the outstanding invoice in Billing to continue.",
+      );
+    }
   } else {
     const { userId: actor } = requireUser(c);
     tenant = { tenantId: "", userId: actor, requestId: c.get("requestId") }; // tenantId set after validation

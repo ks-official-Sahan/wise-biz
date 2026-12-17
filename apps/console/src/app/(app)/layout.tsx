@@ -11,7 +11,7 @@ import { ApiError, api } from "@/lib/api.ts";
 import { useApprovals } from "@/lib/approvals.ts";
 import { NAV, NAV_GROUPS } from "@/lib/nav.ts";
 import { badgeText, unreadLabel, useUnreadCount } from "@/lib/notifications.ts";
-import { keys, useMyTenants } from "@/lib/queries.ts";
+import { keys, useMyTenants, useSubscription } from "@/lib/queries.ts";
 import { useSession, useSignOut } from "@/lib/session.ts";
 import { TenantProvider } from "@/lib/tenant.tsx";
 
@@ -168,6 +168,7 @@ export default function AppLayout({ children }: { readonly children: ReactNode }
         </header>
         <main id="main" className={s.main}>
           {switchError === null ? null : <Alert tone="danger">{switchError}</Alert>}
+          <SubscriptionBanner tenantId={active.tenantId} />
           {children}
         </main>
         <nav className={s.bottom} aria-label="Main (compact)">
@@ -288,4 +289,19 @@ function Bell({ tenantId }: { readonly tenantId: string }) {
       {unread > 0 ? <span className={s.badge}>{badgeText(unread)}</span> : null}
     </Link>
   );
+}
+
+const BANNER: Record<string, string> = {
+  past_due: "Your subscription payment is overdue. Pay the invoice in Billing.",
+  grace:
+    "Your account is in grace: new branches, terminals and users are paused until the invoice is paid.",
+  suspended:
+    "Your subscription is suspended: changes are refused and new shifts cannot open. Pay in Billing.",
+};
+
+/** Shown to billing:view holders only (the query is 404 for everyone else, which renders nothing). */
+function SubscriptionBanner({ tenantId }: { readonly tenantId: string }) {
+  const sub = useSubscription(tenantId);
+  const text = sub.data === undefined ? undefined : BANNER[sub.data.status];
+  return text === undefined ? null : <Alert tone="danger">{text}</Alert>;
 }
