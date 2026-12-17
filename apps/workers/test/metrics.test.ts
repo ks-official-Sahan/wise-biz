@@ -161,6 +161,11 @@ describe("worker metrics export (OpenTelemetry)", () => {
     const handle = byName["wb.consumer.handle.duration"];
     const attrs = handle?.dataPoints.map((d) => d.attributes) ?? [];
     expect(attrs).toEqual([{ consumer: "loyalty.points" }]);
+    // Second-based buckets (advice), not the SDK millisecond defaults: 5 s is a boundary for the lag alert.
+    const value = handle?.dataPoints[0]?.value;
+    const bounds = typeof value === "object" && "buckets" in value ? value.buckets.boundaries : [];
+    expect(bounds).toContain(5);
+    expect(bounds[0]).toBeLessThan(0.1);
     expect(JSON.stringify(all)).not.toContain("t-secret");
     expect(JSON.stringify(all)).not.toContain("e-1");
     await metrics.stop();

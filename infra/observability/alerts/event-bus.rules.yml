@@ -19,7 +19,8 @@ groups:
         annotations:
           summary: "Outbox relay: oldest unpublished row older than 30 s"
       - alert: WbDeadLetterGrowth
-        expr: sum by (consumer) (delta(wb_dead_letters_open[15m])) > 0
+        # `or ... * 0`: a consumer with no open rows 15 min ago has no series; it baselines at 0.
+        expr: max by (consumer) (wb_dead_letters_open) - (max by (consumer) (wb_dead_letters_open offset 15m) or max by (consumer) (wb_dead_letters_open) * 0) > 0
         for: 5m
         labels:
           severity: ticket

@@ -1,5 +1,6 @@
 import {
   ROOT_CONTEXT,
+  context,
   SpanKind,
   SpanStatusCode,
   createTraceState,
@@ -90,6 +91,7 @@ export async function deliver(
 ): Promise<"ok" | "failed"> {
   const started = Date.now();
   const labels = { consumer: consumer.name };
+  const parent = parentOf(event.headers);
   const span = trace.getTracer("wise-biz-events").startSpan(
     `consume ${event.type}`,
     {
@@ -101,13 +103,16 @@ export async function deliver(
         "wb.tenant_id": event.tenantId,
       },
     },
-    parentOf(event.headers),
+    parent,
   );
   safe(() =>
     deps.onMetric?.("consumer_lag_ms", Math.max(0, started - event.createdAt.getTime()), labels),
   );
   try {
-    return await deliverLoop(deps, consumer, event, attemptOnce, deadLetter, span);
+    // Active span for the handler: events it appends (appendOutbox) carry this span's traceparent.
+    return await context.with(trace.setSpan(parent, span), () =>
+      deliverLoop(deps, consumer, event, attemptOnce, deadLetter, span),
+    );
   } finally {
     safe(() => deps.onMetric?.("handle_ms", Date.now() - started, labels));
     span.end();

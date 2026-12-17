@@ -32,6 +32,6 @@ describe("event bus alert rules", () => {
   it("defines the three thresholds from the ticket", () => {
     expect(rules).toMatch(/wb_consumer_lag_seconds_bucket\[5m\]\)\)\) > 5/);
     expect(rules).toMatch(/max\(wb_relay_lag_seconds\) > 30/);
-    expect(rules).toMatch(/delta\(wb_dead_letters_open\[15m\]\)\) > 0/);
+    expect(rules).toMatch(/max by \(consumer\) \(wb_dead_letters_open offset 15m\) or .*> 0/);
   });
 });

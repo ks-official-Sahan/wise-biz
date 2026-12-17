@@ -24,6 +24,8 @@ const HISTOGRAMS: Readonly<Record<string, string>> = {
   handle_ms: "wb.consumer.handle.duration",
   consumer_lag_ms: "wb.consumer.lag",
 };
+/** Seconds. Dense below the 5 s lag alert threshold so p95 is resolvable there. */
+const BUCKETS_S = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60];
 /** Gauge name -> OTel observable gauge (seconds for lag; a count for dead letters). */
 const OTEL_GAUGES: Readonly<Record<string, { name: string; unit: string; scale: number }>> = {
   relay_lag_ms: { name: "wb.relay.lag", unit: "s", scale: 1000 },
@@ -99,7 +101,13 @@ export function createMetrics(opts: MetricsOptions): WorkerMetrics {
 
   const meter = otel.getMeter("wise-biz-workers");
   for (const [name, otelName] of Object.entries(HISTOGRAMS)) {
-    histograms.set(name, meter.createHistogram(otelName, { unit: "s" }));
+    histograms.set(
+      name,
+      meter.createHistogram(otelName, {
+        unit: "s",
+        advice: { explicitBucketBoundaries: BUCKETS_S },
+      }),
+    );
   }
   for (const [name, g] of Object.entries(OTEL_GAUGES)) {
     const obs = meter.createObservableGauge(g.name, { unit: g.unit });
