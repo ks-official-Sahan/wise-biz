@@ -4,7 +4,7 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 import { createPool, migrate } from "@wise-biz/db";
 import { DomainError, toProblem } from "@wise-biz/errors";
 import { uuidv7 } from "@wise-biz/ids";
-import { policyMiddleware } from "@wise-biz/module-kit";
+import { openEntitlements, policyMiddleware } from "@wise-biz/module-kit";
 import { createPayments } from "@wise-biz/module-payments";
 import { createPayLinkIssuer, createShortlinks } from "@wise-biz/module-shortlinks";
 import { createSimulator } from "@wise-biz/payments-adapters/simulator";
@@ -85,7 +85,12 @@ beforeAll(async () => {
     const p = toProblem(err, "r");
     return c.json(p, p.status as 404);
   });
-  const deps = { pool, clock: { now: () => Date.now() }, ids: { uuidv7 } };
+  const deps = {
+    pool,
+    clock: { now: () => Date.now() },
+    ids: { uuidv7 },
+    entitlements: openEntitlements,
+  };
   payments.module.routes(app, deps);
   shortlinks.routes(app, deps);
 });

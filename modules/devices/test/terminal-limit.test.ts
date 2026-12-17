@@ -6,7 +6,7 @@ import { generateKeyPair } from "@wise-biz/crypto";
 import { createPool, migrate, withTenantTx } from "@wise-biz/db";
 import { DomainError, toProblem } from "@wise-biz/errors";
 import { uuidv7 } from "@wise-biz/ids";
-import { policyMiddleware } from "@wise-biz/module-kit";
+import { policyMiddleware, openEntitlements } from "@wise-biz/module-kit";
 import { createCatalog, matrixFromRows } from "@wise-biz/policy";
 import { testDatabase } from "@wise-biz/testing/containers";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -83,7 +83,11 @@ beforeAll(async () => {
     pool,
     clock: { now: () => Date.now() },
     ids: { uuidv7 },
-    entitlements: { isEnabled: () => Promise.resolve(true), limit: () => Promise.resolve(max) },
+    entitlements: {
+      ...openEntitlements,
+      isEnabled: () => Promise.resolve(true),
+      limit: () => Promise.resolve(max),
+    },
   });
 });
 afterAll(async () => {

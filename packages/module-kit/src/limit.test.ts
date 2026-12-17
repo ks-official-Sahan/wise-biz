@@ -1,12 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { requireWithinLimit } from "./limit.ts";
+import { openEntitlements } from "./testing.ts";
 
 import type { TxHandle } from "@wise-biz/db";
 
 const tx = { query: vi.fn().mockResolvedValue({ rows: [] }) } as unknown as TxHandle;
 const deps = (max: number | null) => ({
-  entitlements: { isEnabled: () => Promise.resolve(true), limit: () => Promise.resolve(max) },
+  entitlements: { ...openEntitlements, limit: () => Promise.resolve(max) },
 });
 const run = (max: number | null, used: number, adding?: number) =>
   requireWithinLimit(tx, deps(max), "t", "terminals.max", () => Promise.resolve(used), adding);

@@ -6,7 +6,7 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 import { createPool, migrate, withTenantTx } from "@wise-biz/db";
 import { DomainError, toProblem } from "@wise-biz/errors";
 import { serializeHlc, uuidv7 } from "@wise-biz/ids";
-import { policyMiddleware } from "@wise-biz/module-kit";
+import { openEntitlements, policyMiddleware } from "@wise-biz/module-kit";
 import { createCatalog, matrixFromRows } from "@wise-biz/policy";
 import { testDatabase } from "@wise-biz/testing/containers";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -79,7 +79,12 @@ function appFor(tenantId: string, role: string, mod = customers, p = pool) {
     await next();
   });
   app.use("*", policyMiddleware(matrix));
-  mod.routes(app, { pool: p, clock: { now: () => Date.now() }, ids: { uuidv7 } });
+  mod.routes(app, {
+    pool: p,
+    clock: { now: () => Date.now() },
+    ids: { uuidv7 },
+    entitlements: openEntitlements,
+  });
   app.onError((err, c) => {
     const problem = toProblem(err, "req-customers-test");
     return c.json(problem, problem.status as 404);
@@ -636,7 +641,12 @@ function deviceApp(
     await next();
   });
   app.use("*", policyMiddleware(matrix));
-  customers.routes(app, { pool, clock: { now: () => Date.now() }, ids: { uuidv7 } });
+  customers.routes(app, {
+    pool,
+    clock: { now: () => Date.now() },
+    ids: { uuidv7 },
+    entitlements: openEntitlements,
+  });
   app.onError((err, c) => {
     const problem = toProblem(err, "req-customers-device");
     return c.json(problem, problem.status as 404);

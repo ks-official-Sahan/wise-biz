@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { OpenAPIHono } from "@hono/zod-openapi";
+import { EntitlementsChangedV1 } from "@wise-biz/contracts";
 import { createPool, findTablesWithoutRls, migrate, withTenantTx } from "@wise-biz/db";
 import { toProblem } from "@wise-biz/errors";
 import { uuidv7 } from "@wise-biz/ids";
@@ -11,7 +12,7 @@ import { testDatabase } from "@wise-biz/testing/containers";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { createEntitlementStore } from "../src/entitlement-store.ts";
-import { createBillingModule, runDowngrades } from "../src/index.ts";
+import { createBillingModule, runDowngrades, runLifecycle } from "../src/index.ts";
 
 import type { AppEnv } from "@wise-biz/module-kit";
 import type pg from "pg";
@@ -168,6 +169,8 @@ describe("plan edits", () => {
     expect(await audit(t)).toContain("billing.plan.edited");
     const ev = await events(t);
     expect(ev.map((e) => e.type)).toContain("billing.entitlements.changed");
+    for (const e of ev.filter((x) => x.type === "billing.entitlements.changed"))
+      EntitlementsChangedV1.parse(e.payload);
     const prices = await admin.query(
       "select currency, amount_minor from billing.plan_prices order by currency",
     );
@@ -297,7 +300,7 @@ describe("grants", () => {
       "billing.grant.created",
       "billing.grant.ended",
     ]);
-    expect((await events(t)).length).toBe(3);
+    expect((await events(t)).length).toBe(6); // per write: subscription.changed + entitlements.changed;
   });
 
   it("unknown tenant 404; bad window 422; same idempotency key replays one grant", async () => {
@@ -489,5 +492,77 @@ describe("downgrade at period end", () => {
 describe("schema", () => {
   it("every billing table has RLS", async () => {
     expect(await findTablesWithoutRls(admin, ["billing"])).toEqual([]);
+  });
+});
+
+describe("manual suspend and reactivate", () => {
+  const subRow = async (t: string) =>
+    (
+      await admin.query<{ status: string; manual_hold: boolean }>(
+        "select status, manual_hold from billing.subscriptions where tenant_id = $1",
+        [t],
+      )
+    ).rows[0];
+
+  it("404 for non-staff; reason required; suspends with a hold, audited, named event", async () => {
+    const t = await tenant({ status: "active" });
+    const body = { tenantId: t, reason: "chargeback dispute" };
+    expect((await send(appFor(["owner"]), "POST", "/subscription/suspend", body)).status).toBe(404);
+    expect((await send(staff(), "POST", "/subscription/suspend", { tenantId: t })).status).toBe(
+      422,
+    );
+    expect((await send(staff(), "POST", "/subscription/suspend", body)).status).toBe(200);
+    expect(await subRow(t)).toMatchObject({ status: "suspended", manual_hold: true });
+    expect(await audit(t)).toContain("billing.subscription.status_changed");
+    const types = (await events(t)).map((e) => e.type);
+    expect(types).toContain("billing.subscription.suspended");
+    expect(types).toContain("billing.entitlements.changed");
+    // suspending twice is a conflict
+    expect((await send(staff(), "POST", "/subscription/suspend", body)).status).toBe(409);
+  });
+
+  it("reactivates a suspended tenant (allowSuspended) and the job does not flip it back over an overdue invoice", async () => {
+    const t = await tenant({ status: "active" });
+    await admin.query(
+      "update billing.subscriptions set payment_due_at = now() - interval '30 days' where tenant_id = $1",
+      [t],
+    );
+    await send(staff(), "POST", "/subscription/suspend", { tenantId: t, reason: "dispute" });
+    const res = await send(staff(), "POST", "/subscription/reactivate", {
+      tenantId: t,
+      reason: "dispute settled",
+    });
+    expect(res.status).toBe(200);
+    expect(await subRow(t)).toMatchObject({ status: "active", manual_hold: false });
+    await runLifecycle({ pool: worker, ids: { uuidv7 }, now: () => new Date(now + 60 * DAY) });
+    expect((await subRow(t))?.status).toBe("active");
+    // an active tenant cannot be "reactivated"
+    expect(
+      (await send(staff(), "POST", "/subscription/reactivate", { tenantId: t, reason: "again" }))
+        .status,
+    ).toBe(409);
+  });
+});
+
+describe("platform settings", () => {
+  const value = async (k: string) =>
+    (await admin.query<{ value: number }>("select value from billing.settings where key = $1", [k]))
+      .rows[0]?.value;
+
+  it("404 for non-staff; ranges and cross-field rule enforced; update is audited per tenant", async () => {
+    const t = await tenant({ status: "active" });
+    const put = (a: OpenAPIHono<AppEnv>, b: unknown) => send(a, "PUT", "/settings", b);
+    expect((await put(appFor(["owner"]), { vat_rate_bps: 1500, reason: "x" })).status).toBe(404);
+    expect((await put(staff(), { vat_rate_bps: 20_000, reason: "x" })).status).toBe(422);
+    expect((await put(staff(), { reason: "x" })).status).toBe(422);
+    expect((await put(staff(), { vat_rate_bps: 1500 })).status).toBe(422); // reason required
+    expect((await put(staff(), { suspension_notice_days: 99, reason: "x" })).status).toBe(422);
+    expect(await value("vat_rate_bps")).toBe(1800);
+    const ok = await put(staff(), { vat_rate_bps: 1500, grace_days: 21, reason: "tax change" });
+    expect(ok.status).toBe(200);
+    expect(await value("vat_rate_bps")).toBe(1500);
+    expect(await value("grace_days")).toBe(21);
+    expect(await audit(t)).toContain("billing.settings.updated");
+    await put(staff(), { vat_rate_bps: 1800, grace_days: 14, reason: "restore" });
   });
 });

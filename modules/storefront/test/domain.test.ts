@@ -1,7 +1,7 @@
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { DomainError, toProblem } from "@wise-biz/errors";
 import { uuidv7 } from "@wise-biz/ids";
-import { policyMiddleware } from "@wise-biz/module-kit";
+import { policyMiddleware, openEntitlements } from "@wise-biz/module-kit";
 import { createCatalog, matrixFromRows } from "@wise-biz/policy";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
@@ -74,7 +74,12 @@ function appWithDns(pool: pg.Pool, opts: { tenantId: string; role: string }): Op
     const p = toProblem(err, "r");
     return c.json(p, p.status as 404);
   });
-  mod.routes(app, { pool, clock, ids, entitlements: { isEnabled: () => Promise.resolve(true) } });
+  mod.routes(app, {
+    pool,
+    clock,
+    ids,
+    entitlements: { ...openEntitlements, isEnabled: () => Promise.resolve(true) },
+  });
   return app;
 }
 

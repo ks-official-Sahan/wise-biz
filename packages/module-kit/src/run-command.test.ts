@@ -4,7 +4,7 @@ import { createCatalog, matrixFromRows } from "@wise-biz/policy";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
-import { policyMiddleware, requestHash, runCommand } from "./index.ts";
+import { openEntitlements, policyMiddleware, requestHash, runCommand } from "./index.ts";
 
 import type { AppEnv, IdempotencyCache, ModuleDeps } from "./index.ts";
 
@@ -117,6 +117,7 @@ beforeEach(() => {
     clock: { now: () => 0 },
     ids: { uuidv7: () => "x" },
     idempotencyCache: cacheImpl,
+    entitlements: openEntitlements,
   };
   m.tx.mockImplementation((fn: (tx: unknown) => Promise<unknown>) => fn({}));
   m.lock.mockResolvedValue({ state: "new" } satisfies Lock);
@@ -324,7 +325,7 @@ describe("runCommand entitlement", () => {
     });
 
   it("402 when the flag is off, before the permission check (flag, then permission)", async () => {
-    deps.entitlements = { isEnabled: () => Promise.resolve(false) };
+    deps.entitlements = { ...openEntitlements, isEnabled: () => Promise.resolve(false) };
     const res = await callE(build2([], "loyalty"));
     expect(res.status).toBe(402);
     expect(((await res.json()) as { code: string }).code).toBe("ENTITLEMENT_REQUIRED");
@@ -332,32 +333,36 @@ describe("runCommand entitlement", () => {
   });
 
   it("flag on: normal permission rules apply (404 without the permission, 201 with)", async () => {
-    deps.entitlements = { isEnabled: (_t, key) => Promise.resolve(key === "loyalty") };
+    deps.entitlements = {
+      ...openEntitlements,
+      isEnabled: (_t, key) => Promise.resolve(key === "loyalty"),
+    };
     expect((await callE(build2([], "loyalty"))).status).toBe(404);
     expect((await callE(build2(["w"], "loyalty"))).status).toBeLessThan(300);
   });
 
   it("asks the port for this tenant and key", async () => {
     const isEnabled = vi.fn().mockResolvedValue(true);
-    deps.entitlements = { isEnabled };
+    deps.entitlements = { ...openEntitlements, isEnabled };
     await callE(build2(["w"], "loyalty"));
     expect(isEnabled).toHaveBeenCalledWith(T, "loyalty");
   });
 
   it("a declared entitlement with no port configured fails closed (500)", async () => {
+    delete (deps as { entitlements?: unknown }).entitlements;
     expect((await callE(build2(["w"], "loyalty"))).status).toBe(500);
   });
 
   it("no entitlement declared: the port is never asked", async () => {
     const isEnabled = vi.fn();
-    deps.entitlements = { isEnabled };
+    deps.entitlements = { ...openEntitlements, isEnabled };
     await callE(build2(["w"], undefined));
     expect(isEnabled).not.toHaveBeenCalled();
   });
 
   it("suspended tenant: every command is refused 402, unless it is a billing command", async () => {
     deps.entitlements = {
-      isEnabled: () => Promise.resolve(true),
+      ...openEntitlements,
       suspended: () => Promise.resolve(true),
     };
     const res = await callE(build2(["w"], undefined));
@@ -376,8 +381,14 @@ describe("runCommand entitlement", () => {
     expect((await callE(app)).status).toBeLessThan(300);
   });
 
+  it("a command with no entitlement port fails closed (500), never 'not suspended'", async () => {
+    delete (deps as { entitlements?: unknown }).entitlements;
+    const res = await callE(build2(["w"], undefined));
+    expect(res.status).toBe(500);
+  });
+
   it("entitlement with bootstrapTenantId is a programming error (500)", async () => {
-    deps.entitlements = { isEnabled: () => Promise.resolve(true) };
+    deps.entitlements = openEntitlements;
     expect((await callE(build2(["w"], "loyalty", true))).status).toBe(500);
   });
 });

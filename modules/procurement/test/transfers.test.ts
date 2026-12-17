@@ -13,7 +13,7 @@ import {
   recordMovements,
   selectBatchesFefo,
 } from "@wise-biz/module-inventory";
-import { policyMiddleware } from "@wise-biz/module-kit";
+import { policyMiddleware, openEntitlements } from "@wise-biz/module-kit";
 import { createCatalog, matrixFromRows } from "@wise-biz/policy";
 import { testDatabase } from "@wise-biz/testing/containers";
 import fc from "fast-check";
@@ -164,7 +164,7 @@ function appFor(t: string, r: string) {
     pool,
     clock: { now: () => Date.now() },
     ids: { uuidv7 },
-    entitlements: { isEnabled: () => Promise.resolve(planOn) },
+    entitlements: { ...openEntitlements, isEnabled: () => Promise.resolve(planOn) },
   });
   app.onError((err, c) => {
     const problem = toProblem(err, "req-12345678");

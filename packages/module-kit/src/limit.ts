@@ -25,7 +25,7 @@ export async function requireWithinLimit(
   adding = 1,
 ): Promise<void> {
   const port = deps.entitlements;
-  if (port?.limit === undefined) {
+  if (port === undefined) {
     throw new DomainError("INTERNAL", "limit declared but no entitlement limit port configured");
   }
   await tx.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [

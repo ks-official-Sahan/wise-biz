@@ -4,7 +4,7 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 import { createPool, migrate, withTenantTx } from "@wise-biz/db";
 import { DomainError, toProblem } from "@wise-biz/errors";
 import { uuidv7 } from "@wise-biz/ids";
-import { policyMiddleware } from "@wise-biz/module-kit";
+import { openEntitlements, policyMiddleware } from "@wise-biz/module-kit";
 import { createCatalog, matrixFromRows } from "@wise-biz/policy";
 import { createMemoryStore } from "@wise-biz/storage";
 import { testDatabase } from "@wise-biz/testing/containers";
@@ -88,7 +88,12 @@ beforeAll(async () => {
     const p = toProblem(err, "r");
     return c.json(p, p.status as 404);
   });
-  catalogModule.routes(app, { pool, clock: { now: () => Date.now() }, ids: { uuidv7 } });
+  catalogModule.routes(app, {
+    pool,
+    clock: { now: () => Date.now() },
+    ids: { uuidv7 },
+    entitlements: openEntitlements,
+  });
 });
 afterAll(async () => {
   await drop();

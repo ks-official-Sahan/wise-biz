@@ -241,7 +241,7 @@ describe("pay link", () => {
       expect.arrayContaining([
         "billing.invoice.issued",
         "billing.invoice.paid",
-        "billing.subscription.status_changed",
+        "billing.subscription.changed",
       ]),
     );
     expect(ev.filter((x) => x === "billing.invoice.paid")).toHaveLength(1);

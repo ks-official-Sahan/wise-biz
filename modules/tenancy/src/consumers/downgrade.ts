@@ -1,4 +1,4 @@
-import { SubscriptionDowngradedV1 } from "@wise-biz/contracts";
+import { BILLING_DOWNGRADE_ACTOR, SubscriptionDowngradedV1 } from "@wise-biz/contracts";
 import { appendAudit, appendOutbox } from "@wise-biz/db";
 
 import { TENANCY_TENANT_TOPIC, TenantMemberStatusChangedV1 } from "../events.ts";
@@ -7,7 +7,7 @@ import type { OutboxEvent, TxHandle } from "@wise-biz/db";
 import type pg from "pg";
 
 export const DOWNGRADE_CONSUMER = "tenancy.downgrade";
-const ACTOR = "billing-downgrade";
+const ACTOR = BILLING_DOWNGRADE_ACTOR;
 
 /** Structural twin of @wise-biz/events ConsumerDefinition (see invite-email.ts). */
 export interface DowngradeConsumer {

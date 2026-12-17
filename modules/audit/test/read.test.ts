@@ -2,7 +2,7 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 import { appendAudit, withTenantTx } from "@wise-biz/db";
 import { DomainError, toProblem } from "@wise-biz/errors";
 import { uuidv7 } from "@wise-biz/ids";
-import { setPolicy } from "@wise-biz/module-kit";
+import { openEntitlements, setPolicy } from "@wise-biz/module-kit";
 import { createCatalog, matrixFromRows } from "@wise-biz/policy";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -62,7 +62,13 @@ function appAs(tenantId: string, roles: string[]) {
   });
   mountAuditRoutes(
     app,
-    { pool: db.app, clock: { now: () => NOW }, ids: { uuidv7 }, catalog },
+    {
+      pool: db.app,
+      clock: { now: () => NOW },
+      ids: { uuidv7 },
+      catalog,
+      entitlements: openEntitlements,
+    },
     names,
   );
   return app;

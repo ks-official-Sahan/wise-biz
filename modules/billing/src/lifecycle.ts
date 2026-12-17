@@ -1,46 +1,19 @@
-import {
-  BILLING_TOPIC,
-  EntitlementsChangedV1,
-  SubscriptionStatusChangedV1,
-  SubscriptionSuspensionDueV1,
-} from "@wise-biz/contracts";
+import { SubscriptionSuspensionDueV1 } from "@wise-biz/contracts";
 import { appendAudit, appendOutbox, withTenantTx } from "@wise-biz/db";
 
+import { DAY_MS, billingEvent, subscriptionEvents } from "./events.ts";
+import { runGrantExpiry } from "./grants.ts";
+import { SYSTEM_ACTOR, defaultLogger, readSettings } from "./settings.ts";
+
+import type { EventEnv } from "./events.ts";
+import type { LifecycleDeps, LifecycleSettings } from "./settings.ts";
 import type { Q } from "./usage.ts";
+import type { OutboxEvent, TxHandle } from "@wise-biz/db";
 import type { SubscriptionStatus } from "@wise-biz/entitlements";
-import type pg from "pg";
+import type { AuditDraft } from "@wise-biz/module-kit";
 
-/** Platform timings (billing.settings). Days. `invoiceDueDays` is read by invoicing (#31), kept here with the rest. */
-export interface LifecycleSettings {
-  readonly invoiceDueDays: number;
-  readonly pastDueDays: number;
-  readonly graceDays: number;
-  readonly suspensionNoticeDays: number;
-}
-
-export const DEFAULT_SETTINGS: LifecycleSettings = {
-  invoiceDueDays: 7,
-  pastDueDays: 3,
-  graceDays: 14,
-  suspensionNoticeDays: 3,
-};
-
-const KEYS: Record<string, keyof LifecycleSettings> = {
-  invoice_due_days: "invoiceDueDays",
-  past_due_days: "pastDueDays",
-  grace_days: "graceDays",
-  suspension_notice_days: "suspensionNoticeDays",
-};
-
-export async function readSettings(q: Q): Promise<LifecycleSettings> {
-  const r = await q.query("select key, value from billing.settings");
-  const out: { -readonly [K in keyof LifecycleSettings]: number } = { ...DEFAULT_SETTINGS };
-  for (const row of r.rows) {
-    const k = KEYS[String(row.key)];
-    if (k !== undefined) out[k] = Number(row.value);
-  }
-  return out;
-}
+export { DEFAULT_SETTINGS, SYSTEM_ACTOR, readSettings } from "./settings.ts";
+export type { LifecycleDeps, LifecycleSettings } from "./settings.ts";
 
 export interface SubscriptionFacts {
   readonly status: SubscriptionStatus;
@@ -58,14 +31,13 @@ export type Step =
     }
   | { readonly kind: "notice"; readonly suspendsAt: Date };
 
-const DAY = 86_400_000;
-const plus = (d: Date, days: number): Date => new Date(d.getTime() + days * DAY);
+const plus = (d: Date, days: number): Date => new Date(d.getTime() + days * DAY_MS);
 
 /**
- * The one lifecycle rule, pure. trial end without a plan -> grace; unpaid invoice past its due date -> past due;
+ * The one lifecycle rule, pure. trial end without a plan -> grace; unpaid invoice, the day after its due date -> past due;
  * past due for `pastDueDays` -> grace; grace for `graceDays` -> suspended. One step per call: a tenant the job missed
  * for a long time catches up one step per run. Grace also asks for one notice `suspensionNoticeDays` before the end.
- * `due_subscriptions` (0005) repeats the same conditions in SQL as the scan filter.
+ * `due_subscriptions` (0010) repeats the same conditions in SQL as the scan filter.
  */
 export function nextStep(s: SubscriptionFacts, cfg: LifecycleSettings, now: Date): Step | null {
   switch (s.status) {
@@ -74,7 +46,8 @@ export function nextStep(s: SubscriptionFacts, cfg: LifecycleSettings, now: Date
         ? { kind: "transition", to: "grace", nextStepAt: plus(now, cfg.graceDays) }
         : null;
     case "active":
-      return s.paymentDueAt !== null && s.paymentDueAt <= now
+      // Past due from the day after the due date (spec), not the due instant itself.
+      return s.paymentDueAt !== null && plus(s.paymentDueAt, 1) <= now
         ? { kind: "transition", to: "past_due", nextStepAt: plus(now, cfg.pastDueDays) }
         : null;
     case "past_due":
@@ -106,21 +79,16 @@ export async function subscriptionSuspended(q: Q, tenantId: string): Promise<boo
   return r.rows.length > 0;
 }
 
-export interface LifecycleDeps {
-  /** wb_worker pool: finds work through `billing.due_subscriptions` (ids only), writes in tenant transactions. */
-  readonly pool: pg.Pool;
-  readonly ids: { uuidv7(): string };
-  readonly now: () => Date;
-  readonly logger?: { error(obj: object, msg?: string): void };
-}
-
 export interface LifecycleResult {
   readonly transitions: number;
   readonly notices: number;
+  /** Grant-expiry step: owner notices sent and grants that lapsed (entitlements.changed published). */
+  readonly grantNotices: number;
+  readonly grantsLapsed: number;
 }
 
 const BATCH = 200;
-const SYSTEM_ACTOR = "00000000-0000-7000-8000-000000000001";
+const REQUEST = "job-subscription-lifecycle";
 
 interface Locked {
   id: string;
@@ -132,10 +100,53 @@ interface Locked {
 }
 
 /**
+ * The one status write: sets the status (trigger bumps entitlements_version), and returns the audit draft and the outbox events
+ * (named state event or `changed`, plus `entitlements.changed`) for the caller to append in the same transaction. The lifecycle job and the
+ * platform's manual suspend/reactivate both go through here. `hold` marks a by-hand suspension: a payment does not lift it.
+ */
+export async function applyTransition(
+  tx: TxHandle,
+  e: EventEnv,
+  p: {
+    row: { id: string; status: SubscriptionStatus };
+    to: SubscriptionStatus;
+    nextStepAt: Date | null;
+    cause: "lifecycle" | "manual";
+    hold?: boolean;
+    reason?: string;
+  },
+): Promise<{ events: OutboxEvent[]; audit: AuditDraft }> {
+  // Index: subscriptions_tenant_uq. The BEFORE UPDATE trigger bumps entitlements_version on a status change.
+  const u = await tx.query<{ entitlements_version: number }>(
+    `update billing.subscriptions
+        set status = $2, status_since = $3, suspension_notice_sent_at = null, manual_hold = $4
+      where tenant_id = $1 returning entitlements_version`,
+    [e.tenantId, p.to, e.now, p.hold === true],
+  );
+  return {
+    events: subscriptionEvents(e, {
+      from: p.row.status,
+      to: p.to,
+      nextStepAt: p.nextStepAt,
+      cause: "manual",
+      version: u.rows[0]?.entitlements_version ?? 1,
+    }),
+    audit: {
+      action: "billing.subscription.status_changed",
+      entity: "billing.subscription",
+      entityId: p.row.id,
+      before: { status: p.row.status },
+      after: { status: p.to, cause: p.cause },
+      ...(p.reason === undefined ? {} : { reason: p.reason }),
+    },
+  };
+}
+
+/**
  * Moves due subscriptions one step (see `nextStep`). Idempotent: the row is locked and re-evaluated in its own tenant
  * transaction, so a second worker or a re-run finds nothing due. Each transition writes the status, an audit row and
- * outbox events (status_changed for the owner notice, entitlements.changed so every cache reloads) in that transaction.
- * The notice is a column stamp, so it goes out once per grace period.
+ * outbox events (the named state event for the owner notice, entitlements.changed so every cache reloads) in that
+ * transaction. The notice is a column stamp, so it goes out once per grace period.
  */
 export async function runLifecycle(deps: LifecycleDeps): Promise<LifecycleResult> {
   const now = deps.now();
@@ -149,7 +160,7 @@ export async function runLifecycle(deps: LifecycleDeps): Promise<LifecycleResult
     try {
       const done = await withTenantTx(
         deps.pool,
-        { tenantId, userId: SYSTEM_ACTOR, requestId: "job-subscription-lifecycle" },
+        { tenantId, userId: SYSTEM_ACTOR, requestId: REQUEST },
         async (tx) => {
           const cfg = await readSettings(tx);
           // Index: subscriptions_tenant_uq. FOR UPDATE: two workers cannot both take the step.
@@ -172,36 +183,25 @@ export async function runLifecycle(deps: LifecycleDeps): Promise<LifecycleResult
             now,
           );
           if (step === null) return null;
-          const at = now.toISOString();
-          const envelope = {
-            source: "workers/billing",
+          const env: EventEnv = {
             tenantId,
-            time: at,
-            correlationId: "job-subscription-lifecycle",
-            actor: { type: "system" as const, id: "billing-jobs" },
+            now,
+            ids: deps.ids,
+            requestId: REQUEST,
+            actor: { type: "system", id: SYSTEM_ACTOR },
+            source: "workers/billing",
           };
-          const outbox = (e: { id: string; type: string; version: number }, payload: unknown) => ({
-            id: e.id,
-            topic: BILLING_TOPIC,
-            key: tenantId,
-            type: e.type,
-            version: e.version,
-            payload,
-          });
           if (step.kind === "notice") {
             await tx.query(
               `update billing.subscriptions set suspension_notice_sent_at = $2 where tenant_id = $1`,
               [tenantId, now],
             );
-            const e = SubscriptionSuspensionDueV1.parse({
-              ...envelope,
-              id: deps.ids.uuidv7(),
-              type: SubscriptionSuspensionDueV1.type,
-              version: SubscriptionSuspensionDueV1.version,
-              subject: tenantId,
-              data: { tenantId, suspendsAt: step.suspendsAt.toISOString() },
-            });
-            await appendOutbox(tx, [outbox(e, e)]);
+            await appendOutbox(tx, [
+              billingEvent(SubscriptionSuspensionDueV1, env, {
+                tenantId,
+                suspendsAt: step.suspendsAt.toISOString(),
+              }),
+            ]);
             await appendAudit(tx, [
               {
                 actorType: "system",
@@ -210,51 +210,20 @@ export async function runLifecycle(deps: LifecycleDeps): Promise<LifecycleResult
                 entity: "billing.subscription",
                 entityId: row.id,
                 after: { suspendsAt: step.suspendsAt.toISOString() },
-                requestId: "job-subscription-lifecycle",
+                requestId: REQUEST,
               },
             ]);
             return "notice" as const;
           }
-          // Index: subscriptions_tenant_uq. The BEFORE UPDATE trigger bumps entitlements_version on a status change.
-          const u = await tx.query<{ entitlements_version: number }>(
-            `update billing.subscriptions
-                set status = $2, status_since = $3, suspension_notice_sent_at = null
-              where tenant_id = $1 returning entitlements_version`,
-            [tenantId, step.to, now],
-          );
-          const changed = SubscriptionStatusChangedV1.parse({
-            ...envelope,
-            id: deps.ids.uuidv7(),
-            type: SubscriptionStatusChangedV1.type,
-            version: SubscriptionStatusChangedV1.version,
-            subject: tenantId,
-            data: {
-              tenantId,
-              from: row.status,
-              to: step.to,
-              nextStepAt: step.nextStepAt === null ? null : step.nextStepAt.toISOString(),
-            },
+          const t = await applyTransition(tx, env, {
+            row,
+            to: step.to,
+            nextStepAt: step.nextStepAt,
+            cause: "lifecycle",
           });
-          const ent = EntitlementsChangedV1.parse({
-            ...envelope,
-            id: deps.ids.uuidv7(),
-            type: EntitlementsChangedV1.type,
-            version: EntitlementsChangedV1.version,
-            subject: tenantId,
-            data: { tenantId, version: u.rows[0]?.entitlements_version ?? 1 },
-          });
-          await appendOutbox(tx, [outbox(changed, changed), outbox(ent, ent)]);
+          await appendOutbox(tx, t.events);
           await appendAudit(tx, [
-            {
-              actorType: "system",
-              actorId: SYSTEM_ACTOR,
-              action: "billing.subscription.status_changed",
-              entity: "billing.subscription",
-              entityId: row.id,
-              before: { status: row.status },
-              after: { status: step.to },
-              requestId: "job-subscription-lifecycle",
-            },
+            { ...t.audit, actorType: "system", actorId: SYSTEM_ACTOR, requestId: REQUEST },
           ]);
           return "transition" as const;
         },
@@ -268,11 +237,6 @@ export async function runLifecycle(deps: LifecycleDeps): Promise<LifecycleResult
       );
     }
   }
-  return { transitions, notices };
+  const grants = await runGrantExpiry(deps);
+  return { transitions, notices, grantNotices: grants.notices, grantsLapsed: grants.lapsed };
 }
-
-const defaultLogger = {
-  error: (obj: object, msg?: string) => {
-    process.stderr.write(`${JSON.stringify({ level: "error", msg, ...obj })}\n`);
-  },
-};

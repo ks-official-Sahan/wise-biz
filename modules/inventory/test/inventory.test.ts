@@ -5,7 +5,7 @@ import { createPool, migrate, withTenantTx } from "@wise-biz/db";
 import { DomainError, toProblem } from "@wise-biz/errors";
 import { uuidv7 } from "@wise-biz/ids";
 import { VariantUpsertedV1 } from "@wise-biz/module-catalog";
-import { policyMiddleware } from "@wise-biz/module-kit";
+import { policyMiddleware, openEntitlements } from "@wise-biz/module-kit";
 import { createCatalog, matrixFromRows } from "@wise-biz/policy";
 import { testDatabase } from "@wise-biz/testing/containers";
 import fc from "fast-check";
@@ -103,7 +103,7 @@ beforeAll(async () => {
     pool,
     clock: { now: () => Date.now() },
     ids: { uuidv7 },
-    entitlements: { isEnabled: () => Promise.resolve(planOn) },
+    entitlements: { ...openEntitlements, isEnabled: () => Promise.resolve(planOn) },
   });
 });
 afterAll(async () => {

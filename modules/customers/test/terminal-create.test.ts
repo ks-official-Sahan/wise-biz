@@ -4,6 +4,7 @@ import { join } from "node:path";
 
 import { createPool, migrate, withTenantTx } from "@wise-biz/db";
 import { uuidv7 } from "@wise-biz/ids";
+import { openEntitlements } from "@wise-biz/module-kit";
 import { testDatabase } from "@wise-biz/testing/containers";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -46,6 +47,7 @@ beforeAll(async () => {
     pool,
     clock: { now: () => Date.now() },
     ids: { uuidv7 },
+    entitlements: openEntitlements,
   });
 });
 afterAll(async () => {

@@ -4,7 +4,7 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 import { createPool, migrate } from "@wise-biz/db";
 import { DomainError, toProblem } from "@wise-biz/errors";
 import { uuidv7 } from "@wise-biz/ids";
-import { policyMiddleware } from "@wise-biz/module-kit";
+import { openEntitlements, policyMiddleware } from "@wise-biz/module-kit";
 import { createSimulator } from "@wise-biz/payments-adapters/simulator";
 import { createCatalog, matrixFromRows } from "@wise-biz/policy";
 import { testDatabase } from "@wise-biz/testing/containers";
@@ -116,7 +116,7 @@ export function appFor(
     const p = toProblem(err, "r");
     return c.json(p, p.status as 404);
   });
-  mod.routes(app, { pool, clock, ids });
+  mod.routes(app, { pool, clock, ids, entitlements: openEntitlements });
   return app;
 }
 

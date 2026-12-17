@@ -1,11 +1,8 @@
 import {
-  BILLING_TOPIC,
-  EntitlementsChangedV1,
   InvoiceIssuedV1,
   InvoicePaidV1,
   IssueInvoiceBody,
   MarkPaidBody,
-  SubscriptionStatusChangedV1,
   UpgradeBody,
   invoiceLabel,
 } from "@wise-biz/contracts";
@@ -16,10 +13,13 @@ import { add, money, multiply, sub as minus, taxFromExclusive } from "@wise-biz/
 import { WebhookSignatureError } from "@wise-biz/payments-adapters/gateway";
 import { z } from "zod";
 
+import { DAY_MS, billingEvent, subscriptionEvents } from "./events.ts";
 import { readSettings } from "./lifecycle.ts";
 
+import type { EventEnv } from "./events.ts";
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import type { OutboxEvent, TxHandle } from "@wise-biz/db";
+import type { SubscriptionStatus } from "@wise-biz/entitlements";
 import type { AuditDraft, AppEnv, CommandContext, ModuleDeps } from "@wise-biz/module-kit";
 import type { GatewayAdapter } from "@wise-biz/payments-adapters/gateway";
 import type { Context, MiddlewareHandler } from "hono";
@@ -78,43 +78,8 @@ export function priceInvoice(subtotalMinor: number, currency: string, vatBps: nu
   return { subtotalMinor: net.minor, vatMinor: vat.minor, totalMinor: add(net, vat).minor };
 }
 
-type Ids = ModuleDeps["ids"];
-interface Env {
-  tenantId: string;
-  now: Date;
-  ids: Ids;
-  requestId: string;
-  actor: { type: "user" | "system"; id: string };
-}
-
-/** Outbox row carrying the full event envelope as payload (the lifecycle job's shape). */
-function outbox(
-  def: { type: string; version: number; parse: (v: unknown) => unknown },
-  e: Env,
-  data: object,
-): OutboxEvent {
-  const id = e.ids.uuidv7();
-  const env = def.parse({
-    id,
-    type: def.type,
-    version: def.version,
-    source: "modules/billing",
-    tenantId: e.tenantId,
-    time: e.now.toISOString(),
-    correlationId: e.requestId,
-    actor: e.actor,
-    subject: e.tenantId,
-    data,
-  });
-  return {
-    id,
-    topic: BILLING_TOPIC,
-    key: e.tenantId,
-    type: def.type,
-    version: def.version,
-    payload: env,
-  };
-}
+type Env = EventEnv;
+const outbox = billingEvent;
 
 /** Issue one plan-price invoice (inside the caller's tenant tx). */
 export async function issueInvoice(
@@ -202,7 +167,7 @@ async function writeInvoice(
     "select value from billing.settings where key = 'vat_rate_bps'",
   );
   const p = priceInvoice(d.netMinor, currency, vat.rows[0]?.value ?? DEFAULT_VAT_BPS);
-  const due = new Date(e.now.getTime() + cfg.invoiceDueDays * 86_400_000);
+  const due = new Date(e.now.getTime() + cfg.invoiceDueDays * DAY_MS);
   const id = e.ids.uuidv7();
   // The counter row stays locked until this tx ends: concurrent issuers queue, a rollback returns the number.
   const n = await tx.query<{ n: string }>("select billing.next_invoice_number() as n");
@@ -356,8 +321,8 @@ export async function settleInvoice(
   reason: string | undefined,
 ): Promise<{ paid: boolean; number: number; audit: AuditDraft[]; events: OutboxEvent[] }> {
   // Lock the subscription first (one lock order for every settle/issue). Index: subscriptions_tenant_uq.
-  const s = await tx.query<{ id: string; status: string }>(
-    "select id, status from billing.subscriptions where tenant_id = $1 for update",
+  const s = await tx.query<{ id: string; status: SubscriptionStatus; manual_hold: boolean }>(
+    "select id, status, manual_hold from billing.subscriptions where tenant_id = $1 for update",
     [e.tenantId],
   );
   const sub = s.rows[0];
@@ -381,7 +346,9 @@ export async function settleInvoice(
        from billing.invoices where tenant_id = $1 and status = 'open'`,
     [e.tenantId, e.now],
   );
+  // A by-hand suspension (manual_hold) is lifted only by a platform reactivation, never by a payment.
   const restore =
+    !sub.manual_hold &&
     ["past_due", "grace", "suspended"].includes(sub.status) &&
     Number(left.rows[0]?.overdue ?? 0) === 0;
   const u = await tx.query<{ entitlements_version: number }>(
@@ -406,14 +373,10 @@ export async function settleInvoice(
   ];
   if (restore) {
     events.push(
-      outbox(SubscriptionStatusChangedV1, e, {
-        tenantId: e.tenantId,
+      ...subscriptionEvents(e, {
         from: sub.status,
         to: "active",
-        nextStepAt: null,
-      }),
-      outbox(EntitlementsChangedV1, e, {
-        tenantId: e.tenantId,
+        cause: "payment",
         version: u.rows[0]?.entitlements_version ?? 1,
       }),
     );
@@ -513,7 +476,7 @@ export function mountInvoiceRoutes(
             currency: inv.currency,
             method: "card_online",
             returnUrl: gateway.returnUrl,
-            expiresAt: new Date(ctx.now.getTime() + 24 * 3_600_000),
+            expiresAt: new Date(ctx.now.getTime() + DAY_MS),
             idempotencyKey: b.invoiceId,
           });
           if (g.redirectUrl === undefined)
@@ -632,14 +595,7 @@ export function mountInvoiceRoutes(
             ...inv.audit,
           ],
           events: [
-            {
-              id: ctx.ids.uuidv7(),
-              topic: BILLING_TOPIC,
-              key: tenantId,
-              type: EntitlementsChangedV1.type,
-              version: EntitlementsChangedV1.version,
-              payload: { tenantId, version },
-            },
+            ...subscriptionEvents(e, { from: null, to: null, cause: "upgrade", version }),
             ...inv.events,
           ],
         };

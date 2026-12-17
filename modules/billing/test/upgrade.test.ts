@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { OpenAPIHono } from "@hono/zod-openapi";
+import { EntitlementsChangedV1 } from "@wise-biz/contracts";
 import { createPool, migrate, withTenantTx } from "@wise-biz/db";
 import { toProblem } from "@wise-biz/errors";
 import { uuidv7 } from "@wise-biz/ids";
@@ -194,11 +195,12 @@ describe("POST /v1/billing/upgrade", () => {
       [t],
     );
     expect(audit.rowCount).toBe(1);
-    const ev = await admin.query(
-      "select 1 from infra.outbox where key = $1 and type = 'billing.entitlements.changed'",
+    const ev = await admin.query<{ payload: unknown }>(
+      "select payload from infra.outbox where key = $1 and type = 'billing.entitlements.changed'",
       [t],
     );
     expect(ev.rowCount).toBeGreaterThanOrEqual(1);
+    for (const r of ev.rows) EntitlementsChangedV1.parse(r.payload); // one full envelope, like every producer
   });
 
   it("is manage-only: viewer 404, anonymous 404", async () => {

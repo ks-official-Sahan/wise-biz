@@ -1,11 +1,10 @@
-import {
-  BILLING_TOPIC,
-  EntitlementsChangedV1,
-  SubscriptionDowngradedV1,
-} from "@wise-biz/contracts";
+import { BILLING_DOWNGRADE_ACTOR, SubscriptionDowngradedV1 } from "@wise-biz/contracts";
 import { appendAudit, appendOutbox, withTenantTx } from "@wise-biz/db";
 import { resolveEntitlements } from "@wise-biz/entitlements";
 
+import { billingEvent, subscriptionEvents } from "./events.ts";
+
+import type { EventEnv } from "./events.ts";
 import type { Limit, PlanFeature } from "@wise-biz/entitlements";
 import type pg from "pg";
 
@@ -125,38 +124,22 @@ export async function runDowngrades(deps: DowngradeDeps): Promise<number> {
           );
           const row = u.rows[0];
           if (row === undefined) return false;
-          // The downgraded event is a full envelope (tenancy and devices parse it); entitlements.changed stays a bare
-          // payload like every other billing emit.
-          const downId = deps.ids.uuidv7();
-          const down = SubscriptionDowngradedV1.parse({
-            id: downId,
-            type: SubscriptionDowngradedV1.type,
-            version: SubscriptionDowngradedV1.version,
-            source: "workers/billing",
+          const env: EventEnv = {
             tenantId,
-            subject: tenantId,
-            time: now.toISOString(),
-            correlationId: REQUEST,
-            actor: { type: "system", id: "billing-downgrade" },
-            data: { tenantId, planCode: row.code, limits },
-          });
+            now,
+            ids: deps.ids,
+            requestId: REQUEST,
+            actor: { type: "system", id: BILLING_DOWNGRADE_ACTOR },
+            source: "workers/billing",
+          };
           await appendOutbox(tx, [
-            {
-              id: downId,
-              topic: BILLING_TOPIC,
-              key: tenantId,
-              type: SubscriptionDowngradedV1.type,
-              version: SubscriptionDowngradedV1.version,
-              payload: down,
-            },
-            {
-              id: deps.ids.uuidv7(),
-              topic: BILLING_TOPIC,
-              key: tenantId,
-              type: EntitlementsChangedV1.type,
-              version: EntitlementsChangedV1.version,
-              payload: { tenantId, version: row.entitlements_version },
-            },
+            billingEvent(SubscriptionDowngradedV1, env, { tenantId, planCode: row.code, limits }),
+            ...subscriptionEvents(env, {
+              from: null,
+              to: null,
+              cause: "downgrade",
+              version: row.entitlements_version,
+            }),
           ]);
           await appendAudit(tx, [
             {

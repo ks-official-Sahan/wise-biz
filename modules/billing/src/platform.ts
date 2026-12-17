@@ -2,14 +2,14 @@ import {
   CreateGrantBody,
   EditPlanBody,
   EndGrantBody,
-  EntitlementsChangedV1,
-  BILLING_TOPIC,
   ExtendTrialBody,
   MAX_TRIAL_DAYS,
   MoveToPaygBody,
   PAYG_PRICE_KEYS,
   ScheduleDowngradeBody,
   SetPaygEligibleBody,
+  SetSettingsBody,
+  SetSubscriptionStateBody,
   SetPaygPricesBody,
 } from "@wise-biz/contracts";
 import { appendAudit, appendOutbox, withTenantTx } from "@wise-biz/db";
@@ -19,9 +19,13 @@ import { DomainError } from "@wise-biz/errors";
 import { requireUser, runCommand } from "@wise-biz/module-kit";
 import { PLATFORM_ADMIN_ROLE } from "@wise-biz/policy";
 
+import { subscriptionEvents } from "./events.ts";
+import { applyTransition, readSettings } from "./lifecycle.ts";
+
 import type { EntitlementStore } from "./entitlement-store.ts";
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import type { OutboxEvent, TxHandle } from "@wise-biz/db";
+import type { SubscriptionStatus } from "@wise-biz/entitlements";
 import type { AppEnv, CommandContext, ModuleDeps } from "@wise-biz/module-kit";
 import type { Context, MiddlewareHandler } from "hono";
 
@@ -32,6 +36,7 @@ interface FeatureRow {
   unlimited: boolean;
 }
 
+const camel = (k: string): string => k.replace(/_([a-z])/g, (_m, ch: string) => ch.toUpperCase());
 const BASE = "/v1/platform/billing";
 const FEATURES = new Set<string>(FEATURE_KEYS);
 
@@ -43,15 +48,22 @@ export const staffOnly: MiddlewareHandler<AppEnv> = async (c, next) => {
   await next();
 };
 
-function changed(ctx: CommandContext, tenantId: string, version: number): OutboxEvent {
-  return {
-    id: ctx.ids.uuidv7(),
-    topic: BILLING_TOPIC,
-    key: tenantId,
-    type: EntitlementsChangedV1.type,
-    version: EntitlementsChangedV1.version,
-    payload: { tenantId, version },
-  };
+/** Every platform write publishes the same pair: `subscription.changed` (cause platform) and `entitlements.changed`. */
+function changed(
+  ctx: Pick<CommandContext, "now" | "ids" | "requestId" | "userId">,
+  tenantId: string,
+  version: number,
+): OutboxEvent[] {
+  return subscriptionEvents(
+    {
+      tenantId,
+      now: ctx.now,
+      ids: ctx.ids,
+      requestId: ctx.requestId,
+      actor: { type: "user", id: ctx.userId },
+    },
+    { from: null, to: null, cause: "platform", version },
+  );
 }
 
 /** The target tenant's subscription (the tenant must have one, or it is unknown to billing: 404). */
@@ -184,7 +196,7 @@ export function mountPlatformRoutes(
           "select tenant_id from billing.subscriptions where plan_id = $1 order by tenant_id",
           [planId],
         );
-        const ctx = { ids: deps.ids } as CommandContext;
+        const ctx = { ids: deps.ids, now: new Date(deps.clock.now()), requestId, userId };
         const done: string[] = [];
         for (const { tenant_id: tenantId } of subs.rows) {
           // Switch scope to the tenant: its version bump, audit row and event are tenant rows under RLS.
@@ -207,7 +219,7 @@ export function mountPlatformRoutes(
               requestId,
             },
           ]);
-          await appendOutbox(tx, [changed(ctx, tenantId, v.rows[0]?.v ?? 1)]);
+          await appendOutbox(tx, changed(ctx, tenantId, v.rows[0]?.v ?? 1));
           done.push(tenantId);
         }
         return done;
@@ -317,7 +329,7 @@ export function mountPlatformRoutes(
               reason: b.reason,
             },
           ],
-          events: [changed(ctx, b.tenantId, version)],
+          events: changed(ctx, b.tenantId, version),
         };
       },
     });
@@ -354,7 +366,7 @@ export function mountPlatformRoutes(
               reason: b.reason,
             },
           ],
-          events: [changed(ctx, b.tenantId, version)],
+          events: changed(ctx, b.tenantId, version),
         };
       },
     });
@@ -406,7 +418,7 @@ export function mountPlatformRoutes(
               reason: b.reason,
             },
           ],
-          events: [changed(ctx, b.tenantId, row.version)],
+          events: changed(ctx, b.tenantId, row.version),
         };
       },
     });
@@ -560,7 +572,7 @@ export function mountPlatformRoutes(
               reason: b.reason,
             },
           ],
-          events: [changed(ctx, b.tenantId, u.rows[0]?.version ?? 1)],
+          events: changed(ctx, b.tenantId, u.rows[0]?.version ?? 1),
         };
       },
     });
@@ -611,5 +623,120 @@ export function mountPlatformRoutes(
       },
     });
     return afterCommit(c, res);
+  });
+
+  // Manual suspend / reactivate (story 16): the lifecycle's transition path, so the same events and audit shape apply.
+  // `allowSuspended` so a suspended tenant can be brought back. A by-hand suspension holds against payments.
+  const setState = (path: string, to: "suspended" | "active") =>
+    app.post(`${BASE}/subscription/${path}`, async (c) => {
+      const res = await runCommand(c, deps, {
+        bootstrapTenantId: (i) => i.tenantId,
+        allowSuspended: true,
+        input: SetSubscriptionStateBody,
+        handler: async (tx, b, ctx) => {
+          // Index: subscriptions_tenant_uq.
+          const r = await tx.query<{ id: string; status: SubscriptionStatus }>(
+            "select id, status from billing.subscriptions where tenant_id = $1 for update",
+            [b.tenantId],
+          );
+          const row = r.rows[0];
+          if (row === undefined) throw new DomainError("NOT_FOUND", "Tenant has no subscription");
+          const ok =
+            to === "suspended"
+              ? row.status !== "suspended" && row.status !== "canceled"
+              : ["past_due", "grace", "suspended"].includes(row.status);
+          if (!ok)
+            throw new DomainError("CONFLICT", `Cannot move a ${row.status} subscription to ${to}`);
+          // Reactivation forgives what is outstanding: clear the due date so the job does not flip it back at once.
+          if (to === "active")
+            await tx.query(
+              "update billing.subscriptions set payment_due_at = null where tenant_id = $1",
+              [b.tenantId],
+            );
+          const t = await applyTransition(
+            tx,
+            {
+              tenantId: b.tenantId,
+              now: ctx.now,
+              ids: ctx.ids,
+              requestId: ctx.requestId,
+              actor: { type: "user", id: ctx.userId },
+            },
+            {
+              row,
+              to,
+              nextStepAt: null,
+              cause: "manual",
+              hold: to === "suspended",
+              reason: b.reason,
+            },
+          );
+          return {
+            status: 200,
+            body: { tenantId: b.tenantId, status: to },
+            audit: [t.audit],
+            events: t.events,
+          };
+        },
+      });
+      return afterCommit(c, res);
+    });
+  setState("suspend", "suspended");
+  setState("reactivate", "active");
+
+  // Platform settings (story 12): VAT rate and lifecycle timings. Rows are global (tenant_id NULL); the audit log is
+  // tenant-scoped, so each tenant with a subscription gets the row, as plan edits do.
+  app.put(`${BASE}/settings`, async (c) => {
+    const parsed = SetSettingsBody.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success)
+      throw new DomainError("VALIDATION_FAILED", "invalid request", {
+        fieldErrors: parsed.error.issues.map((i) => ({
+          path: i.path.join("."),
+          message: i.message,
+        })),
+      });
+    const { reason, ...rest } = parsed.data;
+    const changes = Object.entries(rest).filter((e): e is [string, number] => e[1] !== undefined);
+    const userId = actor(c);
+    const requestId = c.get("requestId");
+    await withPlatformTx(deps.pool, { reason, requestId, actorId: userId }, async (tx) => {
+      const before = await readSettings(tx);
+      const cur = { ...before, ...Object.fromEntries(changes.map(([k, v]) => [camel(k), v])) };
+      if (cur.suspensionNoticeDays > cur.graceDays)
+        throw new DomainError(
+          "VALIDATION_FAILED",
+          "suspension_notice_days cannot exceed grace_days",
+        );
+      // Primary key (key). Only known keys are updated (the schema is strict), and each must already exist.
+      const u = await tx.query(
+        `update billing.settings s set value = t.v
+           from unnest($1::text[], $2::int[]) as t(k, v) where s.key = t.k and s.tenant_id is null`,
+        [changes.map(([k]) => k), changes.map(([, v]) => v)],
+      );
+      if (u.rowCount !== changes.length)
+        throw new DomainError("INTERNAL", "unknown platform setting");
+      const subs = await tx.query<{ tenant_id: string }>(
+        "select tenant_id from billing.subscriptions order by tenant_id",
+      );
+      for (const { tenant_id: tenantId } of subs.rows) {
+        await tx.query("select set_config('app.tenant_id', $1, true)", [tenantId]);
+        await appendAudit(tx, [
+          {
+            actorType: "user",
+            actorId: userId,
+            action: "billing.settings.updated",
+            entity: "billing.settings",
+            entityId: tenantId,
+            before: Object.fromEntries(
+              changes.map(([k]) => [k, (before as unknown as Record<string, number>)[camel(k)]]),
+            ),
+            after: Object.fromEntries(changes),
+            reason,
+            requestId,
+          },
+        ]);
+      }
+    });
+    return c.json({ updated: changes.map(([k]) => k) });
   });
 }

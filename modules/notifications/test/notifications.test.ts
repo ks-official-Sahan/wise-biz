@@ -4,7 +4,7 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 import { createPool, migrate, withTenantTx } from "@wise-biz/db";
 import { DomainError, toProblem } from "@wise-biz/errors";
 import { uuidv7 } from "@wise-biz/ids";
-import { policyMiddleware } from "@wise-biz/module-kit";
+import { openEntitlements, policyMiddleware } from "@wise-biz/module-kit";
 import { createCatalog, matrixFromRows } from "@wise-biz/policy";
 import { testDatabase } from "@wise-biz/testing/containers";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -102,6 +102,7 @@ function appFor(
     clock: { now: () => Date.now() },
     ids: { uuidv7 },
     idempotencyCache,
+    entitlements: openEntitlements,
   };
   const a = new OpenAPIHono<AppEnv>({
     defaultHook: (r) => {
@@ -423,6 +424,7 @@ describe("my notifications", () => {
       clock: { now: () => Date.now() },
       ids: { uuidv7 },
       idempotencyCache,
+      entitlements: openEntitlements,
     });
     a.onError((err, c) => {
       const p = toProblem(err, "req-12345678");

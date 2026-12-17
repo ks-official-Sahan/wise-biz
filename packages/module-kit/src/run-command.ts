@@ -190,14 +190,20 @@ export async function runCommand<I>(
     }
     authorize(c, opts.permission, opts.precheckResource);
     tenant = requireTenant(c);
-    if (
-      opts.allowSuspended !== true &&
-      (await deps.entitlements?.suspended?.(tenant.tenantId)) === true
-    ) {
-      throw new DomainError(
-        "ENTITLEMENT_REQUIRED",
-        "Your subscription is suspended. Pay the outstanding invoice in Billing to continue.",
-      );
+    if (opts.allowSuspended !== true) {
+      // Fail closed: a missing port is a wiring bug, not "not suspended".
+      if (deps.entitlements === undefined) {
+        throw new DomainError(
+          "INTERNAL",
+          "no entitlement port configured; cannot check suspension",
+        );
+      }
+      if (await deps.entitlements.suspended(tenant.tenantId)) {
+        throw new DomainError(
+          "ENTITLEMENT_REQUIRED",
+          "Your subscription is suspended. Pay the outstanding invoice in Billing to continue.",
+        );
+      }
     }
   } else {
     const { userId: actor } = requireUser(c);

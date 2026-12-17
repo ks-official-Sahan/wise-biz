@@ -6,6 +6,7 @@ import { createPool, migrate, withTenantTx } from "@wise-biz/db";
 import { DomainError, toProblem } from "@wise-biz/errors";
 import { uuidv7 } from "@wise-biz/ids";
 import { devicePublicKey, quarantineDevice } from "@wise-biz/module-devices";
+import { openEntitlements } from "@wise-biz/module-kit";
 import { testDatabase } from "@wise-biz/testing/containers";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
@@ -439,6 +440,7 @@ describe("POST /v1/sync/commands", () => {
       pool,
       clock: { now: () => Date.now() },
       ids: { uuidv7 },
+      entitlements: openEntitlements,
     });
   });
   const post = (commands: unknown[]) =>

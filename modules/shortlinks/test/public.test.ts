@@ -1,4 +1,5 @@
 import { OpenAPIHono } from "@hono/zod-openapi";
+import { openEntitlements } from "@wise-biz/module-kit";
 import { receiptCode } from "@wise-biz/receipt";
 import { createMemoryStore } from "@wise-biz/storage";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -31,7 +32,7 @@ beforeAll(async () => {
   );
   code = receiptCode(SALE);
   app = new OpenAPIHono<AppEnv>();
-  shortlinksModule.routes(app, { pool: fx.pool, clock, ids });
+  shortlinksModule.routes(app, { pool: fx.pool, clock, ids, entitlements: openEntitlements });
 });
 afterAll(async () => {
   await fx.drop();
@@ -98,7 +99,12 @@ describe("the business logo on /r/:code", () => {
     );
     await inTenantTx(fx.worker, OTHER, (c) => applyTenantLogo(c, logoEvent(OTHER, 2, null)));
     withStore = new OpenAPIHono<AppEnv>();
-    createShortlinks({ store }).routes(withStore, { pool: fx.pool, clock, ids });
+    createShortlinks({ store }).routes(withStore, {
+      pool: fx.pool,
+      clock,
+      ids,
+      entitlements: openEntitlements,
+    });
   });
 
   it("shows the logo from the receipt's own path and lets the CSP load only same-origin images", async () => {
@@ -132,7 +138,12 @@ describe("the business logo on /r/:code", () => {
     const misses = [`/r/${receiptCode(OTHER_SALE)}/logo`, "/r/ZZZZZZZZZZ/logo", "/r/bad/logo"];
     // The row points at an object the bucket no longer has.
     const empty = new OpenAPIHono<AppEnv>();
-    createShortlinks({ store: createMemoryStore() }).routes(empty, { pool: fx.pool, clock, ids });
+    createShortlinks({ store: createMemoryStore() }).routes(empty, {
+      pool: fx.pool,
+      clock,
+      ids,
+      entitlements: openEntitlements,
+    });
     const bodies = await Promise.all([
       ...misses.map((m) => withStore.request(m)),
       empty.request(`/r/${code}/logo`),

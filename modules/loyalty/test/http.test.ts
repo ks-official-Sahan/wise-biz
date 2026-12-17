@@ -5,7 +5,7 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 import { createPool, migrate, withTenantTx } from "@wise-biz/db";
 import { DomainError, toProblem } from "@wise-biz/errors";
 import { uuidv7 } from "@wise-biz/ids";
-import { policyMiddleware } from "@wise-biz/module-kit";
+import { policyMiddleware, openEntitlements } from "@wise-biz/module-kit";
 import { createCatalog, matrixFromRows } from "@wise-biz/policy";
 import { testDatabase } from "@wise-biz/testing/containers";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -78,7 +78,10 @@ function appFor(tenantId: string, role: string, branchScope: "all" | string[] = 
     clock: { now: () => Date.now() },
     ids: { uuidv7 },
     // The real port lives in billing; loyalty only needs the contract.
-    entitlements: { isEnabled: (_t, key) => Promise.resolve(planHas.has(key)) },
+    entitlements: {
+      ...openEntitlements,
+      isEnabled: (_t, key) => Promise.resolve(planHas.has(key)),
+    },
   });
   app.onError((err, c) => {
     const problem = toProblem(err, "req-loyalty-http");
