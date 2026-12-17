@@ -27,11 +27,11 @@ A promo or manual exception that turns a feature on or raises a limit for one te
 _Avoid_: Override, add-on, PAYG grant
 
 **Entitlement token**:
-The signed snapshot of a tenant's effective entitlements and subscription status, shipped to devices and valid for 7 days.
+The signed snapshot of a tenant's effective entitlements and subscription status, shipped to devices and valid for 7 days. A terminal that holds no token yet (never synced) cannot open a shift.
 _Avoid_: License key, feature flags file
 
 **Terminal-day**:
-One terminal that opened at least one shift on one calendar day in the tenant's time zone; the pay-as-you-go unit for terminals.
+One terminal that opened at least one shift on one business date of its branch (the branch's local calendar day); the pay-as-you-go unit for terminals.
 _Avoid_: Active device day
 
 **Usage counter**:
