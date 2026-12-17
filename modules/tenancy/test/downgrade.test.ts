@@ -21,9 +21,10 @@ import type pg from "pg";
 
 let pool: pg.Pool;
 let worker: pg.Pool;
+let migrator: pg.Pool;
 let drop: () => Promise<void>;
 beforeAll(async () => {
-  ({ pool, worker, drop } = await setup());
+  ({ pool, worker, migrator, drop } = await setup());
 });
 afterAll(async () => {
   await drop();
@@ -94,7 +95,7 @@ describe("downgrade excess", () => {
 
     const branches = await branchStatuses(tenantId);
     expect(branches.map((b) => b.status)).toEqual(["active", "suspended", "suspended"]);
-    const outbox = (await inTenant(pool, tenantId, (q) =>
+    const outbox = (await inTenant(migrator, tenantId, (q) =>
       q("select payload from infra.outbox where type = 'tenancy.branch.updated'"),
     )) as { payload: { data: { branchId: string; status: string; name: string } } }[];
     expect(outbox.map((o) => o.payload.data.branchId).sort()).toEqual(
