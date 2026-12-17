@@ -33,6 +33,24 @@
         "detail": {
           "type": "string"
         },
+        "entitlement": {
+          "properties": {
+            "key": {
+              "type": "string"
+            },
+            "limit": {
+              "type": "number"
+            },
+            "plans": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": ["key", "plans"],
+          "type": "object"
+        },
         "errors": {
           "items": {
             "properties": {

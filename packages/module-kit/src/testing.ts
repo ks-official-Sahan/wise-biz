@@ -4,5 +4,6 @@ import type { EntitlementPort } from "./types.ts";
 export const openEntitlements: EntitlementPort = {
   isEnabled: () => Promise.resolve(true),
   limit: () => Promise.resolve(null),
+  plansWith: () => Promise.resolve([]),
   suspended: () => Promise.resolve(false),
 };
