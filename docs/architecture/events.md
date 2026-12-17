@@ -97,6 +97,14 @@ Keyed by `tenantId` so a quote's events and the order it became stay in order. I
 | `orders.order.cancelled` | Cancelled by staff or by the expiry sweep; the hold was released, any refund recorded |
 | `orders.payment.recorded` | A deposit, installment, balance or refund payment was recorded |
 
+## Dead-letter triage and replay (P2-01e)
+
+Platform staff (`platform_admin`, 404 for anyone else) manage parked events under `/v1/platform/dead-letters` (list, detail, replay, discard). The routes live in `modules/infra`, which owns `infra.dead_letters`, so no module reads another module's table. A dead letter keeps the event envelope (topic, key, type, version, headers, created_at) next to the payload; rows parked before migration 0004 have no envelope and cannot be replayed (discard only).
+
+Replay is bus-independent. The API only marks the row (`replay_requested_at`, `replay_reason`) and audits it. The worker job `infra-dead-letter-replay` (5 s) picks requested rows, rebuilds the `EventMessage`, finds the one consumer named on the row in its own consumer set and runs it through the shared `deliverInTx` (`packages/events/src/tx.ts`): the same dedupe, retries and re-parking as a live delivery. It never publishes, so nothing fans out to other consumers and nothing is re-produced to a Kafka topic. Success = the `processed_events` row exists, then the dead letter becomes `replayed`. A repeat is a no-op through that dedupe. A failure re-parks the row (`open`, new error, request cleared). A consumer the worker does not run drops the request and leaves the row open. With several worker replicas a row can be claimed twice only in a narrow window; dedupe makes that safe.
+
+Payloads are shown on the detail route only (audited), never listed, never written to audit rows or logs.
+
 ## Realtime fan-out
 
 Consumers publish compact notices to Redis pub/sub `rt:{tenantId}:{channel}` (sync: `all:{dataset}`, and `l:{locationId}` for every location-scoped dataset, ADR 0035); `apps/realtime` forwards to subscribed WS/SSE clients after checking the subscriber's permissions. Dashboards receive increments, not full reloads. Throttle per connection (max 4 msgs/s, coalesce).

@@ -219,18 +219,44 @@ export async function recordDeadLetter(
     error: string;
     attempts: number;
     payload: unknown;
+    /** Envelope kept so platform staff can filter by type and replay the exact event (P2-01e). */
+    event?: Readonly<{
+      topic: string;
+      key: string;
+      type: string;
+      version: number;
+      headers: unknown;
+      createdAt: Date;
+    }>;
   }>,
 ): Promise<boolean> {
   // eslint-disable-next-line no-control-regex -- stripping NUL/control chars is the point
   const clean = p.error.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "");
   const error = (clean.split("\n", 1)[0] ?? "").slice(0, MAX_ERROR) || "unknown error";
   const res = await client.query<{ inserted: boolean }>(
-    `insert into infra.dead_letters (tenant_id, consumer, event_id, error, attempts, payload)
-     values ($1, $2, $3, $4, $5, $6::jsonb)
+    `insert into infra.dead_letters (tenant_id, consumer, event_id, error, attempts, payload,
+       topic, key, type, version, headers, event_created_at)
+     values ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9, $10, $11::jsonb, $12)
      on conflict (consumer, tenant_id, event_id) do update
-       set attempts = excluded.attempts, error = excluded.error, failed_at = now()
+       set attempts = excluded.attempts, error = excluded.error, failed_at = now(),
+           -- a fresh failure reopens the row and drops any pending replay request or earlier resolution
+           status = 'open', resolved_by = null, resolved_at = null, discard_reason = null,
+           replay_requested_at = null, replay_requested_by = null, replay_reason = null
      returning (xmax = 0) as inserted`,
-    [p.tenantId, p.consumer, p.eventId, error, p.attempts, JSON.stringify(p.payload)],
+    [
+      p.tenantId,
+      p.consumer,
+      p.eventId,
+      error,
+      p.attempts,
+      JSON.stringify(p.payload),
+      p.event?.topic ?? null,
+      p.event?.key ?? null,
+      p.event?.type ?? null,
+      p.event?.version ?? null,
+      p.event === undefined ? null : JSON.stringify(p.event.headers),
+      p.event?.createdAt ?? null,
+    ],
   );
   return res.rows[0]?.inserted === true;
 }

@@ -275,6 +275,9 @@ importers:
       '@wise-biz/module-identity':
         specifier: workspace:*
         version: link:../../modules/identity
+      '@wise-biz/module-infra':
+        specifier: workspace:*
+        version: link:../../modules/infra
       '@wise-biz/module-inventory':
         specifier: workspace:*
         version: link:../../modules/inventory
@@ -907,6 +910,9 @@ importers:
       '@wise-biz/module-devices':
         specifier: workspace:*
         version: link:../../modules/devices
+      '@wise-biz/module-infra':
+        specifier: workspace:*
+        version: link:../../modules/infra
       '@wise-biz/module-inventory':
         specifier: workspace:*
         version: link:../../modules/inventory
@@ -1404,18 +1410,39 @@ importers:
 
   modules/infra:
     dependencies:
+      '@hono/zod-openapi':
+        specifier: 1.6.3
+        version: 1.6.3(hono@4.13.13)(zod@4.6.7)
       '@wise-biz/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
       '@wise-biz/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@wise-biz/errors':
+        specifier: workspace:*
+        version: link:../../packages/errors
+      '@wise-biz/events':
+        specifier: workspace:*
+        version: link:../../packages/events
       '@wise-biz/ids':
         specifier: workspace:*
         version: link:../../packages/ids
+      '@wise-biz/module-kit':
+        specifier: workspace:*
+        version: link:../../packages/module-kit
+      '@wise-biz/policy':
+        specifier: workspace:*
+        version: link:../../packages/policy
+      hono:
+        specifier: 4.13.13
+        version: 4.13.13
       pg:
         specifier: 8.23.1
         version: 8.23.1
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
     devDependencies:
       '@types/node':
         specifier: 24.19.2
@@ -1426,6 +1453,9 @@ importers:
       '@wise-biz/config':
         specifier: workspace:*
         version: link:../../packages/config
+      '@wise-biz/module-audit':
+        specifier: workspace:*
+        version: link:../audit
       '@wise-biz/testing':
         specifier: workspace:*
         version: link:../../packages/testing

@@ -1,0 +1,319 @@
+import { join } from "node:path";
+
+import { OpenAPIHono } from "@hono/zod-openapi";
+import { createPool, migrate, withTenantTx } from "@wise-biz/db";
+import { toProblem } from "@wise-biz/errors";
+import { defineConsumer } from "@wise-biz/events";
+import { uuidv7 } from "@wise-biz/ids";
+import { PLATFORM_ADMIN_ROLE } from "@wise-biz/policy";
+import { testDatabase } from "@wise-biz/testing/containers";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+
+import { createInfraModule, runDeadLetterReplays } from "../src/index.ts";
+
+import type { AppEnv } from "@wise-biz/module-kit";
+import type pg from "pg";
+
+const root = join(import.meta.dirname, "..", "..");
+let db: Awaited<ReturnType<typeof testDatabase>>;
+let app: pg.Pool;
+let admin: pg.Pool;
+let worker: pg.Pool;
+
+beforeAll(async () => {
+  db = await testDatabase();
+  await migrate(db.url("migrator"), [
+    { module: "infra", dir: join(root, "infra", "migrations") },
+    { module: "audit", dir: join(root, "audit", "migrations") },
+  ]);
+  app = createPool(db.url("app"));
+  admin = createPool(db.url("admin"));
+  worker = createPool(db.url("worker"));
+}, 120_000);
+
+afterAll(async () => {
+  await Promise.all([app.end(), admin.end(), worker.end()]);
+  await db.drop();
+});
+
+const mod = createInfraModule();
+function appFor(roles: string[]) {
+  const a = new OpenAPIHono<AppEnv>();
+  a.use("*", async (c, next) => {
+    c.set("requestId", "r");
+    c.set("auth", {
+      kind: "user",
+      userId: uuidv7(),
+      sessionId: uuidv7(),
+      tenantId: null,
+      roles,
+      branchScope: [],
+      permissionsVersion: 0,
+    });
+    await next();
+  });
+  mod.routes(a, {
+    get pool() {
+      return app;
+    },
+    clock: { now: () => Date.now() },
+    ids: { uuidv7 },
+  });
+  a.onError((err, c) => {
+    const p = toProblem(err, "r");
+    return c.json(p, p.status as 404);
+  });
+  return a;
+}
+const staff = appFor([PLATFORM_ADMIN_ROLE]);
+const nobody = appFor(["owner"]);
+const call = (a: OpenAPIHono<AppEnv>, method: string, path: string, body?: unknown) =>
+  a.request(`/v1/platform/dead-letters${path}`, {
+    method,
+    headers: { "content-type": "application/json" },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+
+const logger = { info: () => undefined, warn: () => undefined, error: () => undefined };
+let seq = 0;
+async function park(
+  tenantId: string,
+  consumer: string,
+  over: { type?: string | null; payload?: unknown; failedAt?: string } = {},
+) {
+  const id = uuidv7();
+  const eventId = uuidv7();
+  const type = over.type === undefined ? "test.thing.happened" : over.type;
+  await admin.query(
+    `insert into infra.dead_letters (tenant_id, id, consumer, event_id, error, attempts, payload,
+       topic, key, type, version, headers, event_created_at, failed_at)
+     values ($1,$2,$3,$4,'boom',3,$5::jsonb,$6,'k',$7,1,'{}'::jsonb, now(), $8::timestamptz)`,
+    [
+      tenantId,
+      id,
+      consumer,
+      eventId,
+      JSON.stringify(over.payload ?? { secret: "card-4242" }),
+      type === null ? null : "t",
+      type,
+      over.failedAt ?? new Date(Date.now() - 1000 * (1000 - seq++)).toISOString(),
+    ],
+  );
+  return { id, eventId };
+}
+const row = async (t: string, id: string) =>
+  (
+    await admin.query<{ status: string; replay_requested_at: Date | null; error: string }>(
+      "select status, replay_requested_at, error from infra.dead_letters where tenant_id=$1 and id=$2",
+      [t, id],
+    )
+  ).rows[0];
+const audits = async (t: string) =>
+  (
+    await admin.query<{ action: string; after: unknown; reason: string }>(
+      "select action, after, reason from audit.audit_log where tenant_id = $1 order by at, id",
+      [t],
+    )
+  ).rows;
+
+describe("access", () => {
+  it("404 for non-staff on every route, before body validation", async () => {
+    const t = uuidv7();
+    for (const [m, p, b] of [
+      ["GET", "", undefined],
+      ["GET", `/${t}/${uuidv7()}`, undefined],
+      ["POST", "/replay", { nonsense: true }],
+      ["POST", "/discard", "not json"],
+    ] as const)
+      expect((await call(nobody, m, p, b)).status).toBe(404);
+  });
+
+  it("wb_app outside a platform tx reads nothing", async () => {
+    const t = uuidv7();
+    await park(t, "c1");
+    const none = await withTenantTx(app, { tenantId: t, requestId: "x" }, (tx) =>
+      tx.query("select 1 from infra.dead_letters"),
+    );
+    expect(none.rowCount).toBe(0);
+  });
+});
+
+describe("list and detail", () => {
+  it("filters, keyset-pages, never lists payloads, and detail shows it (audited)", async () => {
+    const t = uuidv7();
+    const other = uuidv7();
+    const ids: string[] = [];
+    for (let i = 0; i < 5; i++) ids.push((await park(t, i % 2 ? "ca" : "cb")).id);
+    await park(other, "ca");
+    await park(t, "cb", { type: "other.type" });
+    const q = (s: string) => call(staff, "GET", `?tenantId=${t}${s}`);
+
+    const p1 = (await (await q("&limit=3")).json()) as {
+      items: { id: string }[];
+      nextCursor: string;
+    };
+    expect(p1.items).toHaveLength(3);
+    const p2 = (await (await q(`&limit=3&after=${p1.nextCursor}`)).json()) as {
+      items: { id: string }[];
+      nextCursor: string | null;
+    };
+    expect(p2.items).toHaveLength(3);
+    expect(p2.nextCursor).toBeNull();
+    const seen = [...p1.items, ...p2.items].map((i) => i.id);
+    expect(new Set(seen).size).toBe(6);
+
+    const byType = (await (await q("&type=other.type")).json()) as { items: unknown[] };
+    expect(byType.items).toHaveLength(1);
+    const byConsumer = (await (await q("&consumer=ca")).json()) as { items: unknown[] };
+    expect(byConsumer.items).toHaveLength(2);
+    expect(JSON.stringify(p1)).not.toContain("card-4242");
+
+    expect((await q("&after=garbage")).status).toBe(422);
+    expect((await q("&status=nope")).status).toBe(422);
+
+    const res = await call(staff, "GET", `/${t}/${ids[0] ?? ""}`);
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { payload: { secret: string } }).payload.secret).toBe(
+      "card-4242",
+    );
+    expect((await audits(t)).map((a) => a.action)).toContain("infra.dead_letter.viewed");
+    expect(JSON.stringify(await audits(t))).not.toContain("card-4242");
+    expect((await call(staff, "GET", `/${t}/${uuidv7()}`)).status).toBe(404);
+  });
+
+  it("list query uses an index, not a seq scan over a big table", async () => {
+    const t = uuidv7();
+    await admin.query(
+      `insert into infra.dead_letters (tenant_id, id, consumer, event_id, error, attempts, payload, type)
+       select $1, gen_random_uuid(), 'c', gen_random_uuid(), 'e', 1, '{}', 't' from generate_series(1, 3000)`,
+      [t],
+    );
+    await admin.query("analyze infra.dead_letters");
+    const plan = await admin.query<{ "QUERY PLAN": string }>(
+      `explain select tenant_id, id from infra.dead_letters where tenant_id = $1 and status = 'open'
+        order by failed_at desc, id desc limit 51`,
+      [t],
+    );
+    expect(plan.rows.map((r) => r["QUERY PLAN"]).join("\n")).toMatch(
+      /Index (Only )?Scan using dead_letters_(tenant_status|failed)_idx/,
+    );
+  });
+});
+
+describe("replay and discard", () => {
+  it("replay request is audited per tenant with reason and count, no payload", async () => {
+    const t = uuidv7();
+    const a = await park(t, "c1");
+    const b = await park(t, "c1", { type: null }); // pre-migration row: no envelope, cannot replay
+    const res = await call(staff, "POST", "/replay", {
+      reason: "fixed bug 123",
+      ids: [
+        { tenantId: t, id: a.id },
+        { tenantId: t, id: b.id },
+      ],
+    });
+    expect(await res.json()).toEqual({ requested: 1, more: false });
+    expect((await row(t, a.id))?.replay_requested_at).not.toBeNull();
+    expect((await row(t, b.id))?.replay_requested_at).toBeNull();
+    const [log] = await audits(t);
+    expect(log).toMatchObject({
+      action: "infra.dead_letter.replay_requested",
+      reason: "fixed bug 123",
+    });
+    expect(log?.after).toMatchObject({ count: 1 });
+    expect(JSON.stringify(log)).not.toContain("card-4242");
+  });
+
+  it("filtered replay and discard span tenants; body needs reason and exactly one selector", async () => {
+    const t1 = uuidv7();
+    const t2 = uuidv7();
+    const x = await park(t1, "cx");
+    const y = await park(t2, "cx");
+    const keep = await park(t1, "other");
+    expect(
+      (await call(staff, "POST", "/discard", { ids: [{ tenantId: t1, id: x.id }] })).status,
+    ).toBe(422);
+    expect(
+      (await call(staff, "POST", "/discard", { reason: "r", filter: {}, ids: [] })).status,
+    ).toBe(422);
+    expect((await call(staff, "POST", "/discard", { reason: "r" })).status).toBe(422);
+    const res = await call(staff, "POST", "/discard", {
+      reason: "poison",
+      filter: { consumer: "cx" },
+    });
+    expect(await res.json()).toEqual({ discarded: 2, more: false });
+    expect((await row(t1, x.id))?.status).toBe("discarded");
+    expect((await row(t2, y.id))?.status).toBe("discarded");
+    expect((await row(t1, keep.id))?.status).toBe("open");
+    expect((await audits(t2)).at(-1)?.action).toBe("infra.dead_letter.discarded");
+    // a discarded row cannot be requested again
+    const again = await call(staff, "POST", "/replay", {
+      reason: "r",
+      ids: [{ tenantId: t1, id: x.id }],
+    });
+    expect(await again.json()).toEqual({ requested: 0, more: false });
+  });
+
+  it("replay runs ONLY the named consumer, once, and a repeat does not re-run it", async () => {
+    const t = uuidv7();
+    const named = vi.fn();
+    const sibling = vi.fn();
+    const consumers = [
+      defineConsumer({
+        name: "named",
+        events: ["test.thing.happened@v1"],
+        maxAttempts: 1,
+        handle: named,
+      }),
+      defineConsumer({
+        name: "sibling",
+        events: ["test.thing.happened@v1"],
+        maxAttempts: 1,
+        handle: sibling,
+      }),
+    ];
+    const dl = await park(t, "named");
+    await call(staff, "POST", "/replay", { reason: "retry", ids: [{ tenantId: t, id: dl.id }] });
+    const deps = { pool: worker, consumers, logger };
+    expect(await runDeadLetterReplays(deps)).toBeGreaterThanOrEqual(1);
+    expect(named).toHaveBeenCalledTimes(1);
+    expect(sibling).not.toHaveBeenCalled();
+    expect(named.mock.calls[0]?.[0]).toMatchObject({
+      id: dl.eventId,
+      tenantId: t,
+      type: "test.thing.happened",
+    });
+    expect((await row(t, dl.id))?.status).toBe("replayed");
+    // second request for the same (already replayed) row is a no-op; handler is not re-run
+    await runDeadLetterReplays(deps);
+    expect(named).toHaveBeenCalledTimes(1);
+  });
+
+  it("a replay that fails again stays open with the new error and no pending request", async () => {
+    const t = uuidv7();
+    const consumers = [
+      defineConsumer({
+        name: "flaky",
+        events: ["test.thing.happened@v1"],
+        maxAttempts: 1,
+        handle: () => Promise.reject(new Error("still broken")),
+      }),
+    ];
+    const dl = await park(t, "flaky");
+    await call(staff, "POST", "/replay", { reason: "try", ids: [{ tenantId: t, id: dl.id }] });
+    await runDeadLetterReplays({ pool: worker, consumers, logger });
+    expect(await row(t, dl.id)).toMatchObject({
+      status: "open",
+      replay_requested_at: null,
+      error: "still broken",
+    });
+  });
+
+  it("a request for a consumer this worker does not run is dropped, row stays open", async () => {
+    const t = uuidv7();
+    const dl = await park(t, "gone");
+    await call(staff, "POST", "/replay", { reason: "try", ids: [{ tenantId: t, id: dl.id }] });
+    await runDeadLetterReplays({ pool: worker, consumers: [], logger });
+    expect(await row(t, dl.id)).toMatchObject({ status: "open", replay_requested_at: null });
+  });
+});

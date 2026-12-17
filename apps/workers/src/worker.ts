@@ -37,6 +37,7 @@ import {
   runCampaignSends,
 } from "@wise-biz/module-customers";
 import { pruneHeartbeats, runMissedHeartbeats } from "@wise-biz/module-devices";
+import { runDeadLetterReplays } from "@wise-biz/module-infra";
 import {
   ensureInventoryPartitions,
   exclusive,
@@ -270,6 +271,15 @@ export function startWorker(
     inventoryJob("inventory-partitions", 24 * HOUR_MS, () => ensureInventoryPartitions(pool)),
     inventoryJob("inventory-expiring", 6 * HOUR_MS, () =>
       runExpiringBatches(inventoryDeps, env.INVENTORY_EXPIRY_HORIZON_DAYS),
+    ),
+    // Staff-requested dead-letter replays (P2-01e): only the consumer named on the row, in-process, either bus.
+    inventoryJob("infra-dead-letter-replay", 5_000, () =>
+      runDeadLetterReplays({
+        pool,
+        consumers: consumerSet,
+        logger,
+        onMetric,
+      }),
     ),
     inventoryJob("billing-downgrades", HOUR_MS, () => runDowngrades(inventoryDeps)),
     inventoryJob("inventory-drift", 24 * HOUR_MS, () => runDriftCheck(inventoryDeps)),

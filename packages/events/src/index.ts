@@ -18,4 +18,7 @@ export type {
   PublishResult,
 } from "./message.ts";
 export { createPgBus } from "./pg.ts";
+export { createInTx, deliverInTx } from "./tx.ts";
+export type { DeliverDeps } from "./deliver.ts";
+export type { InTx } from "./tx.ts";
 export type { PgBusOptions } from "./pg.ts";
