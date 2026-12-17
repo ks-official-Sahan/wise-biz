@@ -15,7 +15,10 @@ const EVENTS = [
   "devices.device.quarantined@v1",
   "reporting.export.ready@v1",
   "reporting.digest.ready@v1",
-  "billing.subscription.status_changed@v1",
+  "billing.subscription.past_due@v1",
+  "billing.subscription.grace@v1",
+  "billing.subscription.suspended@v1",
+  "billing.grant.expiring@v1",
   "billing.subscription.suspension_due@v1",
 ] as const;
 
@@ -77,18 +80,18 @@ function money(minor: number, currency: string): string {
   const digits = f.resolvedOptions().maximumFractionDigits ?? 2;
   return f.format(minor / 10 ** digits);
 }
-const StatusChanged = z.object({ to: z.string(), nextStepAt: z.string().nullable() });
+const GrantExpiring = z.object({ key: z.string(), endsAt: z.string() });
 const SuspensionDue = z.object({ suspendsAt: z.string() });
 const STATUS_TEXT: Record<string, { title: string; body: string }> = {
-  past_due: {
+  "billing.subscription.past_due": {
     title: "Your subscription payment is overdue",
     body: "Pay the outstanding invoice in Billing to avoid a limited account.",
   },
-  grace: {
+  "billing.subscription.grace": {
     title: "Your account is in grace",
     body: "You can keep selling, but new branches, terminals and users are paused until the invoice is paid.",
   },
-  suspended: {
+  "billing.subscription.suspended": {
     title: "Your subscription is suspended",
     body: "Open shifts keep running. Pay the outstanding invoice in Billing to open new shifts and make changes.",
   },
@@ -193,9 +196,9 @@ export function createNotificationsConsumer(deps: NotificationsDeps): Notificati
           event.id,
           "/reports",
         );
-      } else if (event.type === "billing.subscription.status_changed") {
-        const p = envelope(StatusChanged).parse(event.payload).data;
-        const t = STATUS_TEXT[p.to];
+      } else if (event.type in STATUS_TEXT) {
+        // past_due | grace | suspended: one named event each; the type's last segment is the status.
+        const t = STATUS_TEXT[event.type];
         if (t === undefined) return;
         await tell(
           ctx.client,
@@ -205,6 +208,19 @@ export function createNotificationsConsumer(deps: NotificationsDeps): Notificati
           { tenantWide: true },
           t.title,
           t.body,
+          event.id,
+          "/billing",
+        );
+      } else if (event.type === "billing.grant.expiring") {
+        const p = envelope(GrantExpiring).parse(event.payload).data;
+        await tell(
+          ctx.client,
+          event.tenantId,
+          "subscription",
+          "billing:view",
+          { tenantWide: true },
+          "A plan exception is ending soon",
+          `Access to ${p.key} ends on ${p.endsAt.slice(0, 10)}. Open Billing to pick a plan that includes it.`,
           event.id,
           "/billing",
         );

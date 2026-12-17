@@ -99,7 +99,12 @@ describe("the business logo on /r/:code", () => {
     );
     await inTenantTx(fx.worker, OTHER, (c) => applyTenantLogo(c, logoEvent(OTHER, 2, null)));
     withStore = new OpenAPIHono<AppEnv>();
-    createShortlinks({ store }).routes(withStore, { pool: fx.pool, clock, ids });
+    createShortlinks({ store }).routes(withStore, {
+      pool: fx.pool,
+      clock,
+      ids,
+      entitlements: openEntitlements,
+    });
   });
 
   it("shows the logo from the receipt's own path and lets the CSP load only same-origin images", async () => {

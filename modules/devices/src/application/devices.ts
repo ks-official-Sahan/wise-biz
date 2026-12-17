@@ -1,3 +1,4 @@
+import { BILLING_DOWNGRADE_ACTOR } from "@wise-biz/contracts";
 import { fromBase64url } from "@wise-biz/crypto";
 import { appendAudit, appendOutbox, withLookupTx, withTenantTx } from "@wise-biz/db";
 import { DomainError } from "@wise-biz/errors";
@@ -510,7 +511,7 @@ export async function suspendExcessDevices(
     tx,
     r.rows.map((d) => ({
       actorType: "system" as const,
-      actorId: "billing-downgrade",
+      actorId: BILLING_DOWNGRADE_ACTOR,
       action: "devices.device.suspended",
       entity: "devices.device",
       entityId: d.id,
@@ -527,7 +528,7 @@ export async function suspendExcessDevices(
         input,
         input.tenantId,
         d.id,
-        { type: "system", id: "billing-downgrade" },
+        { type: "system", id: BILLING_DOWNGRADE_ACTOR },
         { deviceId: d.id, branchId: d.branch_id, from: "active", status: "suspended" },
       ),
     ),

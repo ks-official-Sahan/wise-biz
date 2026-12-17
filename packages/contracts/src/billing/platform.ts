@@ -150,3 +150,36 @@ export const TenantBillingView = z.strictObject({
 export type TenantBillingView = z.infer<typeof TenantBillingView>;
 
 export const TrialExtendResult = z.strictObject({ trialEndsAt: z.iso.datetime({ offset: true }) });
+
+/** Manual suspend or reactivate by platform staff (story 16). The reason is required and lands in the audit row. */
+export const SetSubscriptionStateBody = z.strictObject({ tenantId: UUID, reason: REASON });
+export type SetSubscriptionStateBody = z.infer<typeof SetSubscriptionStateBody>;
+
+/** Platform settings (story 12): the VAT rate and the lifecycle day counts. Ranges are sane bounds, not business rules. */
+export const PLATFORM_SETTING_RANGES = {
+  vat_rate_bps: [0, 10_000],
+  invoice_due_days: [1, 90],
+  past_due_days: [0, 90],
+  grace_days: [1, 180],
+  suspension_notice_days: [0, 90],
+  grant_notice_days: [0, 90],
+} as const;
+const settingField = (k: keyof typeof PLATFORM_SETTING_RANGES) =>
+  z.number().int().min(PLATFORM_SETTING_RANGES[k][0]).max(PLATFORM_SETTING_RANGES[k][1]).optional();
+export const SetSettingsBody = z
+  .strictObject({
+    vat_rate_bps: settingField("vat_rate_bps"),
+    invoice_due_days: settingField("invoice_due_days"),
+    past_due_days: settingField("past_due_days"),
+    grace_days: settingField("grace_days"),
+    suspension_notice_days: settingField("suspension_notice_days"),
+    grant_notice_days: settingField("grant_notice_days"),
+    reason: REASON,
+  })
+  .refine(
+    (b) => Object.keys(b).some((k) => k !== "reason" && b[k as keyof typeof b] !== undefined),
+    {
+      message: "set at least one setting",
+    },
+  );
+export type SetSettingsBody = z.infer<typeof SetSettingsBody>;

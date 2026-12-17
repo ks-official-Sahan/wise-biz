@@ -6,6 +6,7 @@ import { SettingsUpdatedV1 } from "@wise-biz/contracts";
 import { countQueries, createPool, instrumentPool, migrate, withTenantTx } from "@wise-biz/db";
 import { DomainError, toProblem } from "@wise-biz/errors";
 import { uuidv7 } from "@wise-biz/ids";
+import { openEntitlements } from "@wise-biz/module-kit";
 import { createMemoryStore } from "@wise-biz/storage";
 import { parseSnapshot } from "@wise-biz/sync";
 import { testDatabase } from "@wise-biz/testing/containers";
@@ -748,7 +749,12 @@ describe("GET /v1/sync/changes and /bootstrap", () => {
         ...ports,
       },
       { snapshotMaxAgeMs: 3_600_000 },
-    ).routes(app, { pool, clock: { now: () => Date.now() }, ids: { uuidv7 } });
+    ).routes(app, {
+      pool,
+      clock: { now: () => Date.now() },
+      ids: { uuidv7 },
+      entitlements: openEntitlements,
+    });
   });
 
   it("serves a page with an ETag and 304s a repeat that finds nothing new", async () => {
@@ -828,7 +834,12 @@ describe("realtime hints", () => {
       },
       {},
       { secret: SECRET, url: "https://rt.example.test", ttlSeconds: 60 },
-    ).routes(app, { pool, clock: { now: () => 1_000_000 }, ids: { uuidv7 } });
+    ).routes(app, {
+      pool,
+      clock: { now: () => 1_000_000 },
+      ids: { uuidv7 },
+      entitlements: openEntitlements,
+    });
     const res = await app.request("/v1/sync/stream-ticket", { method: "POST" });
     expect(res.status).toBe(200);
     const body = (await res.json()) as {

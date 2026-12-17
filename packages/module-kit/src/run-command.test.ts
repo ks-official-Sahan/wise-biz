@@ -349,7 +349,7 @@ describe("runCommand entitlement", () => {
   });
 
   it("a declared entitlement with no port configured fails closed (500)", async () => {
-    delete deps.entitlements;
+    delete (deps as { entitlements?: unknown }).entitlements;
     expect((await callE(build2(["w"], "loyalty"))).status).toBe(500);
   });
 
@@ -382,7 +382,7 @@ describe("runCommand entitlement", () => {
   });
 
   it("a command with no entitlement port fails closed (500), never 'not suspended'", async () => {
-    delete deps.entitlements;
+    delete (deps as { entitlements?: unknown }).entitlements;
     const res = await callE(build2(["w"], undefined));
     expect(res.status).toBe(500);
   });

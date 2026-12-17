@@ -102,6 +102,11 @@ describe("nextStep (pure)", () => {
     expect(
       nextStep({ ...s, status: "trialing", trialEndsAt: at(14) }, DEFAULT_SETTINGS, at(14)),
     ).toMatchObject({ to: "grace" });
+    // "past due from the day after the due date": the due instant itself is still active
+    const due = { ...s, paymentDueAt: at(7) };
+    expect(nextStep(due, DEFAULT_SETTINGS, at(7))).toBeNull();
+    expect(nextStep(due, DEFAULT_SETTINGS, new Date(at(8).getTime() - 1))).toBeNull();
+    expect(nextStep(due, DEFAULT_SETTINGS, at(8))).toMatchObject({ to: "past_due" });
     expect(nextStep({ ...s, status: "past_due" }, DEFAULT_SETTINGS, at(3))).toMatchObject({
       to: "grace",
     });
@@ -122,37 +127,40 @@ describe("nextStep (pure)", () => {
 describe("lifecycle job", () => {
   it("trial end without a plan goes straight to grace, once", async () => {
     const t = await sub("trialing", { trialEndsAt: at(14) });
-    expect(await run(at(13))).toEqual({ transitions: 0, notices: 0 });
+    expect(await run(at(13))).toMatchObject({ transitions: 0, notices: 0 });
     expect(await status(t)).toBe("trialing");
     expect((await run(at(14))).transitions).toBe(1);
     expect(await status(t)).toBe("grace");
     expect((await run(at(14))).transitions).toBe(0); // idempotent re-run
-    expect(await events(t, "billing.subscription.status_changed")).toBe(1);
+    expect(await events(t, "billing.subscription.grace")).toBe(1);
     expect(await events(t, "billing.entitlements.changed")).toBe(1);
     expect(await audits(t)).toBe(1);
   });
 
-  it("unpaid invoice: active -> past_due -> grace -> notice 3 days before -> suspended, each told once", async () => {
+  it("unpaid invoice: due day D -> past due D+1 -> grace +3 -> notice 3 days before -> suspended, each told once", async () => {
     const t = await sub("active", { paymentDueAt: at(7) });
-    await run(at(6));
+    await run(at(7)); // the due date itself: still active
     expect(await status(t)).toBe("active");
-    await run(at(7));
-    expect(await status(t)).toBe("past_due");
-    await run(at(9));
+    await run(at(8));
     expect(await status(t)).toBe("past_due");
     await run(at(10));
+    expect(await status(t)).toBe("past_due");
+    await run(at(11));
     expect(await status(t)).toBe("grace");
-    await run(at(20)); // grace day 10: before the notice
+    await run(at(21)); // grace day 10: before the notice
     expect(await events(t, "billing.subscription.suspension_due")).toBe(0);
-    await run(at(21)); // grace day 11 = 3 days before the end
-    await run(at(22));
+    await run(at(22)); // grace day 11 = 3 days before the end
+    await run(at(23));
     expect(await events(t, "billing.subscription.suspension_due")).toBe(1);
     expect(await status(t)).toBe("grace");
-    await run(at(24));
+    await run(at(25));
     expect(await status(t)).toBe("suspended");
     await run(at(99));
     expect(await status(t)).toBe("suspended");
-    expect(await events(t, "billing.subscription.status_changed")).toBe(3);
+    expect(await events(t, "billing.subscription.past_due")).toBe(1);
+    expect(await events(t, "billing.subscription.grace")).toBe(1);
+    expect(await events(t, "billing.subscription.suspended")).toBe(1);
+    expect(await events(t, "billing.entitlements.changed")).toBe(3);
     expect(await audits(t)).toBe(4); // 3 transitions + 1 notice
   });
 
@@ -168,6 +176,54 @@ describe("lifecycle job", () => {
   });
 });
 
+describe("grant expiry", () => {
+  const grant = async (t: string, endsAt: Date | null) => {
+    const id = uuidv7();
+    await admin.query(
+      `insert into billing.entitlement_grants (tenant_id, id, key, source, reason, starts_at, ends_at)
+       values ($1, $2, 'sso', 'manual', 'promo', $3, $4)`,
+      [t, id, T0, endsAt],
+    );
+    return id;
+  };
+  const version = async (t: string) =>
+    (
+      await admin.query<{ v: number }>(
+        "select entitlements_version as v from billing.subscriptions where tenant_id = $1",
+        [t],
+      )
+    ).rows[0]?.v ?? 0;
+
+  it("notice 7 days before, then one entitlements.changed at the end; each once per grant", async () => {
+    const t = await sub("active");
+    await grant(t, at(30));
+    await run(at(22)); // 8 days before: nothing
+    expect(await events(t, "billing.grant.expiring")).toBe(0);
+    const r = await run(at(23)); // 7 days before
+    expect(r).toMatchObject({ grantNotices: 1, grantsLapsed: 0 });
+    await run(at(24));
+    expect(await events(t, "billing.grant.expiring")).toBe(1);
+    expect(await events(t, "billing.entitlements.changed")).toBe(0);
+    const v0 = await version(t);
+    const end = await run(at(31));
+    expect(end).toMatchObject({ grantsLapsed: 1 });
+    expect(await events(t, "billing.entitlements.changed")).toBe(1);
+    expect(await version(t)).toBe(v0 + 1);
+    await run(at(40));
+    expect(await events(t, "billing.entitlements.changed")).toBe(1);
+    expect(await events(t, "billing.grant.expiring")).toBe(1);
+  });
+
+  it("a grant already over when first seen lapses once (no notice); open-ended grants are ignored", async () => {
+    const t = await sub("active");
+    await grant(t, null);
+    await grant(t, at(5));
+    const r = await run(at(6));
+    expect(r).toMatchObject({ grantNotices: 0, grantsLapsed: 1 });
+    expect(await events(t, "billing.grant.expiring")).toBe(0);
+  });
+});
+
 describe("what each state allows", () => {
   const store = () => createEntitlementStore({ pool: app, clock });
   it("grace refuses limited creates; suspended refuses the shift-open check", async () => {
@@ -179,10 +235,10 @@ describe("what each state allows", () => {
     ).rejects.toMatchObject({ code: "LIMIT_REACHED" });
     // selling features stay on in grace
     expect(await store().isEnabled(t, "loyalty")).toBe(true);
-    expect(await store().suspended?.(t)).toBe(false);
+    expect(await store().suspended(t)).toBe(false);
 
     const s = await sub("suspended");
-    expect(await store().suspended?.(s)).toBe(true);
+    expect(await store().suspended(s)).toBe(true);
     expect(await subscriptionSuspended(admin, s)).toBe(true);
     expect(await subscriptionSuspended(admin, t)).toBe(false);
   });
