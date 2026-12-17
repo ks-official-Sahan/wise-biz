@@ -97,7 +97,7 @@ describe("appendAudit", () => {
     const c = await app.connect();
     try {
       await expect(
-        appendAudit({ db: undefined as never, query: (s, p) => c.query(s, p) }, [entry()]),
+        appendAudit({ db: undefined, query: (s, p) => c.query(s, p) }, [entry()]),
       ).rejects.toThrow();
     } finally {
       c.release();
