@@ -2222,6 +2222,58 @@
         "required": ["code", "deviceId", "publicKey", "platform", "appVersion"],
         "type": "object"
       },
+      "Enrolled": {
+        "properties": {
+          "appVersion": {
+            "type": "string"
+          },
+          "branchId": {
+            "type": "string"
+          },
+          "deviceId": {
+            "type": "string"
+          },
+          "enrolledAt": {
+            "type": "string"
+          },
+          "entitlementKeys": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "lastSeenAt": {
+            "type": ["string", "null"]
+          },
+          "name": {
+            "type": "string"
+          },
+          "platform": {
+            "enum": ["android", "ios", "windows", "macos", "linux", "web"],
+            "type": "string"
+          },
+          "status": {
+            "enum": ["pending", "active", "suspended", "revoked", "blacklisted"],
+            "type": "string"
+          },
+          "tenantId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "deviceId",
+          "tenantId",
+          "branchId",
+          "name",
+          "platform",
+          "appVersion",
+          "status",
+          "enrolledAt",
+          "lastSeenAt",
+          "entitlementKeys"
+        ],
+        "type": "object"
+      },
       "EnrollmentCode": {
         "properties": {
           "branchId": {
@@ -7894,7 +7946,8 @@
               "theme",
               "receipt_template",
               "counts",
-              "transfers"
+              "transfers",
+              "entitlements"
             ],
             "type": "string"
           },
@@ -7958,7 +8011,8 @@
               "theme",
               "receipt_template",
               "counts",
-              "transfers"
+              "transfers",
+              "entitlements"
             ],
             "type": "string"
           },
@@ -12918,7 +12972,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Device"
+                  "$ref": "#/components/schemas/Enrolled"
                 }
               }
             },
@@ -20835,7 +20889,8 @@
                 "theme",
                 "receipt_template",
                 "counts",
-                "transfers"
+                "transfers",
+                "entitlements"
               ],
               "type": "string"
             }
@@ -20875,7 +20930,8 @@
                 "theme",
                 "receipt_template",
                 "counts",
-                "transfers"
+                "transfers",
+                "entitlements"
               ],
               "type": "string"
             }

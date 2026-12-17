@@ -846,6 +846,7 @@ describe("realtime hints", () => {
       "all:loyalty",
       "all:theme",
       "all:receipt_template",
+      "all:entitlements",
       `l:${LOC}`,
     ]);
     expect(verifyTicket(SECRET, body.token, 1_000_000)).toMatchObject({

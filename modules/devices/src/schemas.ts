@@ -51,9 +51,12 @@ export const DeviceSchema = z
   .openapi("Device");
 
 /** Enrollment reply: the device plus the public keys it verifies entitlement tokens with (ADR 0040). */
-export const EnrolledSchema = DeviceSchema.extend({
-  entitlementKeys: z.record(z.string(), z.string()),
-}).openapi("Enrolled");
+export const EnrolledSchema = z
+  .object({
+    ...DeviceSchema.shape,
+    entitlementKeys: z.record(z.string(), z.string()),
+  })
+  .openapi("Enrolled");
 
 export const DeviceListSchema = z.object({ devices: z.array(DeviceSchema) }).openapi("DeviceList");
 
