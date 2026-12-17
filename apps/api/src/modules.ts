@@ -36,7 +36,7 @@ import { createSyncPorts } from "./sync-ports.ts";
 import type { AnalyticsStore } from "@sahan-sac/analytics-kit";
 import type { NonceStore } from "@wise-biz/http-signatures";
 import type { Mailer } from "@wise-biz/mailer";
-import type { TokenIssuer } from "@wise-biz/module-billing";
+import type { InvoiceGateway, TokenIssuer } from "@wise-biz/module-billing";
 import type { CustomersDeps } from "@wise-biz/module-customers";
 import type { BranchExists, IsActiveMember } from "@wise-biz/module-devices";
 import type { GapEvidencePorts, LocationExists } from "@wise-biz/module-inventory";
@@ -86,6 +86,8 @@ export function createModules(
   },
   /** Signs the entitlement token terminals pull (ADR 0040); absent in dev without a key: terminals then see none. */
   entitlementTokens?: TokenIssuer,
+  /** wise-biz's own merchant gateway for platform invoice pay links (ADR 0039); absent: bank transfer only. */
+  billingGateway?: InvoiceGateway,
 ): readonly WbModule[] {
   // Customers is built first: its terminal quick-create (a sync command) shares the module's key cache.
   // Orders is built before sync: its terminal commands (advance, complete, redeem) go through sync push.
@@ -109,7 +111,7 @@ export function createModules(
   return [
     createAuditModule(sessions),
     createTenancyModule(sessions, tenancy),
-    createBillingModule(),
+    createBillingModule(billingGateway === undefined ? {} : { gateway: billingGateway }),
     createDevicesModule({
       branchExists,
       nonces: devices.nonces,

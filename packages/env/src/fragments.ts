@@ -190,6 +190,13 @@ export const paymentsEnv = {
   PAYMENTS_SIMULATOR_API_URL: z.url().optional(),
   /** Public origin that serves `/p/:code` (the API's public URL). Unset: staff cannot create pay links. */
   PAYMENT_LINK_BASE_URL: z.url().optional(),
+  /**
+   * wise-biz's OWN merchant credentials for platform invoice pay links (ADR 0039), not a tenant's. Signs and verifies
+   * the billing webhook. Unset = no pay link (bank transfer only). Never log it.
+   */
+  BILLING_GATEWAY_SECRET: z.string().min(32).optional(),
+  /** Public base URL of the billing gateway (the simulator's, in dev). Needed with the secret. */
+  BILLING_GATEWAY_API_URL: z.url().optional(),
 };
 
 /** Dev seed password (scripts/seed-demo.ts). Refused in production. */

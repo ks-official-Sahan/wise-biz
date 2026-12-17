@@ -229,6 +229,7 @@ export async function startServer(
           }),
         },
         entitlementTokens(env, pool),
+        billingGateway(env.BILLING_GATEWAY_SECRET, env.BILLING_GATEWAY_API_URL),
       ),
       pool,
       ...(readPool && { readPool }),
@@ -285,6 +286,17 @@ export async function startServer(
     await teardown();
     throw err;
   }
+}
+
+/**
+ * wise-biz's own merchant gateway for platform invoices (ADR 0039). Only the simulator adapter exists today, so
+ * production refuses the secret; a real provider adapter replaces this seam. Credentials never leave this call.
+ */
+function billingGateway(secret: string | undefined, apiUrl: string | undefined) {
+  if (secret === undefined || apiUrl === undefined) return undefined;
+  return {
+    adapter: createSimulator({ secret, baseUrl: `${apiUrl.replace(/\/+$/, "")}/v1/billing/sim` }),
+  };
 }
 
 /**

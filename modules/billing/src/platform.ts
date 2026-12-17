@@ -32,7 +32,7 @@ const BASE = "/v1/platform/billing";
 const FEATURES = new Set<string>(FEATURE_KEYS);
 
 // Defence in depth: apps/api's platformGuard already covers /v1/platform/*, but a module must not rely on mount order.
-const staffOnly: MiddlewareHandler<AppEnv> = async (c, next) => {
+export const staffOnly: MiddlewareHandler<AppEnv> = async (c, next) => {
   const auth = c.get("auth");
   if (auth.kind !== "user" || !auth.roles.includes(PLATFORM_ADMIN_ROLE))
     throw new DomainError("NOT_FOUND", "Not found");
