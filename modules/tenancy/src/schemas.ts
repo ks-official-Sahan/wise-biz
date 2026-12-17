@@ -141,6 +141,14 @@ export const MemberRolesUpdatedSchema = z
   .object({ membershipId: Id, roleIds: z.array(Id), branchIds: NullableIds })
   .meta({ id: "TenancyMemberRolesUpdated" });
 
+export const MemberStatusUpdateSchema = z
+  .object({ status: z.enum(["active", "suspended"]) })
+  .meta({ id: "TenancyMemberStatusUpdate" });
+
+export const MemberStatusUpdatedSchema = z
+  .object({ membershipId: Id, status: z.enum(["active", "suspended"]) })
+  .meta({ id: "TenancyMemberStatusUpdated" });
+
 export const GrantSchema = z
   .object({
     permission: z.string(),
@@ -181,6 +189,7 @@ export const BranchSchema = z
     taxRegion: z.string(),
     businessDayCutoff: z.string(),
     archived: z.boolean(),
+    status: z.enum(["active", "suspended"]),
   })
   .meta({ id: "TenancyBranch" });
 
@@ -212,6 +221,8 @@ export const BranchUpdateSchema = z
     taxRegion: z.string().max(100).optional(),
     businessDayCutoff: z.string().max(5).optional(),
     archived: z.boolean().optional(),
+    /** `suspended` keeps the data readable but opens no new shifts and frees a branches.max slot. */
+    status: z.enum(["active", "suspended"]).optional(),
   })
   .meta({ id: "TenancyBranchUpdate" });
 
@@ -296,6 +307,7 @@ export const OnboardingCompletedSchema = z
 export type InviteCreateInput = z.infer<typeof InviteCreateSchema>;
 export type InviteAcceptInput = z.infer<typeof InviteAcceptSchema>;
 export type MemberRolesUpdateInput = z.infer<typeof MemberRolesUpdateSchema>;
+export type MemberStatusUpdateInput = z.infer<typeof MemberStatusUpdateSchema>;
 export type RoleCreateInput = z.infer<typeof RoleCreateSchema>;
 export type RolePermissionsInput = z.infer<typeof RolePermissionsSchema>;
 export type SignUpBusinessInput = z.infer<typeof SignUpBusinessSchema>;

@@ -1,4 +1,5 @@
 import { DomainError } from "@wise-biz/errors";
+import { requireWithinLimit } from "@wise-biz/module-kit";
 
 import {
   normaliseBranch,
@@ -32,7 +33,7 @@ import type {
   OnboardingDraft,
   ProfileUpdateInput,
 } from "../schemas.ts";
-import type { CommandContext, CommandResult } from "@wise-biz/module-kit";
+import type { CommandContext, CommandResult, ModuleDeps } from "@wise-biz/module-kit";
 
 /** tenancy.settings key of the onboarding wizard draft. */
 export const ONBOARDING_DRAFT_KEY = "onboarding.draft";
@@ -178,6 +179,9 @@ export async function completeOnboardingCommand(
   };
 }
 
+/** Plan limit key (docs/features/subscriptions.md): branches that are neither archived nor suspended. */
+const BRANCHES_MAX = "branches.max";
+
 function branchEventData(tenantId: string, b: BranchRow) {
   return { tenantId, ...b };
 }
@@ -187,12 +191,16 @@ export async function createBranchCommand(
   tx: Tx,
   ctx: CommandContext,
   input: BranchCreateInput,
+  deps: Pick<ModuleDeps, "entitlements">,
 ): Promise<CommandResult> {
   const tenantId = ctx.tenant.tenantId;
   const { id, ...fields } = input;
   const v = normaliseBranch(fields, "create") as Required<ReturnType<typeof normaliseBranch>>;
+  await requireWithinLimit(tx, deps, tenantId, BRANCHES_MAX, (t) =>
+    repo.countLiveBranches(t, tenantId),
+  );
   await repo.insertBranch(tx, { tenantId, branchId: id, ...v, createdAt: ctx.now });
-  const row: BranchRow = { branchId: id, ...v, archived: false };
+  const row: BranchRow = { branchId: id, ...v, archived: false, status: "active" };
   return {
     status: 201,
     body: row,
@@ -211,21 +219,31 @@ export async function updateBranchCommand(
   ctx: CommandContext,
   branchId: string,
   input: BranchUpdateInput,
+  deps: Pick<ModuleDeps, "entitlements">,
 ): Promise<CommandResult> {
   const tenantId = ctx.tenant.tenantId;
-  const { archived, ...fields } = input;
+  const { archived, status, ...fields } = input;
   const hasFields = Object.values(fields).some((v) => v !== undefined);
   const v = hasFields ? normaliseBranch(fields, "patch") : {};
-  if (!hasFields && archived === undefined) {
+  if (!hasFields && archived === undefined && status === undefined) {
     throw new DomainError("VALIDATION_FAILED", "body: nothing to change", {
       fieldErrors: [{ path: "body", message: "nothing to change" }],
     });
   }
   const before = (await repo.findBranch(tx, tenantId, branchId)) ?? notFound();
+  // Re-activation (suspended -> active, or archived -> restored while active) takes a branches.max slot back.
+  const wasLive = before.status === "active" && !before.archived;
+  const willBeLive = (status ?? before.status) === "active" && !(archived ?? before.archived);
+  if (willBeLive && !wasLive) {
+    await requireWithinLimit(tx, deps, tenantId, BRANCHES_MAX, (t) =>
+      repo.countLiveBranches(t, tenantId),
+    );
+  }
   const archivedAt = archived === undefined ? undefined : archived ? ctx.now : null;
   const after =
     (await repo.updateBranch(tx, tenantId, branchId, {
       ...v,
+      ...(status === undefined ? {} : { status }),
       ...(archivedAt === undefined ? {} : { archivedAt }),
     })) ?? notFound();
   return {

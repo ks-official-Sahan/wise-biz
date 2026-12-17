@@ -1,5 +1,5 @@
 import { createRoute } from "@hono/zod-openapi";
-import { SubscriptionSummary } from "@wise-biz/contracts";
+import { SubscriptionSummary, UsageSummary } from "@wise-biz/contracts";
 import { authorize, requireTenant } from "@wise-biz/module-kit";
 
 import type { EntitlementStore } from "./entitlement-store.ts";
@@ -27,7 +27,21 @@ const subscription = createRoute({
   },
 });
 
+const usage = createRoute({
+  method: "get",
+  path: "/v1/billing/usage",
+  tags: ["billing"],
+  summary: "This period's usage against plan quotas",
+  middleware: view,
+  responses: {
+    200: { description: "OK", content: { "application/json": { schema: UsageSummary } } },
+  },
+});
+
 export function mountRoutes(app: OpenAPIHono<AppEnv>, store: EntitlementStore): void {
+  app.openapi(usage, async (c) =>
+    c.json(await store.usage(requireTenant(c as Context<AppEnv>).tenantId), 200),
+  );
   app.openapi(subscription, async (c) => {
     const { inputs } = await store.summary(requireTenant(c as Context<AppEnv>).tenantId);
     return c.json(

@@ -55,6 +55,7 @@ interface BranchDbRow {
   tax_region: string;
   cutoff: string;
   archived: boolean;
+  status: "active" | "suspended";
 }
 
 interface ProfileDbRow {
@@ -76,7 +77,7 @@ interface LocationDbRow {
 }
 
 const BRANCH_COLS = `id, name, kind, timezone, currency, tax_region,
-  to_char(business_day_cutoff, 'HH24:MI') as cutoff, archived_at is not null as archived`;
+  to_char(business_day_cutoff, 'HH24:MI') as cutoff, archived_at is not null as archived, status`;
 const PROFILE_COLS = `tenant_id, name, country, currency, timezone, tax_region, onboarded_at`;
 const LOCATION_COLS = `id, branch_id, name, kind, archived_at is not null as archived`;
 
@@ -126,6 +127,7 @@ const BRANCH_SET: Readonly<Record<string, string>> = {
   taxRegion: "tax_region",
   businessDayCutoff: "business_day_cutoff",
   archivedAt: "archived_at",
+  status: "status",
 };
 const PROFILE_SET: Readonly<Record<string, string>> = {
   name: "name",
@@ -179,6 +181,7 @@ const toBranch = (r: BranchDbRow): BranchRow => ({
   taxRegion: r.tax_region,
   businessDayCutoff: r.cutoff,
   archived: r.archived,
+  status: r.status,
 });
 
 /** Maps a unique violation to CONFLICT with `message`; every other error passes through. */
@@ -547,6 +550,37 @@ export const drizzleTenancyRepository: TenancyRepository = {
        select $1::uuid, $2::uuid, x.role_id from unnest($3::uuid[]) as x(role_id)`,
       [tenantId, membershipId, [...roleIds]],
     );
+  },
+
+  async setMembershipStatus(tx, tenantId, membershipId, status) {
+    // Grant: UPDATE (status, branch_ids) on memberships. Index: memberships_pkey.
+    await tx.query("update tenancy.memberships set status = $3 where tenant_id = $1 and id = $2", [
+      tenantId,
+      membershipId,
+      status,
+    ]);
+  },
+
+  async countLiveBranches(tx, tenantId) {
+    // Index: branches_pkey (tenant_id, id) prefix scan; a tenant has a handful of branches.
+    const res = await tx.query<{ n: number }>(
+      `select count(*)::int as n from tenancy.branches
+       where tenant_id = $1 and archived_at is null and status = 'active'`,
+      [tenantId],
+    );
+    return res.rows[0]?.n ?? 0;
+  },
+
+  async countSeats(tx, tenantId, now) {
+    // Two prefix scans on tenant_id, summed in one round trip. Indexes: memberships_tenant_user_key,
+    // invites_tenant_email_pending_key (partial, pending only).
+    const res = await tx.query<{ n: number }>(
+      `select (select count(*) from tenancy.memberships where tenant_id = $1 and status = 'active')::int
+            + (select count(*) from tenancy.invites
+                where tenant_id = $1 and accepted_at is null and revoked_at is null and expires_at > $2)::int as n`,
+      [tenantId, now],
+    );
+    return res.rows[0]?.n ?? 0;
   },
 
   async setMembershipBranches(tx, tenantId, membershipId, branchIds) {

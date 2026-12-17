@@ -1,3 +1,5 @@
+import { DomainError } from "@wise-biz/errors";
+
 import { ShiftOpenedV1 } from "../events.ts";
 
 import {
@@ -47,6 +49,12 @@ export async function openShift(
   if (seen.rowCount === 1) {
     await assertReplay(tx, t, "shift_open", cmd.id, cmd.meta);
     return { body: await storedShift(tx, t.tenantId, cmd.id), replayed: true };
+  }
+  if (!(await ports.tenancy.branchOpen(tx, t.tenantId, t.branchId))) {
+    throw new DomainError(
+      "PRECONDITION_FAILED",
+      "This branch is suspended and cannot open shifts.",
+    );
   }
   const flags = (await operatorFlags(tx, ports.tenancy, t, cmd.operatorId, "sales:shift")).sort();
   return pgErrors(async () => {

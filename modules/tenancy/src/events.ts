@@ -61,6 +61,16 @@ export const TenantRoleCreatedV1 = defineEvent(
   z.object({ tenantId: z.string(), roleId: z.string(), name: z.string() }),
 );
 
+export const TenantMemberStatusChangedV1 = defineEvent(
+  "tenancy.member.status_changed",
+  1,
+  z.object({
+    tenantId: z.string(),
+    membershipId: z.string(),
+    status: z.enum(["active", "suspended"]),
+  }),
+);
+
 export const TenantRolePermissionsChangedV1 = defineEvent(
   "tenancy.role.permissions_changed",
   1,
@@ -102,6 +112,7 @@ const BranchData = z.object({
   taxRegion: z.string(),
   businessDayCutoff: z.string(),
   archived: z.boolean(),
+  status: z.enum(["active", "suspended"]).default("active"),
 });
 
 export const TenantBranchCreatedV1 = defineEvent("tenancy.branch.created", 1, BranchData);
@@ -125,6 +136,7 @@ export const TENANCY_EVENTS = [
   TenantInviteRevokedV1,
   TenantMemberJoinedV1,
   TenantMemberRolesChangedV1,
+  TenantMemberStatusChangedV1,
   TenantRoleCreatedV1,
   TenantRolePermissionsChangedV1,
   TenantProfileUpdatedV1,

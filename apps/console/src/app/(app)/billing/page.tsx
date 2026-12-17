@@ -1,8 +1,9 @@
 "use client";
 
 import { Badge, Empty, ErrorState, Row, SkeletonRows, Stack } from "@/components/ui.tsx";
-import { useSubscription } from "@/lib/queries.ts";
+import { useSubscription, useUsage } from "@/lib/queries.ts";
 import { useTenant } from "@/lib/tenant.tsx";
+import { usageBar } from "@/lib/usage.ts";
 
 const STATUS_LABEL = {
   trialing: "Trial",
@@ -20,6 +21,7 @@ const date = (iso: string | null): string | null =>
 export default function BillingPage() {
   const { tenant } = useTenant();
   const sub = useSubscription(tenant.tenantId);
+  const usage = useUsage(tenant.tenantId);
 
   if (sub.isPending) return <SkeletonRows label="Loading plan" />;
   if (sub.isError) return <ErrorState error={sub.error} />;
@@ -39,6 +41,25 @@ export default function BillingPage() {
       ) : (
         <p>{status === "trialing" ? `Trial ends ${until}` : `Current period ends ${until}`}</p>
       )}
+      {usage.data?.items.map((item) => {
+        const bar = usageBar(item);
+        return (
+          <div key={item.key}>
+            <Row>
+              <span id={`usage-${item.key}`}>{bar.label}</span>
+              <strong>{bar.text}</strong>
+            </Row>
+            {bar.percent === null ? null : (
+              <progress
+                aria-labelledby={`usage-${item.key}`}
+                max={100}
+                value={bar.percent}
+                data-tone={bar.tone}
+              />
+            )}
+          </div>
+        );
+      })}
     </Stack>
   );
 }
