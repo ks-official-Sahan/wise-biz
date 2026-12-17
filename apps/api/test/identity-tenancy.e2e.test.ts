@@ -40,10 +40,12 @@ const SUBJECT_INVITE_PREFIX = "You are invited to ";
 const BOOT_TIMEOUT_MS = 180_000;
 const CLOSE_TIMEOUT_MS = 120_000;
 const UUID_V7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const MIGRATIONS = ["infra", "audit", "identity", "tenancy", "_template"].map((module) => ({
-  module,
-  dir: join(modulesDir, module, "migrations"),
-}));
+const MIGRATIONS = ["infra", "audit", "identity", "tenancy", "billing", "_template"].map(
+  (module) => ({
+    module,
+    dir: join(modulesDir, module, "migrations"),
+  }),
+);
 
 const stopQuietly = async (fn: () => Promise<unknown>): Promise<void> => {
   try {
@@ -252,6 +254,16 @@ async function bootStack(): Promise<Stack> {
   };
   try {
     await migrate(db.url("migrator"), MIGRATIONS);
+    // A new business has the implicit trial plan (5 users, 1 branch). These tests invite and branch past that, and plan
+    // limits are covered in modules/tenancy/test/limits.test.ts; lift the trial caps here.
+    try {
+      await admin.query(
+        `update billing.plan_features set limit_value = null, unlimited = true
+          where key in ('branches.max', 'users.max')`,
+      );
+    } finally {
+      // admin stays open: the stack closes it.
+    }
     const running: RunningServer = await onFreePort((port) =>
       startServer({
         NODE_ENV: "test",

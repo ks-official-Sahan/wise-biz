@@ -28,6 +28,14 @@ export const salesPorts: SalesPorts = {
     knownFxRates,
   },
   tenancy: {
+    // Index: branches_pkey (tenant_id, id). Bridge read, same pattern as procurement-ports branchExists.
+    branchOpen: async (tx, tenantId, branchId) => {
+      const r = await tx.query(
+        "select 1 from tenancy.branches where tenant_id = $1 and id = $2 and status = 'suspended'",
+        [tenantId, branchId],
+      );
+      return r.rowCount === 0;
+    },
     // One indexed query for all operators: membership status plus unconditional grants (a conditional grant, e.g. a
     // value limit, never approves an offline document). The owner role is implicit and grants everything.
     operators: async (tx, tenantId, userIds) => {

@@ -163,7 +163,7 @@ export function mountRoutes(
     const res = await runCommand(c, deps, {
       permission: "devices:manage",
       input: UpdateDeviceSchema,
-      handler: (tx, body, ctx) => updateDeviceCommand(tx, ctx, id, body, opts.branchExists),
+      handler: (tx, body, ctx) => updateDeviceCommand(tx, ctx, id, body, opts.branchExists, deps),
     });
     return res as never;
   });

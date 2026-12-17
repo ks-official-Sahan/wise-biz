@@ -15,7 +15,7 @@ import {
   createInviteCommand,
   revokeInviteCommand,
 } from "../../application/invites.ts";
-import { updateMemberRolesCommand } from "../../application/members.ts";
+import { updateMemberRolesCommand, updateMemberStatusCommand } from "../../application/members.ts";
 import { createRoleCommand, setRolePermissionsCommand } from "../../application/roles.ts";
 import {
   completeOnboardingCommand,
@@ -59,6 +59,8 @@ import {
   MemberListSchema,
   MemberRolesUpdateSchema,
   MemberRolesUpdatedSchema,
+  MemberStatusUpdatedSchema,
+  MemberStatusUpdateSchema,
   PageQuerySchema,
   RoleCreateSchema,
   RoleListSchema,
@@ -201,6 +203,25 @@ const memberRolesRoute = createRoute({
     200: {
       description: "Updated",
       content: { "application/json": { schema: MemberRolesUpdatedSchema } },
+    },
+  },
+});
+
+const memberStatusRoute = createRoute({
+  method: "put",
+  path: "/v1/tenancy/members/{id}/status",
+  tags: ["tenancy"],
+  summary:
+    "Suspend or re-activate a member (suspended: cannot sign in; the last active owner cannot be suspended)",
+  middleware: [can("tenancy:manage")] as const,
+  request: {
+    params: IdParamSchema,
+    body: { required: true, content: { "application/json": { schema: MemberStatusUpdateSchema } } },
+  },
+  responses: {
+    200: {
+      description: "Updated",
+      content: { "application/json": { schema: MemberStatusUpdatedSchema } },
     },
   },
 });
@@ -436,7 +457,14 @@ export function mountAdminRoutes(app: OpenAPIHono<AppEnv>, deps: AdminDeps): voi
       permission: "tenancy:manage",
       input: InviteCreateSchema,
       handler: (tx, input, ctx) =>
-        createInviteCommand(repo, tx, ctx, input, { isOwner: owner, roles: userOf(c).roles }),
+        createInviteCommand(
+          repo,
+          tx,
+          ctx,
+          input,
+          { isOwner: owner, roles: userOf(c).roles },
+          deps.module,
+        ),
     });
     return asRouteResponse(res);
   });
@@ -546,6 +574,18 @@ export function mountAdminRoutes(app: OpenAPIHono<AppEnv>, deps: AdminDeps): voi
     return asRouteResponse(res);
   });
 
+  app.openapi(memberStatusRoute, async (c) => {
+    const { id } = c.req.valid("param");
+    const owner = isOwner(c);
+    const res = await runCommand(c, deps.module, {
+      permission: "tenancy:manage",
+      input: MemberStatusUpdateSchema,
+      handler: (tx, input, ctx) =>
+        updateMemberStatusCommand(repo, tx, ctx, id, input, { isOwner: owner }, deps.module),
+    });
+    return asRouteResponse(res);
+  });
+
   app.openapi(rolesListRoute, async (c) => {
     const tenant = requireTenant(c);
     const rows = await withTenantTx(pool, tenant, (tx) => repo.listRoles(tx, tenant.tenantId));
@@ -603,7 +643,7 @@ export function mountAdminRoutes(app: OpenAPIHono<AppEnv>, deps: AdminDeps): voi
     const res = await runCommand(c, deps.module, {
       permission: "tenancy:manage",
       input: BranchCreateSchema,
-      handler: (tx, input, ctx) => createBranchCommand(repo, tx, ctx, input),
+      handler: (tx, input, ctx) => createBranchCommand(repo, tx, ctx, input, deps.module),
     });
     return asRouteResponse(res);
   });
@@ -614,7 +654,7 @@ export function mountAdminRoutes(app: OpenAPIHono<AppEnv>, deps: AdminDeps): voi
     const res = await runCommand(c, deps.module, {
       permission: "tenancy:manage",
       input: BranchUpdateSchema,
-      handler: (tx, input, ctx) => updateBranchCommand(repo, tx, ctx, id, input),
+      handler: (tx, input, ctx) => updateBranchCommand(repo, tx, ctx, id, input, deps.module),
     });
     return asRouteResponse(res);
   });

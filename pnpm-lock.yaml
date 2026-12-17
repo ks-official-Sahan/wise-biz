@@ -895,6 +895,9 @@ importers:
       '@wise-biz/module-audit':
         specifier: workspace:*
         version: link:../../modules/audit
+      '@wise-biz/module-billing':
+        specifier: workspace:*
+        version: link:../../modules/billing
       '@wise-biz/module-catalog':
         specifier: workspace:*
         version: link:../../modules/catalog

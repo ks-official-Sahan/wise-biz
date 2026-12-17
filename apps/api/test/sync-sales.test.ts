@@ -230,6 +230,49 @@ describe("sync into sales", () => {
       "replayed",
     ]);
   });
+  it("a suspended branch cannot open a shift, its data stays readable, re-activation opens again", async () => {
+    const setStatus = (status: string) =>
+      admin.query("update tenancy.branches set status = $3 where tenant_id = $1 and id = $2", [
+        T,
+        branchId,
+        status,
+      ]);
+    const open = (id: string) =>
+      signed("open_shift", {
+        id,
+        operatorId: CASHIER,
+        businessDate: TODAY,
+        openedAt: now(),
+        currency: "LKR",
+        openingFloatMinor: 0,
+      });
+    await setStatus("suspended");
+    try {
+      const blocked = uuidv7();
+      const r = await applyBatch(deps(), ref(), "req-12345678", [open(blocked)]);
+      expect(r.acks[0]?.status).toBe("rejected");
+      expect(r.acks[0]?.error?.code).toBe("PRECONDITION_FAILED");
+      const rows = await admin.query("select 1 from sales.shifts where id = $1", [blocked]);
+      expect(rows.rowCount).toBe(0);
+      // Existing data still reads.
+      const old = await admin.query("select 1 from sales.shifts where tenant_id = $1", [T]);
+      expect(old.rowCount).toBeGreaterThan(0);
+    } finally {
+      await setStatus("active");
+    }
+    // One open shift per terminal: close it again so later tests can open theirs.
+    const shiftId = uuidv7();
+    const reopen = open(shiftId);
+    const close = signed("close_shift", {
+      id: shiftId,
+      operatorId: CASHIER,
+      closedAt: now(),
+      countedCashMinor: 0,
+      blindCount: false,
+    });
+    const ok = await applyBatch(deps(), ref(), "req-12345678", [reopen, close]);
+    expect(ok.acks.map((a) => a.status)).toEqual(["applied", "applied"]);
+  });
   it("a QR tender claims this terminal's capture, and a void queues its refund", async () => {
     const shiftId = uuidv7();
     const intentId = uuidv7();
