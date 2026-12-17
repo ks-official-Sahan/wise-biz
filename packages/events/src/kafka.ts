@@ -2,6 +2,7 @@ import { KafkaJS } from "@confluentinc/kafka-javascript";
 
 import { describeError, safe } from "./deliver.ts";
 import { ConsumerRouter } from "./router.ts";
+import { dlqTopic } from "./topology.ts";
 import { createInTx, deliverInTx } from "./tx.ts";
 
 import type { EventBus } from "./bus.ts";
@@ -152,7 +153,24 @@ export function createKafkaBus(opts: KafkaBusOptions): EventBus {
           return;
         }
         if (mine.match(event.type, event.version).length === 0) return;
-        const r = await deliverInTx(deps, inTx, timeoutMs, c, event);
+        const r = await deliverInTx(deps, inTx, timeoutMs, c, event, async (error, attempts) => {
+          await connectProducer();
+          // Same key and bytes as the original record; the table row (committed above) stays the source for replay.
+          await producer.send({
+            topic: dlqTopic(topic),
+            messages: [
+              {
+                key: event.key,
+                value: encode(event),
+                headers: {
+                  "wb-consumer": c.name,
+                  "wb-error": error,
+                  "wb-attempts": String(attempts),
+                },
+              },
+            ],
+          });
+        });
         if (r === "failed") {
           await sleep(redeliverDelayMs);
           throw new Error("dead-letter parking failed; record will be re-read");

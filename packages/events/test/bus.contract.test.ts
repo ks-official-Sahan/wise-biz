@@ -3,7 +3,16 @@ import { uuidv7 } from "@wise-biz/ids";
 import { startRedpanda } from "@wise-biz/testing/containers";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-import { createKafkaBus, createMemoryBus, createPgBus, defineConsumer } from "../src/index.ts";
+import {
+  createKafkaBus,
+  createMemoryBus,
+  createPgBus,
+  defineConsumer,
+  dlqTopic,
+  ProvisionRefusedError,
+  provisionTopics,
+  TOPOLOGY,
+} from "../src/index.ts";
 
 import { eventually, message, setEventuallyTimeout, setupDb, silentLogger } from "./helpers.ts";
 
@@ -117,7 +126,12 @@ const adapters: [string, () => Harness][] = [
             kafkaJS: { brokers: [redpanda.brokers] },
           }).admin();
           await admin.connect();
-          await admin.createTopics({ topics: [{ topic, numPartitions: 3 }] });
+          await admin.createTopics({
+            topics: [
+              { topic, numPartitions: 3 },
+              { topic: dlqTopic(topic), numPartitions: 1 },
+            ],
+          });
           await admin.disconnect();
         })());
       const bus: EventBus = {
@@ -410,4 +424,126 @@ describe("kafka bus specifics", () => {
     await bus.stop();
     await expect(bus.publish([message(uuidv7())])).rejects.toThrow(/stopped/);
   });
+});
+
+describe("topic provisioning", () => {
+  const kafkaAdmin = async <T>(fn: (a: KafkaJS.Admin) => Promise<T>): Promise<T> => {
+    const a = new KafkaJS.Kafka({ kafkaJS: { brokers: [redpanda.brokers] } }).admin();
+    await a.connect();
+    try {
+      return await fn(a);
+    } finally {
+      await a.disconnect();
+    }
+  };
+  const partitionCount = (name: string): Promise<number> =>
+    kafkaAdmin(
+      async (a) => (await a.fetchTopicMetadata({ topics: [name] })).at(0)?.partitions.length ?? 0,
+    );
+
+  it("creates the full topology; a second run is a no-op", async () => {
+    const brokers = [redpanda.brokers];
+    const first = await provisionTopics({ brokers });
+    expect(first.created).toHaveLength(TOPOLOGY.length);
+    expect(TOPOLOGY.reduce((n, t) => n + t.partitions, 0)).toBe(336);
+    expect(await partitionCount("sales")).toBe(48);
+    expect(await partitionCount("sales.dlq")).toBe(6);
+    const second = await provisionTopics({ brokers });
+    expect(second).toEqual({
+      created: [],
+      partitionsRaised: [],
+      configAltered: [],
+      unchanged: TOPOLOGY.map((t) => t.name),
+    });
+  }, 120_000);
+
+  it("raises partitions, refuses to lower them, refuses a cleanup change without force", async () => {
+    const brokers = [redpanda.brokers];
+    const name = `prov-${uuidv7()}`;
+    const spec = { name, partitions: 3, cleanupPolicy: "delete" } as const;
+    expect((await provisionTopics({ brokers, topology: [spec] })).created).toEqual([name]);
+
+    const raised = await provisionTopics({ brokers, topology: [{ ...spec, partitions: 5 }] });
+    expect(raised.partitionsRaised).toEqual([name]);
+    expect(await partitionCount(name)).toBe(5);
+
+    const lower = provisionTopics({ brokers, topology: [{ ...spec, partitions: 2 }], force: true });
+    await expect(lower).rejects.toBeInstanceOf(ProvisionRefusedError);
+    expect(await partitionCount(name)).toBe(5);
+
+    const compact = { ...spec, partitions: 5, cleanupPolicy: "compact" } as const;
+    await expect(provisionTopics({ brokers, topology: [compact] })).rejects.toThrow(
+      /cleanup.policy/,
+    );
+    expect(
+      (await provisionTopics({ brokers, topology: [compact], force: true })).configAltered,
+    ).toEqual([name]);
+    expect((await provisionTopics({ brokers, topology: [compact] })).unchanged).toEqual([name]);
+  }, 60_000);
+
+  it("a dead letter lands in the table and on the topic's .dlq", async () => {
+    const topic = `dlq-${uuidv7()}`;
+    await provisionTopics({
+      brokers: [redpanda.brokers],
+      topology: [
+        { name: topic, partitions: 1, cleanupPolicy: "delete" },
+        { name: dlqTopic(topic), partitions: 1, cleanupPolicy: "delete" },
+      ],
+    });
+    const name = `bad-${uuidv7()}`;
+    const bus = createKafkaBus({
+      brokers: [redpanda.brokers],
+      topics: [topic],
+      pool: db.worker,
+      logger: silentLogger,
+      groupPrefix: `${topic}.`,
+      backoff: { baseMs: 1, sleep: () => Promise.resolve() },
+    });
+    kafkaBuses.push(bus);
+    bus.subscribe(
+      defineConsumer({
+        name,
+        events: ["test.thing.happened@v1"],
+        maxAttempts: 2,
+        handle: () => Promise.reject(new Error("boom")),
+      }),
+    );
+    const ev = message(uuidv7(), { topic });
+    await bus.publish([ev]);
+
+    const raw = new KafkaJS.Kafka({ kafkaJS: { brokers: [redpanda.brokers] } }).consumer({
+      kafkaJS: { groupId: `dlq-${uuidv7()}`, fromBeginning: true },
+    });
+    await raw.connect();
+    await raw.subscribe({ topics: [dlqTopic(topic)] });
+    const got: { key: string; value: string; headers: Record<string, string> }[] = [];
+    await raw.run({
+      eachMessage: ({ message: m }) => {
+        got.push({
+          key: m.key?.toString() ?? "",
+          value: m.value?.toString() ?? "",
+          headers: Object.fromEntries(
+            Object.entries(m.headers ?? {}).map(([k, v]) => [k, String(v)]),
+          ),
+        });
+        return Promise.resolve();
+      },
+    });
+    setEventuallyTimeout(30_000);
+    try {
+      await eventually(async () => {
+        expect(got).toHaveLength(1);
+        const { rows } = await db.admin.query<{ consumer: string }>(
+          "select consumer from infra.dead_letters where tenant_id = $1 and event_id = $2",
+          [ev.tenantId, ev.id],
+        );
+        expect(rows.map((r) => r.consumer)).toEqual([name]);
+      });
+    } finally {
+      await raw.disconnect();
+    }
+    expect(got[0]?.key).toBe(ev.key);
+    expect(JSON.parse(got[0]?.value ?? "{}")).toMatchObject({ id: ev.id, tenantId: ev.tenantId });
+    expect(got[0]?.headers).toMatchObject({ "wb-consumer": name, "wb-attempts": "2" });
+  }, 60_000);
 });
