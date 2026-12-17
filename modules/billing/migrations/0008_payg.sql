@@ -2,7 +2,7 @@
 --   * subscriptions.payg_eligible: set by platform staff; only an eligible tenant may be moved to the payg plan.
 --     billing_currency: the currency the monthly usage invoice is issued in (chosen when the tenant is moved).
 --   * plan_unit_prices: price per unit per currency, minor units. `key` is the usage counter key. Platform rows like
---     plan_prices. Seed values are assumptions; there is no edit endpoint yet.
+--     plan_prices. NOT seeded (a business decision): staff set them via PUT /payg/prices.
 --   * invoices.usage_period + lines: a usage invoice names the month it bills. The partial unique index is the
 --     backstop for "one usage invoice per tenant per period" (the job also checks first).
 --   * payg_usage_due(): ids-only discovery for wb_worker (the lifecycle pattern); every write is a tenant tx.
@@ -20,14 +20,6 @@ CREATE TABLE billing.plan_unit_prices (
   amount_minor bigint NOT NULL CHECK (amount_minor >= 0),
   CONSTRAINT plan_unit_prices_pkey PRIMARY KEY (plan_id, currency, key)
 );
-INSERT INTO billing.plan_unit_prices (plan_id, currency, key, amount_minor)
-SELECT p.id, v.currency, v.key, v.amount_minor
-FROM billing.plans p
-JOIN (VALUES
-  ('LKR', 'sales', 500), ('LKR', 'terminal_days', 20000), ('LKR', 'insights.ai', 1000),
-  ('USD', 'sales', 2), ('USD', 'terminal_days', 70), ('USD', 'insights.ai', 5)
-) AS v(currency, key, amount_minor) ON p.code = 'payg' AND p.tenant_id IS NULL;
-
 ALTER TABLE billing.plan_unit_prices ENABLE ROW LEVEL SECURITY;
 ALTER TABLE billing.plan_unit_prices FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON billing.plan_unit_prices
@@ -35,7 +27,13 @@ CREATE POLICY tenant_isolation ON billing.plan_unit_prices
   WITH CHECK (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid);
 CREATE POLICY platform_rows_read ON billing.plan_unit_prices FOR SELECT
   USING (tenant_id IS NULL AND nullif(current_setting('app.tenant_id', true), '') IS NOT NULL);
-GRANT SELECT ON billing.plan_unit_prices TO wb_app, wb_worker;
+CREATE POLICY platform_write ON billing.plan_unit_prices
+  USING (tenant_id IS NULL AND current_setting('app.platform', true) = 'on'
+    AND coalesce(current_setting('app.tenant_id', true), '') = '')
+  WITH CHECK (tenant_id IS NULL AND current_setting('app.platform', true) = 'on'
+    AND coalesce(current_setting('app.tenant_id', true), '') = '');
+GRANT SELECT ON billing.plan_unit_prices TO wb_worker;
+GRANT SELECT, INSERT, UPDATE ON billing.plan_unit_prices TO wb_app;
 
 ALTER TABLE billing.invoices ADD COLUMN usage_period date, ADD COLUMN lines jsonb;
 CREATE UNIQUE INDEX invoices_usage_period_uq ON billing.invoices (tenant_id, usage_period) WHERE usage_period IS NOT NULL;

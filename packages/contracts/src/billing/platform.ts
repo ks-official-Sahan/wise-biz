@@ -101,6 +101,20 @@ export const MoveToPaygBody = z.strictObject({
 });
 export type MoveToPaygBody = z.infer<typeof MoveToPaygBody>;
 
+/** Per-unit prices of the pay-as-you-go plan in one currency, minor units. All three are required: no unpriced rate. */
+export const PAYG_PRICE_KEYS = ["sales", "terminal_days", "insights.ai"] as const;
+const UNIT_PRICE = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
+export const SetPaygPricesBody = z.strictObject({
+  currency: z.enum(PLAN_CURRENCIES),
+  prices: z.strictObject({
+    sales: UNIT_PRICE,
+    terminal_days: UNIT_PRICE,
+    "insights.ai": UNIT_PRICE,
+  }),
+  reason: REASON,
+});
+export type SetPaygPricesBody = z.infer<typeof SetPaygPricesBody>;
+
 /** Schedules a plan change for the end of the current period (platform staff). Applies at `effectiveAt`, not now. */
 export const ScheduleDowngradeBody = z.strictObject({
   tenantId: UUID,

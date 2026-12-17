@@ -104,6 +104,16 @@ const send = (path: string, body: unknown, a = staff()) =>
     headers: { "content-type": "application/json", "idempotency-key": uuidv7() },
     body: JSON.stringify(body),
   });
+const setPrices = (
+  currency: "LKR" | "USD",
+  prices = { sales: 500, terminal_days: 20000, "insights.ai": 1000 },
+  a = staff(),
+) =>
+  a.request("/v1/platform/billing/payg/prices", {
+    method: "PUT",
+    headers: { "content-type": "application/json", "idempotency-key": uuidv7() },
+    body: JSON.stringify({ currency, prices, reason: "set" }),
+  });
 const planOf = async (t: string) =>
   (
     await admin.query<{ code: string }>(
@@ -123,8 +133,11 @@ describe("pay-as-you-go", () => {
     expect((await send("/eligibility", { tenantId: t, eligible: true, reason: "ok" })).status).toBe(
       200,
     );
+    expect((await send("/move", move)).status).toBe(409); // eligible, but PAYG unpriced
+    expect((await setPrices("LKR")).status).toBe(200);
     expect((await send("/move", move)).status).toBe(200);
     expect(await planOf(t)).toBe("payg");
+    expect((await setPrices("LKR")).status).toBe(200); // idempotent upsert, audited for payg tenants
     expect((await send("/move", move)).status).toBe(409); // already payg
     const actions = (
       await admin.query<{ action: string }>(
@@ -132,7 +145,11 @@ describe("pay-as-you-go", () => {
         [t],
       )
     ).rows.map((r) => r.action);
-    expect(actions).toEqual(["billing.payg.eligibility_set", "billing.payg.moved"]);
+    expect(actions).toEqual([
+      "billing.payg.eligibility_set",
+      "billing.payg.moved",
+      "billing.payg.prices_set",
+    ]);
     // not staff: 404, nothing written
     const t2 = await tenant();
     const user = new OpenAPIHono<AppEnv>();
@@ -163,6 +180,7 @@ describe("pay-as-you-go", () => {
   });
 
   it("monthly invoice = counters x unit prices, VAT on top, through the shared numbering", async () => {
+    await setPrices("LKR");
     const t = await tenant(PAYG);
     await admin.query(
       "update billing.subscriptions set billing_currency = 'LKR' where tenant_id = $1",
@@ -196,6 +214,7 @@ describe("pay-as-you-go", () => {
   });
 
   it("re-running the monthly job issues no duplicate", async () => {
+    await setPrices("USD");
     const t = await tenant(PAYG);
     await admin.query(
       "update billing.subscriptions set billing_currency = 'USD' where tenant_id = $1",
@@ -258,6 +277,7 @@ describe("pay-as-you-go edges", () => {
   });
 
   it("a trial moved to pay-as-you-go becomes active", async () => {
+    await setPrices("USD");
     const t = await tenant();
     await admin.query(
       "update billing.subscriptions set status = 'trialing', trial_ends_at = now() + interval '5 days', payg_eligible = true where tenant_id = $1",

@@ -7,8 +7,10 @@ import {
   ExtendTrialBody,
   MAX_TRIAL_DAYS,
   MoveToPaygBody,
+  PAYG_PRICE_KEYS,
   ScheduleDowngradeBody,
   SetPaygEligibleBody,
+  SetPaygPricesBody,
 } from "@wise-biz/contracts";
 import { appendAudit, appendOutbox, withTenantTx } from "@wise-biz/db";
 import { withPlatformTx } from "@wise-biz/db/platform";
@@ -447,6 +449,62 @@ export function mountPlatformRoutes(
     return afterCommit(c, res);
   });
 
+  // Unit prices of the pay-as-you-go plan: a full upsert per currency (idempotent). Audited per pay-as-you-go tenant,
+  // like plan edits (the audit log is tenant-scoped).
+  app.put(`${BASE}/payg/prices`, async (c) => {
+    const parsed = SetPaygPricesBody.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success)
+      throw new DomainError("VALIDATION_FAILED", "invalid request", {
+        fieldErrors: parsed.error.issues.map((i) => ({
+          path: i.path.join("."),
+          message: i.message,
+        })),
+      });
+    const body = parsed.data;
+    const userId = actor(c);
+    const requestId = c.get("requestId");
+    const rows = PAYG_PRICE_KEYS.map((k) => [k, body.prices[k]] as const);
+    const affected = await withPlatformTx(
+      deps.pool,
+      { reason: body.reason, requestId, actorId: userId },
+      async (tx) => {
+        const plan = await tx.query<{ id: string }>(
+          "select id from billing.plans where tenant_id is null and code = 'payg'",
+        );
+        const planId = plan.rows[0]?.id;
+        if (planId === undefined) throw new DomainError("NOT_FOUND", "Plan not found");
+        await tx.query(
+          `insert into billing.plan_unit_prices (tenant_id, plan_id, currency, key, amount_minor)
+           select null, $1, $2, k, a from unnest($3::text[], $4::bigint[]) as t(k, a)
+           on conflict (plan_id, currency, key) do update set amount_minor = excluded.amount_minor`,
+          [planId, body.currency, rows.map((r) => r[0]), rows.map((r) => r[1])],
+        );
+        // Index: subscriptions_plan_only_idx (plan_id).
+        const subs = await tx.query<{ tenant_id: string }>(
+          "select tenant_id from billing.subscriptions where plan_id = $1 order by tenant_id",
+          [planId],
+        );
+        for (const { tenant_id: tenantId } of subs.rows) {
+          await tx.query("select set_config('app.tenant_id', $1, true)", [tenantId]);
+          await appendAudit(tx, [
+            {
+              actorType: "user",
+              actorId: userId,
+              action: "billing.payg.prices_set",
+              entity: "billing.plan",
+              entityId: planId,
+              after: { currency: body.currency, prices: body.prices },
+              reason: body.reason,
+              requestId,
+            },
+          ]);
+        }
+        return subs.rows.length;
+      },
+    );
+    return c.json({ currency: body.currency, prices: body.prices, auditedTenants: affected });
+  });
+
   app.post(`${BASE}/payg/move`, async (c) => {
     const res = await runCommand(c, deps, {
       bootstrapTenantId: (i) => i.tenantId,
@@ -468,6 +526,17 @@ export function mountPlatformRoutes(
           throw new DomainError("CONFLICT", "Tenant is already pay-as-you-go");
         if (row.status === "canceled")
           throw new DomainError("CONFLICT", "Subscription is canceled");
+        // Index: plan_unit_prices_pkey. No tenant is billed at an unpriced rate.
+        const priced = await tx.query<{ n: string }>(
+          `select count(*) as n from billing.plan_unit_prices u join billing.plans p on p.id = u.plan_id
+            where p.code = 'payg' and p.tenant_id is null and u.currency = $1 and u.key = any($2::text[])`,
+          [b.currency, [...PAYG_PRICE_KEYS]],
+        );
+        if (Number(priced.rows[0]?.n) !== PAYG_PRICE_KEYS.length)
+          throw new DomainError(
+            "CONFLICT",
+            "Pay-as-you-go has no complete price set in that currency",
+          );
         // A trial ends by moving: the tenant is billed per unit from now.
         const u = await tx.query<{ version: number }>(
           `update billing.subscriptions
