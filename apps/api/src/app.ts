@@ -29,6 +29,7 @@ import { corsAllowlist } from "./middleware/cors.ts";
 import { requestLogger } from "./middleware/logger.ts";
 import { requestId } from "./middleware/request-id.ts";
 import { securityHeaders } from "./middleware/security.ts";
+import { suspendedGuard } from "./middleware/suspended.ts";
 import { tenantResolver } from "./middleware/tenant.ts";
 import { tracing } from "./middleware/tracing.ts";
 
@@ -130,6 +131,7 @@ export function createApp(opts: CreateAppOptions): OpenAPIHono<AppEnv> {
   app.use("*", corsAllowlist(env.CORS_ORIGINS));
   app.use("*", bodyLimit(opts.bodyLimitBytes));
   app.use("*", originGuard(env.CORS_ORIGINS));
+  const entitlements = createEntitlementStore({ pool, clock });
   const resolveAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
     // /v1/auth/* is Better Auth's own surface: it reads the session itself, so skip our resolver (saves 2 queries).
     c.set("auth", c.req.path.startsWith("/v1/auth/") ? ANON : await opts.auth(c));
@@ -149,6 +151,9 @@ export function createApp(opts: CreateAppOptions): OpenAPIHono<AppEnv> {
   app.use("*", policyContext);
   // Signed terminal requests (RFC 9421): verified against the enrolled device on every request, nonces in Redis.
   app.use("*", deviceAuth({ pool, nonces: deviceNonces(opts.kernelRedis), clock }));
+
+  // One store (it owns the cache): shared by the suspension guard and the module deps.
+  app.use("*", suspendedGuard(entitlements));
 
   // Rate limits: Redis, FAIL CLOSED (503) and ONLY on these writes; reads never touch the limiter.
   const limited = { redis: opts.kernelRedis, method: "POST" } as const;
@@ -436,7 +441,7 @@ export function createApp(opts: CreateAppOptions): OpenAPIHono<AppEnv> {
   mountHealth(app, { pool, redis });
   const deps: ModuleDeps = {
     pool,
-    entitlements: createEntitlementStore({ pool, clock }),
+    entitlements,
     ...(opts.readPool && { readPool: opts.readPool }),
     clock,
     ids: { uuidv7 },
