@@ -4,6 +4,7 @@ import { appendAudit, appendOutbox } from "@wise-biz/db";
 import { TENANCY_TENANT_TOPIC, TenantMemberStatusChangedV1 } from "../events.ts";
 
 import type { OutboxEvent, TxHandle } from "@wise-biz/db";
+import type pg from "pg";
 
 export const DOWNGRADE_CONSUMER = "tenancy.downgrade";
 const ACTOR = "billing-downgrade";
@@ -15,7 +16,7 @@ export interface DowngradeConsumer {
   readonly maxAttempts: number;
   readonly handle: (
     event: { readonly payload: unknown },
-    ctx: { readonly client: TxHandle },
+    ctx: { readonly client: pg.PoolClient },
   ) => Promise<void>;
 }
 
@@ -37,7 +38,8 @@ export function createDowngradeConsumer(deps: DowngradeDeps): DowngradeConsumer 
     maxAttempts: 5,
     handle: async (event, ctx) => {
       const { tenantId, limits } = SubscriptionDowngradedV1.parse(event.payload).data;
-      const tx = ctx.client;
+      // appendAudit/appendOutbox only call `query`; the bus client carries the tenant settings of the consumer tx.
+      const tx = ctx.client as unknown as TxHandle;
       if (limits.branches !== null) {
         // Index: branches_pkey (tenant_id, id) prefix scan; a tenant has a handful of branches.
         const r = await tx.query<{ id: string }>(
@@ -59,6 +61,7 @@ export function createDowngradeConsumer(deps: DowngradeDeps): DowngradeConsumer 
             entityId: b.id,
             before: { status: "active" },
             after: { status: "suspended", reason: "plan_downgrade" },
+            requestId: "job-tenancy-downgrade",
           })),
         );
       }
@@ -90,6 +93,7 @@ export function createDowngradeConsumer(deps: DowngradeDeps): DowngradeConsumer 
             entityId: m.id,
             before: { status: "active" },
             after: { status: "suspended", reason: "plan_downgrade" },
+            requestId: "job-tenancy-downgrade",
           })),
         );
         const events: OutboxEvent[] = r.rows.map((m) => {

@@ -3,6 +3,7 @@ import { SubscriptionDowngradedV1 } from "@wise-biz/contracts";
 import { suspendExcessDevices } from "./application/devices.ts";
 
 import type { TxHandle } from "@wise-biz/db";
+import type pg from "pg";
 
 /** Structural twin of @wise-biz/events ConsumerDefinition (see tenancy's invite-email consumer). */
 export interface DowngradeConsumer {
@@ -11,7 +12,7 @@ export interface DowngradeConsumer {
   readonly maxAttempts: number;
   readonly handle: (
     event: { readonly id?: string; readonly payload: unknown },
-    ctx: { readonly client: TxHandle },
+    ctx: { readonly client: pg.PoolClient },
   ) => Promise<void>;
 }
 
@@ -27,7 +28,8 @@ export function createDowngradeConsumer(deps: {
     handle: async (event, ctx) => {
       const { tenantId, limits } = SubscriptionDowngradedV1.parse(event.payload).data;
       if (limits.terminals === null) return;
-      await suspendExcessDevices(ctx.client, {
+      // The helper's audit/outbox appends only call `query`; the bus client carries the tenant settings.
+      await suspendExcessDevices(ctx.client as unknown as TxHandle, {
         tenantId,
         max: limits.terminals,
         requestId: "job-devices-downgrade",
