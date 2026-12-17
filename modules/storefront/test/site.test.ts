@@ -138,3 +138,25 @@ describe("site settings", () => {
     expect(await byHost("nobody", null)).toBeNull();
   });
 });
+
+describe("plan gate (storefront)", () => {
+  it("site writes are 402 ENTITLEMENT_REQUIRED without the plan key; the GET stays open; on works", async () => {
+    const off = appFor(fx.pool, {
+      tenantId: A,
+      role: "owner",
+      plan: (key) => key !== "storefront",
+    });
+    const denied = await putSite(
+      off,
+      { subdomain: "acme", enabled: true, customDomain: null },
+      null,
+    );
+    expect(denied.status).toBe(402);
+    expect(((await denied.json()) as { code: string }).code).toBe("ENTITLEMENT_REQUIRED");
+    const on = appFor(fx.pool, { tenantId: A, role: "owner" });
+    expect(
+      (await putSite(on, { subdomain: "acme", enabled: true, customDomain: null })).status,
+    ).toBe(200);
+    expect((await off.request("/v1/storefront/site")).status).toBe(200);
+  });
+});

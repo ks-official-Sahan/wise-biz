@@ -1,6 +1,12 @@
 import { createRoute, z } from "@hono/zod-openapi";
 import { withTenantTx } from "@wise-biz/db";
-import { authorize, permits, requireTenant, runCommand } from "@wise-biz/module-kit";
+import {
+  authorize,
+  permits,
+  requireEntitlement,
+  requireTenant,
+  runCommand,
+} from "@wise-biz/module-kit";
 
 import {
   approveCountCommand,
@@ -448,11 +454,13 @@ export function mountRoutes(
     input: CommandOptions<I>["input"],
     handler: CommandOptions<I>["handler"],
     precheckResource?: AuthorizeResource,
+    entitlement?: string,
   ) =>
     runCommand<I>(c, deps, {
       permission,
       input,
       ...(precheckResource === undefined ? {} : { precheckResource }),
+      ...(entitlement === undefined ? {} : { entitlement }),
       handler: (tx, b, ctx) => pgErrors(() => handler(tx, b, ctx)),
     }) as never;
   const reading = <T>(c: Context<AppEnv>, fn: (tx: TxHandle, tenantId: string) => Promise<T>) => {
@@ -460,6 +468,17 @@ export function mountRoutes(
     return withTenantTx(deps.pool, tenant, (tx) => fn(tx, tenant.tenantId));
   };
 
+  // Plan gate (inventory.batches): batch edits and expiry actions need the feature; reads stay open.
+  app.use("/v1/inventory/batches/*", async (c, next) => {
+    if (c.req.method !== "GET")
+      await requireEntitlement(c as Context<AppEnv>, deps, "inventory.batches");
+    await next();
+  });
+  app.use("/v1/inventory/expiry/*", async (c, next) => {
+    if (c.req.method !== "GET")
+      await requireEntitlement(c as Context<AppEnv>, deps, "inventory.batches");
+    await next();
+  });
   app.openapi(routes.receive, (c) =>
     command(c, "inventory:receive", ReceiveSchema, (tx, b, ctx) =>
       receiveCommand(tx, ctx, b, locationExists),
@@ -498,8 +517,13 @@ export function mountRoutes(
   });
   app.openapi(routes.updateBatch, (c) => {
     const { id } = c.req.valid("param");
-    return command(c, "inventory:write", UpdateBatchSchema, (tx, b, ctx) =>
-      updateBatchCommand(tx, ctx, id, b),
+    return command(
+      c,
+      "inventory:write",
+      UpdateBatchSchema,
+      (tx, b, ctx) => updateBatchCommand(tx, ctx, id, b),
+      undefined,
+      "inventory.batches",
     );
   });
   app.openapi(routes.thresholds, async (c) => {
@@ -621,13 +645,23 @@ export function mountRoutes(
     return c.json(await reading(c, (tx, t) => listNearExpiry(tx, t, q, now)), 200);
   });
   app.openapi(routes.markdown, (c) =>
-    command(c, "expiry:writeoff", MarkdownSuggestSchema, (tx, b, ctx) =>
-      markdownSuggestionCommand(tx, ctx, b),
+    command(
+      c,
+      "expiry:writeoff",
+      MarkdownSuggestSchema,
+      (tx, b, ctx) => markdownSuggestionCommand(tx, ctx, b),
+      undefined,
+      "inventory.batches",
     ),
   );
   app.openapi(routes.writeOff, (c) =>
-    command(c, "expiry:writeoff", WriteOffSchema, (tx, b, ctx) =>
-      writeOffCommand(tx, ctx, b, locationExists),
+    command(
+      c,
+      "expiry:writeoff",
+      WriteOffSchema,
+      (tx, b, ctx) => writeOffCommand(tx, ctx, b, locationExists),
+      undefined,
+      "inventory.batches",
     ),
   );
   app.openapi(routes.fefo, async (c) => {

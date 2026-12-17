@@ -9,7 +9,7 @@ import { policyMiddleware } from "@wise-biz/module-kit";
 import { createCatalog, matrixFromRows } from "@wise-biz/policy";
 import { createMemoryStore } from "@wise-biz/storage";
 import { testDatabase } from "@wise-biz/testing/containers";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import {
   localHour,
@@ -757,6 +757,9 @@ const idempotencyCache: IdempotencyCache = {
     return Promise.resolve();
   },
 };
+/** The plan gate, read by every app this file builds: feature keys on, and the exports.max_rows cap. */
+let planOn = true;
+let planCap: number | "unlimited" = "unlimited";
 function appFor(
   tenantId: string,
   role: string,
@@ -770,6 +773,10 @@ function appFor(
     clock: { now: () => Date.UTC(2026, 10, 4) },
     ids: { uuidv7 },
     idempotencyCache,
+    entitlements: {
+      isEnabled: () => Promise.resolve(planOn),
+      limit: () => Promise.resolve(planCap),
+    },
   };
   const a = new OpenAPIHono<AppEnv>({
     defaultHook: (r) => {
@@ -1383,5 +1390,53 @@ describe("hourly rollup", () => {
       q.query("select count(*)::int as n from reporting.rollup_hour"),
     );
     expect(res.rows[0]?.n).toBe(0);
+  });
+});
+
+describe("plan gate (exports.max_rows)", () => {
+  const tenantId = uuidv7();
+  const me = uuidv7();
+  const g = generate(9);
+  beforeAll(async () => {
+    await feed(tenantId, g);
+  });
+  afterEach(() => {
+    planOn = true;
+    planCap = "unlimited";
+  });
+  const post = (a: ReturnType<typeof appFor>) =>
+    a.request("/v1/reporting/exports", {
+      method: "POST",
+      headers: { "content-type": "application/json", "idempotency-key": `k-${uuidv7()}` },
+      body: JSON.stringify({ kind: "sales_lines", from: "2026-11-01", to: "2026-11-03" }),
+    });
+
+  it("the export is 402 ENTITLEMENT_REQUIRED without the plan key, and works with it", async () => {
+    const a = appFor(tenantId, "analyst", "all", me);
+    planOn = false;
+    const off = await post(a);
+    expect(off.status).toBe(402);
+    expect(((await off.json()) as { code: string }).code).toBe("ENTITLEMENT_REQUIRED");
+    planOn = true;
+    expect((await post(a)).status).toBe(201);
+  });
+
+  it("an export over the plan's row cap is refused with LIMIT_REACHED and queues nothing", async () => {
+    const a = appFor(tenantId, "analyst", "all", me);
+    const before = await app.query<{ n: string }>(
+      "select count(*) as n from reporting.exports where tenant_id = $1",
+      [tenantId],
+    );
+    planCap = 1;
+    const over = await post(a);
+    expect(over.status).toBe(402);
+    expect(((await over.json()) as { code: string }).code).toBe("LIMIT_REACHED");
+    const after = await app.query<{ n: string }>(
+      "select count(*) as n from reporting.exports where tenant_id = $1",
+      [tenantId],
+    );
+    expect(after.rows[0]).toEqual(before.rows[0]);
+    planCap = g.sales.reduce((n, x) => n + x.lines.length, 0);
+    expect((await post(a)).status).toBe(201);
   });
 });

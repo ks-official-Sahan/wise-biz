@@ -56,6 +56,8 @@ export const DEFAULT_IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000;
 /** Port the billing module implements; keeps module-kit and feature modules off billing tables. */
 export interface EntitlementPort {
   isEnabled(tenantId: string, key: string): Promise<boolean>;
+  /** The plan's limit for a limit key: a count, "unlimited", or undefined when the key is off. */
+  limit?(tenantId: string, key: string): Promise<number | "unlimited" | undefined>;
 }
 
 export interface ModuleDeps {

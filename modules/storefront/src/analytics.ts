@@ -3,7 +3,7 @@ import { isIP } from "node:net";
 import { createRoute, z } from "@hono/zod-openapi";
 import { createCollectHandler, utcDay } from "@sahan-sac/analytics-kit";
 import { withTenantTx } from "@wise-biz/db";
-import { authorize, requireTenant } from "@wise-biz/module-kit";
+import { authorize, requireEntitlement, requireTenant } from "@wise-biz/module-kit";
 
 import { createHostResolver, parseHost } from "./host.ts";
 
@@ -12,6 +12,7 @@ import type { StorefrontPorts } from "./ports.ts";
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import type { AnalyticsRange, AnalyticsStore, SiteAnalytics } from "@sahan-sac/analytics-kit";
 import type { AppEnv, ModuleDeps } from "@wise-biz/module-kit";
+import type { Context } from "hono";
 
 /** Same header as http.ts HOST_HEADER (the storefront app forwards the shopper's host). */
 const HOST_HEADER = "x-storefront-host";
@@ -78,6 +79,11 @@ export function mountAnalyticsRoutes(
     analytics?: TenantAnalytics | undefined;
   },
 ): void {
+  // Plan gate (analytics.advanced): the staff traffic dashboard is a plan feature.
+  app.use("/v1/storefront/analytics", async (c, next) => {
+    await requireEntitlement(c as Context<AppEnv>, deps, "analytics.advanced");
+    await next();
+  });
   const resolver = opts.resolver ?? createHostResolver(deps.pool, deps.clock);
 
   /** Anonymous page-view beacon: always 204, and nothing is recorded unless the host is a live store. */

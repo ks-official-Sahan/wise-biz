@@ -21,6 +21,7 @@ import type pg from "pg";
 const root = join(import.meta.dirname, "..", "..");
 const billingSrc = join(root, "billing", "migrations");
 const GROWTH = "01a27a53-b485-7363-8b2b-f12dcf61b0ec";
+const ENTERPRISE = "01a27a53-b485-7364-afa9-1cbd6b7539c9";
 const DAY = 86_400_000;
 
 let db: Awaited<ReturnType<typeof testDatabase>>;
@@ -157,6 +158,35 @@ describe("entitlement store", () => {
     expect(await store.isEnabled(t, "sso")).toBe(true); // reloaded; grant bumped the version via trigger
     const { inputs } = await store.summary(t);
     expect(inputs.version).toBeGreaterThan(1);
+  });
+});
+
+describe("future keys", () => {
+  it("the enterprise plan resolves the not-yet-built keys on; Growth resolves them off; nothing enforces them", async () => {
+    const future = ["insights.ai", "mcp.store", "integrations.accounting", "api.public", "sso"];
+    const ent = await newTenant();
+    const grow = await newTenant();
+    const c = await migrator.connect();
+    try {
+      await c.query("begin");
+      await c.query("select set_config('app.tenant_id', $1, true)", [ent]);
+      await c.query(
+        `insert into billing.subscriptions (tenant_id, id, plan_id, status) values ($1, $2, $3, 'active')`,
+        [ent, uuidv7(), ENTERPRISE],
+      );
+      await c.query("select set_config('app.tenant_id', $1, true)", [grow]);
+      await c.query(
+        `insert into billing.subscriptions (tenant_id, id, plan_id, status) values ($1, $2, $3, 'active')`,
+        [grow, uuidv7(), GROWTH],
+      );
+      await c.query("commit");
+    } finally {
+      c.release();
+    }
+    const store = createEntitlementStore({ pool: app, clock });
+    const { resolved } = await store.summary(ent);
+    for (const key of future) expect(resolved.features.get(key)?.enabled).toBe(true);
+    for (const key of future) expect(await store.isEnabled(grow, key)).toBe(false);
   });
 });
 

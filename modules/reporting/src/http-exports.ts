@@ -7,6 +7,7 @@ import { z } from "zod";
 import { CreateExportSchema, ExportListSchema, ExportSchema } from "./schemas.ts";
 
 import type { OpenAPIHono } from "@hono/zod-openapi";
+import type { TxHandle } from "@wise-biz/db";
 import type { AppEnv, ModuleDeps } from "@wise-biz/module-kit";
 import type { ObjectStore } from "@wise-biz/storage";
 import type { MiddlewareHandler } from "hono";
@@ -59,6 +60,39 @@ const guard: MiddlewareHandler<AppEnv> = async (c, next) => {
   await next();
 };
 
+/**
+ * Plan cap on sale lines per export (`exports.max_rows`). Off -> 402 ENTITLEMENT_REQUIRED; over the cap -> 402
+ * LIMIT_REACHED. The count stops at cap + 1 rows, so an oversized request costs no more than the cap.
+ */
+async function checkExportCap(
+  tx: TxHandle,
+  deps: ModuleDeps,
+  tenantId: string,
+  b: { from: string; to: string; branchId?: string | undefined },
+): Promise<void> {
+  if (deps.entitlements?.limit === undefined) {
+    throw new DomainError("INTERNAL", "entitlement declared but no entitlement port configured");
+  }
+  const cap = await deps.entitlements.limit(tenantId, "exports.max_rows");
+  if (cap === undefined)
+    throw new DomainError("ENTITLEMENT_REQUIRED", 'Your plan does not include "exports.max_rows"');
+  if (cap === "unlimited") return;
+  const r = await tx.query<{ n: string }>(
+    `select count(*) as n from (
+       select 1 from reporting.sale_facts s cross join lateral jsonb_array_elements(s.lines) l
+        where s.tenant_id = $1 and s.business_date between $2 and $3
+          and ($4::uuid[] is null or s.branch_id = any($4::uuid[]))
+        limit $5) x`,
+    [tenantId, b.from, b.to, b.branchId ? [b.branchId] : null, cap + 1],
+  );
+  if (Number(r.rows[0]?.n ?? 0) > cap) {
+    throw new DomainError(
+      "LIMIT_REACHED",
+      `Your plan allows at most ${String(cap)} lines per export`,
+    );
+  }
+}
+
 export function mountExportRoutes(
   app: OpenAPIHono<AppEnv>,
   deps: ModuleDeps,
@@ -96,8 +130,10 @@ export function mountExportRoutes(
     (c) =>
       runCommand(c, deps, {
         permission: "reporting:read",
+        entitlement: "exports.max_rows",
         input: CreateExportSchema,
         handler: async (tx, b, ctx) => {
+          await checkExportCap(tx, deps, ctx.tenant.tenantId, b);
           const id = deps.ids.uuidv7();
           const userId = ctx.tenant.userId;
           if (userId === undefined)
