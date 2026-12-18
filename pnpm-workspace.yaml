@@ -65,3 +65,9 @@ overrides:
   node-forge: ">=1.4.1"
   # @expo/cli pins zod 3.x (GHSA-mrhx-c7xc-m3w5, fixed only in 4.6.6+). It is a dev-time tool; zod 4 keeps the API it uses.
   "@expo/cli>zod": 4.6.7
+  # pnpm audit (high/critical). Each pin stays inside the major its consumers declare.
+  # cross-spawn and ws reach us through the Expo/React Native CLI; vite through vitest.
+  "cross-spawn@<7.1.1": ^7.1.1
+  "ws@>=7 <7.5.14": ^7.5.14
+  "ws@>=8 <8.23.0": ^8.23.0
+  "vite@>=8.3.0 <8.3.7": ^8.3.7
