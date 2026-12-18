@@ -1,6 +1,6 @@
 import { fromBase64url, fromUtf8, sign, toBase64url, utf8, verify } from "@wise-biz/crypto";
 
-import type { Limit, ResolvedEntitlements } from "./index.ts";
+import type { Limit, ResolvedEntitlements } from "./resolve.ts";
 
 /**
  * The signed entitlement token (ADR 0040): `kid.payload.signature`, payload and signature base64url. The signature
