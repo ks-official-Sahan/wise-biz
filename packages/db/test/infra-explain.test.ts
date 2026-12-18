@@ -12,6 +12,7 @@ interface PlanNode {
   "Node Type": string;
   "Index Name"?: string;
   Alias?: string;
+  "Subplan Name"?: string;
   Plans?: PlanNode[];
 }
 
@@ -63,6 +64,8 @@ describe("EXPLAIN: outbox relay queries", () => {
     const plan = await planOf(worker, CLAIM_OUTBOX_SQL, [300_000, "explain", 10, 50]);
     const probe = plan.find((n) => n.Alias === "p");
     expect(probe?.["Index Name"]).toBe("outbox_key_unpublished_idx");
+    // Materialized once per claim: inlined, the probe re-ran per candidate (700 rows: 490,000 probes, 62 s).
+    expect(plan.some((n) => n["Subplan Name"] === "CTE blocker")).toBe(true);
   });
 
   it("the relay lag probe is served by outbox_unpublished_idx", async () => {

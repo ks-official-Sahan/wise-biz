@@ -46,7 +46,7 @@ export const CLAIM_OUTBOX_SQL = `with cand as (
           order by created_at, id
           limit $4
             for update skip locked),
-       blocker as (
+       blocker as materialized (
          select k.topic, k.key, b.created_at, b.id
            from (select distinct topic, key from cand) k
            cross join lateral (
@@ -90,7 +90,8 @@ export async function claimOutboxBatch(
     await client.query("select pg_advisory_xact_lock(hashtext('infra.outbox.claim'))");
     // A candidate is skipped while an older unpublished row of the same (topic, key) is blocked: leased by another
     // claimer, or out of attempts and waiting for quarantine. Claimable older rows sort first in `cand`, so they
-    // are claimed in order. One probe per distinct key (not per row), over outbox_key_unpublished_idx.
+    // are claimed in order. One probe per distinct key (not per row), over outbox_key_unpublished_idx; `blocker`
+    // is MATERIALIZED so the planner cannot inline it and re-probe per candidate (quadratic).
     // Index: outbox_unpublished_idx for candidates, outbox_key_unpublished_idx for the blocker probe.
     res = await client.query<RawRow>(CLAIM_OUTBOX_SQL, [leaseMs, workerId, maxAttempts, limit]);
     await client.query("COMMIT");
