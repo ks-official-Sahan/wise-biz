@@ -212,6 +212,8 @@ describe("relay robustness", () => {
       connectionString: db.workerUrl,
       max: 4,
       options: "-c idle_in_transaction_session_timeout=1000",
+      // Other test files run wb_worker transactions in parallel: look only at this pool's sessions.
+      application_name: "relay-idle-tx-test",
     });
     let release!: () => void;
     let entered!: () => void;
@@ -231,7 +233,7 @@ describe("relay robustness", () => {
     await inPublish;
     await sleepMs(2500); // > idle_in_transaction timeout
     const open = await db.admin.query<{ state: string }>(
-      "select state from pg_stat_activity where usename = 'wb_worker' and state like 'idle in transaction%'",
+      "select state from pg_stat_activity where application_name = 'relay-idle-tx-test' and state like 'idle in transaction%'",
     );
     expect(open.rows).toEqual([]);
     release();
