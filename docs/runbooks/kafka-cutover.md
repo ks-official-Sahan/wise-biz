@@ -10,7 +10,9 @@ This runbook moves the event bus from `EVENT_BUS=pg` (the default) to `EVENT_BUS
 - `EVENT_BUS` takes one value per worker. There is no shadow mode that publishes to both buses. "Dual-run" here means the same load, on the same build, measured first on `pg` (baseline), then on `kafka`.
 - Never run one worker on `pg` and another on `kafka` against the same database. Each outbox row would go to whichever relay claims it, so one consumer group would see only part of the stream.
 - Consumers dedupe by `(consumer, tenant_id, event_id)` in `infra.processed_events`, whatever the bus. An event delivered twice across a switch runs its handler once.
-- The pg bus delivers when the relay publishes. A row marked published under `kafka` is never delivered again by the pg bus. Before switching back to `pg`, consumer lag must be zero (see Rollback).
+- The pg bus delivers when the relay publishes. A row marked published under `kafka` is never delivered again by the pg bus, so switching back to `pg` needs the reset in Rollback.
+- The relay and the consumers run in one worker process, and there is no switch that pauses only the relay. Under live traffic, Kafka consumer lag never stays at zero while the workers run.
+- On every switch, stop the old workers before the new ones start. Overlapping instances on different buses split the stream.
 - A new Kafka consumer group starts from the earliest offset (`fromBeginning: true`), so no record produced before the consumers first start is skipped.
 
 ## 1. Provision the cluster and topics
@@ -42,7 +44,7 @@ This runbook moves the event bus from `EVENT_BUS=pg` (the default) to `EVENT_BUS
 ### Steps
 
 1. **Baseline on pg.** Deploy the release candidate with `EVENT_BUS=pg`. Run the load at 2× pilot traffic for 1 h. Record relay lag (`wb_relay_lag_seconds`), handle latency, open dead letters and API p95.
-2. **Switch staging to Kafka.** Stop the load and wait until relay lag is zero. Set `EVENT_BUS=kafka`, `KAFKA_BROKERS`, `KAFKA_TLS=true` and the `KAFKA_SASL_*` values. Redeploy the workers. Check in the logs that consumers start, with no repeating "bus start failed; retrying".
+2. **Switch staging to Kafka.** Stop the load and wait until relay lag is zero. Stop the workers. Set `EVENT_BUS=kafka`, `KAFKA_BROKERS`, `KAFKA_TLS=true` and the `KAFKA_SASL_*` values. Redeploy the workers. Check in the logs that consumers start, with no repeating "bus start failed; retrying".
 3. **Soak.** Run the same load for 24 h. Watch:
    - `WbConsumerLagP95High`: consumer lag p95 > 5 s for any consumer. This is the acceptance target.
    - `WbRelayLagHigh`: oldest unpublished outbox row > 30 s.
@@ -68,10 +70,25 @@ Copy the verdict into the P2-01 row of `docs/prompts/PROGRESS.md` and onto issue
 
 ## 3. Rollback (staging or production)
 
-1. Stop the load if it is a drill. In production, keep selling: the outbox keeps buffering while the relay runs.
-2. Wait until consumer lag is zero for every group (provider console, or `wb_consumer_lag_seconds`). Rows already published to Kafka but not consumed are not redelivered by the pg bus.
-3. Set `EVENT_BUS=pg` and redeploy the workers. The relay publishes everything still unpublished through the pg bus. Dedupe makes any overlap harmless.
-4. If Kafka is unreachable and lag cannot drain: switch anyway. Find the unconsumed outbox ids: rows published since the oldest committed consumer offset, using the offsets at the provider, or all rows published since the incident began. Published rows are kept 7 days. In one reviewed transaction, as the migrator, set `published_at`, `claimed_until` and `claimed_by` back to null and `attempts` to 0 on those rows. The relay then republishes them through the pg bus, and dedupe skips events a consumer already handled. This procedure has not been drilled: drill it on staging during the soak. Record the incident.
+Selling continues during a rollback: the API writes the outbox even while the workers are stopped.
+
+1. Stop all workers. In a drill, stop the load first.
+2. Pick the reset window start.
+   - Kafka reachable: in the provider console, read the committed offset of every consumer group on every partition. Take the timestamp of the oldest record that some group has not consumed yet.
+   - Kafka unreachable: use the time the cluster went bad, or the cutover time if unsure.
+   - Subtract 5 minutes as a margin. A wider window is safe: consumers skip events already recorded in `infra.processed_events`.
+   - Published rows are pruned after 7 days, so the window must start less than 7 days ago.
+3. In one reviewed transaction, as the worker role `wb_worker` (it may update these columns across all tenants), run:
+
+   ```sql
+   update infra.outbox
+      set published_at = null, claimed_until = null, claimed_by = null, attempts = 0
+    where published_at >= '<window start>' and quarantined_at is null;
+   ```
+
+   Do not run it as the migrator: forced RLS limits that role to one tenant per transaction.
+4. Set `EVENT_BUS=pg`. Start the workers. The relay republishes oldest first, keeping per-key order. Each handler runs once per event.
+5. Drill this on staging during the soak. Record the incident with the window used and the row count.
 
 ## 4. Production cutover (blocked until P1-16 passes)
 
@@ -87,7 +104,7 @@ Steps:
 
 1. Provision the production cluster and topics (part 1) with replication factor 3.
 2. Pick a low-traffic window. Announce it.
-3. Wait until relay lag is zero on `pg`. Set the Kafka variables and `EVENT_BUS=kafka`, then redeploy the workers. `assertProductionEnv` refuses to start without brokers, TLS and SASL.
+3. Stop the workers. Set the Kafka variables and `EVENT_BUS=kafka`, then start the workers. Rows the pg bus already published were delivered on publish; the rest go to Kafka. `assertProductionEnv` refuses to start without brokers, TLS and SASL.
 4. Watch for 1 h: consumer lag p95 < 5 s, relay lag < 30 s, no dead-letter growth. Spot-check new sales end to end.
 5. If any check fails, roll back (part 3).
 6. Record the date, commit and observations in PROGRESS and close #41.
