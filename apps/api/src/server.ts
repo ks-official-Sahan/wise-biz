@@ -199,10 +199,9 @@ export async function startServer(
       logger,
       rpId: env.AUTH_RP_ID,
       rpOrigins: origins,
-      mcp:
-        env.STORE_MCP_URL === undefined
-          ? undefined
-          : mcpOptions(env.STORE_MCP_URL, env.CONSOLE_URL),
+      ...(env.STORE_MCP_URL === undefined
+        ? {}
+        : { mcp: mcpOptions(env.STORE_MCP_URL, env.CONSOLE_URL) }),
     });
     const tenancy = createTenancyPorts(pool);
     const kernelRedis = nodeRedisKernel(redis);
