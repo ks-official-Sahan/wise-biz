@@ -1,11 +1,6 @@
-import type { KernelRedis } from "./types.ts";
+import { nodeRedisHit } from "@wise-biz/rate-limit";
 
-interface Multi {
-  incr(key: string): Multi;
-  pExpire(key: string, ms: number, mode: "NX"): Multi;
-  pTTL(key: string): Multi;
-  exec(): Promise<unknown[]>;
-}
+import type { KernelRedis } from "./types.ts";
 
 /** Structural slice of the node-redis client (tests can pass a fake). */
 export interface NodeRedisLike {
@@ -15,7 +10,7 @@ export interface NodeRedisLike {
     value: string,
     options: { expiration: { type: "EX"; value: number }; condition?: "NX" },
   ): Promise<unknown>;
-  multi(): Multi;
+  multi: Parameters<typeof nodeRedisHit>[0]["multi"];
 }
 
 export function nodeRedisKernel(client: NodeRedisLike): KernelRedis {
@@ -31,14 +26,6 @@ export function nodeRedisKernel(client: NodeRedisLike): KernelRedis {
       });
       return reply === "OK";
     },
-    async hit(key, windowMs) {
-      const reply = await client.multi().incr(key).pExpire(key, windowMs, "NX").pTTL(key).exec();
-      const count = reply[0];
-      const ttl = reply[2];
-      if (typeof count !== "number" || typeof ttl !== "number") {
-        throw new Error("unexpected MULTI reply");
-      }
-      return { count, ttlMs: ttl > 0 ? ttl : windowMs };
-    },
+    hit: nodeRedisHit(client),
   };
 }
