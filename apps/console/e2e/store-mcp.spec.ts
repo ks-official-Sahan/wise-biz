@@ -133,9 +133,10 @@ async function authorizationUrl(mcp: ReturnType<typeof mcpClient>): Promise<stri
 }
 
 async function answer(page: Page, button: "Allow" | "Deny"): Promise<URLSearchParams> {
-  const callback = page.waitForRequest((r) => r.url().startsWith(CALLBACK));
   await page.getByRole("button", { name: button, exact: true }).click();
-  return new URL((await callback).url()).searchParams;
+  // Wait until the callback has loaded: the next goto would otherwise race this navigation.
+  await page.waitForURL((url) => url.href.startsWith(CALLBACK));
+  return new URL(page.url()).searchParams;
 }
 
 async function check(page: Page, name: string): Promise<void> {
