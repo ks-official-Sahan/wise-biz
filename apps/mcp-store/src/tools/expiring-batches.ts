@@ -21,7 +21,7 @@ export const expiringBatches = defineTool({
       ctx.tx,
       ctx.principal.tenantId,
       q,
-      ctx.now,
+      ctx.now.getTime(),
     );
     return capRows({ ...meta, rows: items, more: nextCursor !== null });
   },

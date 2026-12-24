@@ -3,6 +3,7 @@ import { defineTool } from "@wise-biz/mcp-core";
 import { salesReport, SalesQuerySchema } from "@wise-biz/module-reporting";
 
 import { capRows, MAX_TOOL_ROWS } from "./caps.ts";
+import { adjustPrice } from "./tools/adjust-price.ts";
 import { expiringBatches } from "./tools/expiring-batches.ts";
 import { findSale } from "./tools/find-sale.ts";
 import { lowStock } from "./tools/low-stock.ts";
@@ -14,10 +15,10 @@ import { topProducts } from "./tools/top-products.ts";
 import type { TxHandle } from "@wise-biz/db";
 import type { ToolContext } from "@wise-biz/mcp-core";
 
-export { capRows, MAX_TOOL_ROWS };
-
 /** Per token holder (tenant + user + client), one fixed window. */
 export const TOOL_RATE_LIMIT = { limit: 60, windowMs: 60_000 };
+
+export { capRows, MAX_TOOL_ROWS };
 
 export const storeTools = [
   defineTool({
@@ -37,6 +38,7 @@ export const storeTools = [
         }),
       ),
   }),
+  adjustPrice,
   topProducts,
   staffPerformance,
   findSale,

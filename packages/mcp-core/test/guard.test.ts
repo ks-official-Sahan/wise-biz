@@ -5,7 +5,7 @@ import { z } from "zod";
 
 import { createToolRegistry, defineTool, ToolNotFoundError } from "../src/index.ts";
 
-import type { GuardPorts, McpPrincipal } from "../src/index.ts";
+import type { ConfirmationStore, GuardPorts, McpPrincipal, ToolContext } from "../src/index.ts";
 import type { AuditEntry } from "@wise-biz/db";
 
 const TENANT = "0190aaaa-0000-7000-8000-000000000001";
@@ -193,5 +193,75 @@ describe("tools/call", () => {
       transaction: () => Promise.reject(new DomainError("NOT_FOUND", "Not found")),
     });
     expect(text(await domain.registry.call(owner, "read_it", { b: 1 }))).toBe("Not found");
+  });
+});
+
+describe("confirm tools", () => {
+  function confirmSetup(confirmations?: ConfirmationStore) {
+    const ran: string[] = [];
+    const tool = (name: string) =>
+      defineTool({
+        name,
+        description: "test write",
+        permission: "reporting:read",
+        mode: "confirm",
+        input: z.object({ a: z.number() }),
+        preview: () => Promise.resolve({ data: { diff: name }, state: 7 }),
+        run: (_args, ctx: ToolContext<string>) => {
+          ran.push(`${name}:${String(ctx.confirmation?.state)}`);
+          return Promise.resolve({ ok: true });
+        },
+      });
+    const registry = createToolRegistry<string>({
+      tools: [tool("one"), tool("two")],
+      limit: { limit: 100, windowMs: 60_000 },
+      ports: {
+        now: () => Date.UTC(2026, 0, 1),
+        suspended: () => Promise.resolve(false),
+        entitled: () => Promise.resolve(true),
+        matrix: () => Promise.resolve(matrix),
+        redis: { hit: () => Promise.resolve({ count: 1, ttlMs: 1 }) },
+        confirmations,
+        transaction: (_p, fn) => fn("tx-1"),
+        audit: () => Promise.resolve(),
+        onError: () => undefined,
+      },
+    });
+    return { registry, ran };
+  }
+
+  const memoryStore = (): ConfirmationStore => {
+    const values = new Map<string, string>();
+    return {
+      put: (key, value) => Promise.resolve(void values.set(key, value)),
+      take: (key) => {
+        const value = values.get(key) ?? null;
+        values.delete(key);
+        return Promise.resolve(value);
+      },
+    };
+  };
+
+  it("runs only with the token of that tool's own preview", async () => {
+    const s = confirmSetup(memoryStore());
+    const preview = await s.registry.call(owner, "one", { a: 1 });
+    const { confirmationToken } = (
+      preview.structuredContent as { data: { confirmationToken: string } }
+    ).data;
+    const other = await s.registry.call(owner, "two", { a: 1, confirmationToken });
+    expect(text(other)).toContain("invalid or expired");
+    expect(text(await s.registry.call(owner, "one", { a: 1, confirmationToken: 1 }))).toContain(
+      "invalid or expired",
+    );
+    expect(s.ran).toEqual([]);
+    await s.registry.call(owner, "one", { a: 1, confirmationToken });
+    expect(s.ran).toEqual(["one:7"]);
+  });
+
+  it("is refused without a confirmation store", async () => {
+    const s = confirmSetup();
+    const res = await s.registry.call(owner, "one", { a: 1 });
+    expect(text(res)).toBe("Service temporarily unavailable");
+    expect(s.ran).toEqual([]);
   });
 });
