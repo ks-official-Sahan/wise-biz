@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 
-import { withTenantTx } from "@wise-biz/db";
+import { findGlobalSchemaLeaks, withTenantTx } from "@wise-biz/db";
 import { uuidv7 } from "@wise-biz/ids";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -230,13 +230,14 @@ describe("connected MCP clients", () => {
     expect((await refresh(g)).status).toBe(200);
   });
 
-  it("gives wb_app the two functions and no table", async () => {
+  it("gives wb_app the two functions and nothing in the identity schema", async () => {
+    expect(await findGlobalSchemaLeaks(h.adminPool, ["identity"])).toEqual([]);
     await expect(h.appPool.query("select 1 from identity.oauth_consents")).rejects.toThrow(
       /permission denied/,
     );
-    expect(await h.appPool.query("select * from identity.list_mcp_grants(null, null, 5)")).toEqual(
-      expect.objectContaining({ rows: [] }),
-    );
+    expect(
+      await h.appPool.query("select * from identity_api.list_mcp_grants(null, null, 5)"),
+    ).toEqual(expect.objectContaining({ rows: [] }));
   });
 
   it("lists a business's grants through the reference index", async () => {

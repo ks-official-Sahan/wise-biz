@@ -175,6 +175,13 @@ describe("connected MCP clients API", () => {
     ]);
   });
 
+  it("can revoke a client that registered a huge name", async () => {
+    const tenant = uuidv7();
+    const g = await connected(tenant, "x".repeat(70_000));
+    expect((await list(as(tenant, g.userId))).grants[0]?.clientName).toHaveLength(200);
+    expect((await revoke(as(tenant, g.userId), g.grantId)).status).toBe(200);
+  });
+
   it("lets a manager revoke another member's client", async () => {
     const tenant = uuidv7();
     const g = await connected(tenant);

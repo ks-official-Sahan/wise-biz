@@ -31,7 +31,7 @@ export async function listMcpGrants(
   const res = await tx.query<McpGrant>(
     `select grant_id as "grantId", client_id as "clientId", client_name as "clientName",
             user_id as "userId", user_name as "userName", created_at as "createdAt"
-       from identity.list_mcp_grants($1, $2, $3)`,
+       from identity_api.list_mcp_grants($1, $2, $3)`,
     [q.ownerId, q.after ?? null, q.limit],
   );
   return res.rows;
@@ -44,7 +44,7 @@ export async function revokeMcpGrant(
 ): Promise<RevokedMcpGrant | null> {
   const res = await tx.query<RevokedMcpGrant>(
     `select client_id as "clientId", client_name as "clientName", user_id as "userId"
-       from identity.revoke_mcp_grant($1, $2)`,
+       from identity_api.revoke_mcp_grant($1, $2)`,
     [q.grantId, q.ownerId],
   );
   return res.rows[0] ?? null;

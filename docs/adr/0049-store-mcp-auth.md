@@ -13,7 +13,6 @@ The Store MCP server (`apps/mcp-store`, `docs/architecture/mcp.md`) lets an owne
 - **Revocation:** a valid signature is not enough. Every request reads the consent (and that the client is not disabled) and the membership, in parallel, one query each. Deleting the consent, disabling the client, or suspending the membership or tenant fails the next call with 401. A failed read answers 503, never a pass. The consent read uses `oauth_consents_grant_idx (user_id, client_id, reference_id)`.
 - **Open dynamic client registration** (owner decision 2026-12-24). Any client may register without a session. It gains nothing until a signed-in user consents. A registration that omits `application_type` and uses a loopback redirect counts as native.
 - **Storage:** the plugin tables are in the global `identity` schema (`0003_oauth_provider.sql`), readable by `wb_identity` only. Like the other identity tables they carry no `tenant_id` column and no RLS: the adapter cannot set the tenant GUC. A grant's tenant is `reference_id`.
-- **Console list and revoke:** `0004_mcp_grants.sql` adds two `SECURITY DEFINER` functions that `wb_app` may execute (it gains schema usage, no table privilege), so the delete commits with its audit row and outbox event. Both read the business from `app.tenant_id`. Any member sees and revokes their own clients; `tenancy:manage` covers the whole business.
 
 ## Packages
 | Package | Version | Licence | Unpacked size |

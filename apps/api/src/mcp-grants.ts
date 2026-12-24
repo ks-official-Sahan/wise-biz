@@ -116,7 +116,7 @@ export function mountMcpGrants(app: OpenAPIHono<AppEnv>, deps: ModuleDeps): void
     const res = await runCommand(c, deps, {
       // Not a new tenant: every member may disconnect their own client, so there is no permission to require. The
       // tenant is the session's membership-checked one, never input; the owner filter above is the authorization.
-      // A suspended business may still disconnect (runCommand skips the check for this shape).
+      // A suspended business gets 402 before this handler (suspendedGuard), like every other write.
       bootstrapTenantId: () => tenantId,
       input: Revoke,
       handler: async (tx, { grantId }, ctx) => {
