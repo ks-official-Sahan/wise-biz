@@ -31,7 +31,8 @@ export {
 } from "./events.ts";
 export { createInventoryFactsConsumer, INVENTORY_FACTS_CONSUMER } from "./projection.ts";
 export type { InventoryFactsConsumer } from "./projection.ts";
-export { batchSalePrices, openBatches } from "./application/stock.ts";
+export { adjustCommand, batchSalePrices, onHand, openBatches } from "./application/stock.ts";
+export { AdjustSchema } from "./schemas.ts";
 export { scanCountFromTerminal } from "./application/terminal.ts";
 export type { TerminalCountContext, TerminalCountPorts } from "./application/terminal.ts";
 export type { BatchLine } from "./application/stock.ts";
@@ -62,6 +63,14 @@ export { GAP_EVIDENCE_SOURCES, GAP_LEDGER_REASONS } from "./port.ts";
 export { RESOLUTION_CODES } from "./domain/gap.ts";
 export { fromQty4, NO_BATCH, toQty4 } from "./domain/qty.ts";
 
+export const INVENTORY_PERMISSIONS = definePermissions("inventory", [
+  "read",
+  "receive",
+  "adjust",
+  "write",
+  "sell_expired",
+]);
+
 /**
  * Ledger, balances, batches (FEFO), reservations, receiving, adjustments, thresholds, counts and stock-gap cases.
  * `gapEvidence` wires the sales-owned evidence sources (voids, returns without receipt, price overrides, operators on
@@ -75,7 +84,7 @@ export function createInventoryModule(opts: {
     name: "inventory",
     migrationsDir: join(import.meta.dirname, "..", "migrations"),
     permissions: [
-      ...definePermissions("inventory", ["read", "receive", "adjust", "write", "sell_expired"]),
+      ...INVENTORY_PERMISSIONS,
       // Stock counts: reading and counting are separate from approving the variances they post.
       ...definePermissions("counts", ["read", "write", "approve"]),
       // Stock-gap cases: reading (with the evidence panel), working the case, and resolving it.
