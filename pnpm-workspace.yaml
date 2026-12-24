@@ -97,3 +97,5 @@ overrides:
   "ws@>=7 <7.5.14": ^7.5.14
   "ws@>=8 <8.23.0": ^8.23.0
   "vite@>=8.3.0 <8.3.7": ^8.3.7
+  # @better-auth/mcp depends on ^1.7.12; later oauth-provider patches peer a newer better-auth (ADR 0045).
+  "@better-auth/oauth-provider": 1.7.12

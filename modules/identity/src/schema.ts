@@ -1,9 +1,9 @@
 import { sql } from "drizzle-orm";
-import { boolean, integer, pgSchema, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import { boolean, integer, jsonb, pgSchema, text, timestamp, uuid } from "drizzle-orm/pg-core";
 
 export const identitySchema = pgSchema("identity");
 
-// Mirrors migrations/0001_init.sql and 0002_mfa_passkeys.sql (the migrations are the source of truth). Property names
+// Mirrors migrations/0001_init.sql, 0002_mfa_passkeys.sql and 0003_oauth_provider.sql (the migrations are the source of truth). Property names
 // are Better Auth's default field names so no `fields` mapping is needed; only the SQL column names are snake_case.
 const id = () =>
   uuid("id")
@@ -98,4 +98,137 @@ export const passkeys = identitySchema.table("passkeys", {
   transports: text("transports"),
   aaguid: text("aaguid"),
   createdAt: createdAt(),
+});
+
+// jwt() and mcp() plugin tables (0003). Foreign keys live in the migration only: nothing reads them here.
+
+export const jwks = identitySchema.table("jwks", {
+  id: id(),
+  publicKey: text("public_key").notNull(),
+  privateKey: text("private_key").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }),
+  alg: text("alg"),
+  crv: text("crv"),
+});
+
+export const oauthClients = identitySchema.table("oauth_clients", {
+  id: id(),
+  clientId: text("client_id").notNull().unique(),
+  clientSecret: text("client_secret"),
+  clientDiscoveryId: text("client_discovery_id"),
+  disabled: boolean("disabled"),
+  skipConsent: boolean("skip_consent"),
+  enableEndSession: boolean("enable_end_session"),
+  subjectType: text("subject_type"),
+  scopes: text("scopes").array(),
+  clientCredentialsScopes: text("client_credentials_scopes").array(),
+  userId: uuid("user_id"),
+  createdAt: timestamp("created_at", { withTimezone: true }),
+  updatedAt: timestamp("updated_at", { withTimezone: true }),
+  name: text("name"),
+  uri: text("uri"),
+  icon: text("icon"),
+  contacts: text("contacts").array(),
+  tos: text("tos"),
+  policy: text("policy"),
+  softwareId: text("software_id"),
+  softwareVersion: text("software_version"),
+  softwareStatement: text("software_statement"),
+  redirectUris: text("redirect_uris").array().notNull(),
+  postLogoutRedirectUris: text("post_logout_redirect_uris").array(),
+  backchannelLogoutUri: text("backchannel_logout_uri"),
+  backchannelLogoutSessionRequired: boolean("backchannel_logout_session_required"),
+  tokenEndpointAuthMethod: text("token_endpoint_auth_method"),
+  applicationType: text("application_type"),
+  jwks: text("jwks"),
+  jwksUri: text("jwks_uri"),
+  grantTypes: text("grant_types").array(),
+  responseTypes: text("response_types").array(),
+  requirePKCE: boolean("require_pkce"),
+  dpopBoundAccessTokens: boolean("dpop_bound_access_tokens"),
+  referenceId: text("reference_id"),
+  metadata: jsonb("metadata"),
+});
+
+export const oauthResources = identitySchema.table("oauth_resources", {
+  id: id(),
+  identifier: text("identifier").notNull().unique(),
+  name: text("name").notNull(),
+  accessTokenTtl: integer("access_token_ttl"),
+  refreshTokenTtl: integer("refresh_token_ttl"),
+  signingAlgorithm: text("signing_algorithm"),
+  signingKeyId: text("signing_key_id"),
+  allowedScopes: text("allowed_scopes").array(),
+  customClaims: jsonb("custom_claims"),
+  dpopBoundAccessTokensRequired: boolean("dpop_bound_access_tokens_required"),
+  disabled: boolean("disabled"),
+  createdAt: timestamp("created_at", { withTimezone: true }),
+  updatedAt: timestamp("updated_at", { withTimezone: true }),
+  policyVersion: integer("policy_version"),
+  metadata: jsonb("metadata"),
+});
+
+export const oauthClientResources = identitySchema.table("oauth_client_resources", {
+  id: id(),
+  clientId: text("client_id").notNull(),
+  resourceId: text("resource_id").notNull(),
+  metadata: jsonb("metadata"),
+  createdAt: timestamp("created_at", { withTimezone: true }),
+});
+
+export const oauthRefreshTokens = identitySchema.table("oauth_refresh_tokens", {
+  id: id(),
+  token: text("token").notNull().unique(),
+  clientId: text("client_id").notNull(),
+  sessionId: uuid("session_id"),
+  userId: uuid("user_id").notNull(),
+  referenceId: text("reference_id"),
+  authorizationCodeId: text("authorization_code_id"),
+  resources: text("resources").array(),
+  requestedUserInfoClaims: text("requested_user_info_claims").array(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+  revoked: timestamp("revoked", { withTimezone: true }),
+  rotatedAt: timestamp("rotated_at", { withTimezone: true }),
+  rotationReplayResponse: text("rotation_replay_response"),
+  rotationReplayExpiresAt: timestamp("rotation_replay_expires_at", { withTimezone: true }),
+  authTime: timestamp("auth_time", { withTimezone: true }),
+  confirmation: jsonb("confirmation"),
+  scopes: text("scopes").array().notNull(),
+});
+
+export const oauthAccessTokens = identitySchema.table("oauth_access_tokens", {
+  id: id(),
+  token: text("token").notNull().unique(),
+  clientId: text("client_id").notNull(),
+  sessionId: uuid("session_id"),
+  userId: uuid("user_id"),
+  referenceId: text("reference_id"),
+  authorizationCodeId: text("authorization_code_id"),
+  resources: text("resources").array(),
+  requestedUserInfoClaims: text("requested_user_info_claims").array(),
+  refreshId: uuid("refresh_id"),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+  revoked: timestamp("revoked", { withTimezone: true }),
+  confirmation: jsonb("confirmation"),
+  scopes: text("scopes").array().notNull(),
+});
+
+export const oauthConsents = identitySchema.table("oauth_consents", {
+  id: id(),
+  clientId: text("client_id").notNull(),
+  userId: uuid("user_id"),
+  referenceId: text("reference_id"),
+  resources: text("resources").array(),
+  requestedUserInfoClaims: text("requested_user_info_claims").array(),
+  scopes: text("scopes").array().notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
+});
+
+export const oauthClientAssertions = identitySchema.table("oauth_client_assertions", {
+  id: text("id").primaryKey(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
 });

@@ -1,10 +1,11 @@
+import { mcp } from "@better-auth/mcp";
 import { passkey } from "@better-auth/passkey";
 import { isUuidv7, uuidv7 } from "@wise-biz/ids";
 import { MailError } from "@wise-biz/mailer";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { APIError, createAuthMiddleware } from "better-auth/api";
-import { twoFactor } from "better-auth/plugins";
+import { jwt, twoFactor } from "better-auth/plugins";
 import { drizzle } from "drizzle-orm/node-postgres";
 
 import { checkPassword, PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH } from "./password-policy.ts";
@@ -47,6 +48,8 @@ export interface CreateIdentityOptions {
   rpId: string;
   /** WebAuthn origins allowed to run ceremonies (exact match, scheme + host + port). */
   rpOrigins: string[];
+  /** Turns this instance into the OAuth 2.1 server for MCP clients (docs/adr/0049). Absent: no OAuth routes. */
+  mcp?: McpAuthOptions;
   /** Where a failed mail send is logged (the app's pino logger). Gets the mail kind and error class only. */
   logger: { error(obj: object, msg: string): void };
 }
@@ -118,6 +121,47 @@ function sendInBackground(
     });
 }
 
+export interface McpAuthOptions {
+  /** Public URL of the MCP server; the audience of every access token. HTTPS except on loopback. */
+  resource: string;
+  loginPage: string;
+  consentPage: string;
+  /** Where a signed-in user with no active business picks one, before consent. */
+  tenantPage: string;
+}
+
+const MCP_ACCESS_TOKEN_SECONDS = 10 * 60;
+
+/** A grant is for one business: the session's active tenant at consent time. */
+function sessionTenant(session: Record<string, unknown>): string | undefined {
+  return isUuidv7(session.activeTenantId) ? session.activeTenantId : undefined;
+}
+
+function mcpPlugins(o: McpAuthOptions) {
+  return [
+    // The plugin's session-JWT shortcuts are off: access tokens come only from the OAuth token endpoint.
+    jwt({ disableSettingJwtHeader: true }),
+    mcp({
+      resource: o.resource,
+      loginPage: o.loginPage,
+      consentPage: o.consentPage,
+      // Open registration (owner decision 2026-12-24): MCP clients are public and use PKCE.
+      allowDynamicClientRegistration: true,
+      allowUnauthenticatedClientRegistration: true,
+      // MCP clients often omit application_type; a loopback redirect then means a native app.
+      clientRegistrationDefaultApplicationType: "infer",
+      accessTokenExpiresIn: MCP_ACCESS_TOKEN_SECONDS,
+      postLogin: {
+        page: o.tenantPage,
+        shouldRedirect: ({ session }) => sessionTenant(session) === undefined,
+        consentReferenceId: ({ session }) => sessionTenant(session),
+      },
+      customAccessTokenClaims: ({ referenceId }) =>
+        isUuidv7(referenceId) ? { tenant_id: referenceId } : {},
+    }),
+  ];
+}
+
 export function createIdentity(opts: CreateIdentityOptions): IdentityPort {
   const db = drizzle(opts.pool, { schema });
 
@@ -138,6 +182,14 @@ export function createIdentity(opts: CreateIdentityOptions): IdentityPort {
         // Model names below are the ones passed to the plugins (twoFactorTable, passkey modelName).
         two_factors: schema.twoFactors,
         passkeys: schema.passkeys,
+        jwks: schema.jwks,
+        oauthClient: schema.oauthClients,
+        oauthResource: schema.oauthResources,
+        oauthClientResource: schema.oauthClientResources,
+        oauthRefreshToken: schema.oauthRefreshTokens,
+        oauthAccessToken: schema.oauthAccessTokens,
+        oauthConsent: schema.oauthConsents,
+        oauthClientAssertion: schema.oauthClientAssertions,
       },
     }),
     user: { modelName: "users" },
@@ -188,7 +240,7 @@ export function createIdentity(opts: CreateIdentityOptions): IdentityPort {
     rateLimit: { enabled: false },
     // The second factor is an emailed code only. The plugin's TOTP and backup-code routes have no UI, so they answer
     // 404 instead of offering a factor (or a bypass of the emailed code) nobody set up.
-    disabledPaths: [...DISABLED_TWO_FACTOR_PATHS],
+    disabledPaths: [...DISABLED_TWO_FACTOR_PATHS, ...(opts.mcp ? ["/token"] : [])],
     // Pinned: Better Auth's info/debug lines include email addresses (PII never reaches logs).
     logger: { level: "warn" },
     advanced: {
@@ -247,6 +299,7 @@ export function createIdentity(opts: CreateIdentityOptions): IdentityPort {
         authenticatorSelection: { residentKey: "preferred", userVerification: "required" },
         schema: { passkey: { modelName: "passkeys" } },
       }),
+      ...(opts.mcp ? mcpPlugins(opts.mcp) : []),
     ],
     hooks: {
       before: createAuthMiddleware((ctx) => {
