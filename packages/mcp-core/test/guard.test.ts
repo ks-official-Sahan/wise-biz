@@ -195,3 +195,46 @@ describe("tools/call", () => {
     expect(text(await domain.registry.call(owner, "read_it", { b: 1 }))).toBe("Not found");
   });
 });
+
+describe("optional tool hooks", () => {
+  const extra = (on: boolean, order: string[]) =>
+    createToolRegistry<string>({
+      tools: [
+        defineTool({
+          name: "gated",
+          description: "test tool",
+          permission: "reporting:read",
+          input: z.object({}),
+          available: () => Promise.resolve(on),
+          run: () => Promise.resolve(1),
+          afterCommit: (n: number) => Promise.resolve({ n: n + 1, order: [...order] }),
+        }),
+      ],
+      limit: { limit: 5, windowMs: 60_000 },
+      ports: {
+        now: () => Date.UTC(2026, 0, 1),
+        suspended: () => Promise.resolve(false),
+        entitled: () => Promise.resolve(true),
+        matrix: () => Promise.resolve(matrix),
+        redis: { hit: () => Promise.resolve({ count: 1, ttlMs: 1 }) },
+        transaction: async (_p, fn) => {
+          const out = await fn("tx");
+          order.push("commit");
+          return out;
+        },
+        audit: () => Promise.resolve(),
+        onError: () => undefined,
+      },
+    });
+
+  it("hides an unavailable tool as if it did not exist", async () => {
+    const registry = extra(false, []);
+    expect(await registry.list(owner)).toEqual([]);
+    await expect(registry.call(owner, "gated", {})).rejects.toThrow(ToolNotFoundError);
+  });
+
+  it("finishes the result only after the transaction committed", async () => {
+    const res = await extra(true, []).call(owner, "gated", {});
+    expect(res.structuredContent).toEqual({ data: { n: 2, order: ["commit"] } });
+  });
+});

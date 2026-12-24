@@ -27,20 +27,24 @@ export interface ToolContext<Tx> {
   can: (permission: Permission, resource: { branchId?: string }) => boolean;
 }
 
-export interface ToolDefinition<Tx, S extends z.ZodType> {
+export interface ToolDefinition<Tx, S extends z.ZodType, R = unknown> {
   name: string;
   description: string;
   permission: Permission;
   /** Writes are refused for suspended tenants. */
   write?: boolean;
   input: S;
-  run(args: z.output<S>, ctx: ToolContext<Tx>): Promise<unknown>;
+  /** Extra per-caller switch (a tenant setting): false hides the tool and answers not found. */
+  available?(principal: McpPrincipal): Promise<boolean>;
+  run(args: z.output<S>, ctx: ToolContext<Tx>): Promise<R>;
+  /** Slow work on `run`'s result (an outside service), after the transaction committed: no connection is held. */
+  afterCommit?(result: R, principal: McpPrincipal): Promise<unknown>;
 }
 
 export type Tool<Tx> = ToolDefinition<Tx, z.ZodType>;
 
-export function defineTool<Tx, S extends z.ZodType>(def: ToolDefinition<Tx, S>): Tool<Tx> {
-  // `run` only ever receives the output of `input`, so widening the argument type is safe.
+export function defineTool<Tx, S extends z.ZodType, R>(def: ToolDefinition<Tx, S, R>): Tool<Tx> {
+  // `run` only ever receives the output of `input`, and `afterCommit` that of `run`, so widening is safe.
   return def;
 }
 
@@ -165,6 +169,9 @@ export function createToolRegistry<Tx>(opts: {
     if (tool === undefined) throw new ToolNotFoundError(name);
     const matrix = await ports.matrix(p);
     if (!mayUse(matrix, p, tool.permission)) throw new ToolNotFoundError(name);
+    if (tool.available !== undefined && !(await tool.available(p))) {
+      throw new ToolNotFoundError(name);
+    }
 
     let retryAfterMs: number;
     try {
@@ -186,7 +193,7 @@ export function createToolRegistry<Tx>(opts: {
       return refusal(`Invalid arguments: ${issues.join("; ")}`);
     }
 
-    const data = await ports.transaction(p, async (tx) => {
+    const committed = await ports.transaction(p, async (tx) => {
       const out = await tool.run(parsed.data, {
         principal: p,
         tx,
@@ -207,6 +214,7 @@ export function createToolRegistry<Tx>(opts: {
       });
       return out;
     });
+    const data = tool.afterCommit ? await tool.afterCommit(committed, p) : committed;
     return {
       content: [{ type: "text", text: `${DATA_NOTICE}\n${JSON.stringify(data)}` }],
       structuredContent: { data },
@@ -218,9 +226,11 @@ export function createToolRegistry<Tx>(opts: {
       try {
         if (!(await ports.entitled(p.tenantId))) return [];
         const matrix = await ports.matrix(p);
-        return opts.tools
-          .filter((t) => mayUse(matrix, p, t.permission))
-          .flatMap((t) => listings.get(t.name) ?? []);
+        const permitted = opts.tools.filter((t) => mayUse(matrix, p, t.permission));
+        const available = await Promise.all(
+          permitted.map((t) => t.available?.(p) ?? Promise.resolve(true)),
+        );
+        return permitted.filter((_, i) => available[i]).flatMap((t) => listings.get(t.name) ?? []);
       } catch (err) {
         ports.onError(err, p, "tools/list");
         throw new Error(UNAVAILABLE, { cause: err });
