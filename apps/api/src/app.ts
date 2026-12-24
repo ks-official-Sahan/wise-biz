@@ -3,7 +3,7 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 import { uuidv7 } from "@wise-biz/ids";
 import { createEntitlementStore } from "@wise-biz/module-billing";
 import { deviceAuth } from "@wise-biz/module-devices";
-import { CLIENT_IP_HEADER } from "@wise-biz/module-identity";
+import { AUTH_BASE_PATH, CLIENT_IP_HEADER } from "@wise-biz/module-identity";
 import { permits, setPolicy } from "@wise-biz/module-kit";
 import { createCatalog, matrixFromRows } from "@wise-biz/policy";
 
@@ -102,6 +102,8 @@ export function mountableModules(
   return modules.filter((m) => !(m.devOnly === true && !isDevLike(nodeEnv)));
 }
 
+const OAUTH_DISCOVERY_PATH = `/.well-known/oauth-authorization-server${AUTH_BASE_PATH}`;
+
 export function createApp(opts: CreateAppOptions): OpenAPIHono<AppEnv> {
   const { pool, redis, env } = opts;
   const clock = opts.clock ?? { now: Date.now };
@@ -134,7 +136,8 @@ export function createApp(opts: CreateAppOptions): OpenAPIHono<AppEnv> {
   const entitlements = createEntitlementStore({ pool, clock });
   const resolveAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
     // /v1/auth/* is Better Auth's own surface: it reads the session itself, so skip our resolver (saves 2 queries).
-    c.set("auth", c.req.path.startsWith("/v1/auth/") ? ANON : await opts.auth(c));
+    const authSurface = c.req.path.startsWith("/v1/auth/") || c.req.path === OAUTH_DISCOVERY_PATH;
+    c.set("auth", authSurface ? ANON : await opts.auth(c));
     await next();
   };
   const policyContext: MiddlewareHandler<AppEnv> = async (c, next) => {
@@ -426,6 +429,14 @@ export function createApp(opts: CreateAppOptions): OpenAPIHono<AppEnv> {
       limited,
     ),
   );
+  // Open dynamic client registration (ADR 0049): anyone may call it, so each address gets a small quota of its own.
+  app.use(
+    "/v1/auth/oauth2/register",
+    rateLimit(
+      [{ name: "oauth-register:ip", limit: 5, windowMs: 10 * 60_000, subject: ipOf }],
+      limited,
+    ),
+  );
   if (opts.identity) {
     const identity = opts.identity;
     // Better Auth reads the client IP ONLY from CLIENT_IP_HEADER: strip anything the client sent, set the trusted one.
@@ -436,6 +447,8 @@ export function createApp(opts: CreateAppOptions): OpenAPIHono<AppEnv> {
       if (ip !== "unknown") headers.set(CLIENT_IP_HEADER, ip);
       return identity.handler(new Request(c.req.raw, { headers }));
     });
+    // RFC 8414 puts the issuer's path after the well-known segment, outside /v1/auth. 404 while MCP is off.
+    app.get(OAUTH_DISCOVERY_PATH, (c) => identity.handler(c.req.raw));
   }
 
   mountHealth(app, { pool, redis });

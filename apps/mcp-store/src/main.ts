@@ -9,10 +9,10 @@ import {
 } from "@wise-biz/env";
 import { AUTH_BASE_PATH, createOAuthGrants } from "@wise-biz/module-identity";
 import { createTenancyPorts } from "@wise-biz/module-tenancy";
-import pino from "pino";
 import { z } from "zod";
 
 import { createStoreMcp } from "./app.ts";
+import { createLogger } from "./logger.ts";
 
 // No auth secret here: tokens are verified with the authorization server's public JWKS.
 const ENV = {
@@ -26,7 +26,7 @@ const ENV = {
 
 assertProductionEnv();
 const env = defineEnv(ENV);
-const logger = pino({ level: env.LOG_LEVEL });
+const logger = createLogger(env.LOG_LEVEL);
 const pool = createPool(env.DATABASE_URL, {
   max: env.DATABASE_POOL_MAX,
   applicationName: "wb-mcp",

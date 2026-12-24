@@ -33,6 +33,7 @@ import {
 } from "@wise-biz/payments-adapters/simulator";
 import { guardFromEnv, storeFromEnv } from "@wise-biz/storage";
 import { createClient } from "redis";
+import { z } from "zod";
 
 import { tenantAnalytics, upstashPipelineAdapter } from "./analytics-redis.ts";
 import { createApp } from "./app.ts";
@@ -69,6 +70,8 @@ export const API_ENV = {
   ...shopperEnv,
   ...paymentsEnv,
   ...entitlementEnv,
+  // Public URL of apps/mcp-store (the same value it runs with). Set: the API is its OAuth server (ADR 0049).
+  STORE_MCP_URL: z.url().optional(),
 };
 
 export interface RunningServer {
@@ -196,6 +199,10 @@ export async function startServer(
       logger,
       rpId: env.AUTH_RP_ID,
       rpOrigins: origins,
+      mcp:
+        env.STORE_MCP_URL === undefined
+          ? undefined
+          : mcpOptions(env.STORE_MCP_URL, env.CONSOLE_URL),
     });
     const tenancy = createTenancyPorts(pool);
     const kernelRedis = nodeRedisKernel(redis);
@@ -286,6 +293,18 @@ export async function startServer(
     await teardown();
     throw err;
   }
+}
+
+/** The console pages of the OAuth flow. Sign-in is reached through the picker, which survives it. */
+function mcpOptions(resource: string, consoleUrl: string) {
+  const base = consoleUrl.replace(/\/+$/, "");
+  const picker = `${base}/connect/business`;
+  return {
+    resource,
+    loginPage: picker,
+    tenantPage: picker,
+    consentPage: `${base}/connect/consent`,
+  };
 }
 
 /**
