@@ -568,6 +568,9 @@ importers:
       '@wise-biz/module-billing':
         specifier: workspace:*
         version: link:../../modules/billing
+      '@wise-biz/module-customers':
+        specifier: workspace:*
+        version: link:../../modules/customers
       '@wise-biz/module-identity':
         specifier: workspace:*
         version: link:../../modules/identity

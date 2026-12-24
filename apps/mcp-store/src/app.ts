@@ -9,11 +9,14 @@ import {
 import { appendAudit, withTenantTx } from "@wise-biz/db";
 import { isUuidv7, uuidv7 } from "@wise-biz/ids";
 import { createToolRegistry, ToolNotFoundError } from "@wise-biz/mcp-core";
+import { CUSTOMERS_PERMISSIONS } from "@wise-biz/module-customers";
 import { REPORTING_PERMISSIONS } from "@wise-biz/module-reporting";
 import { createCatalog, matrixFromRows } from "@wise-biz/policy";
 
+import { customerLookup } from "./customer-lookup.ts";
 import { storeTools, TOOL_RATE_LIMIT } from "./tools.ts";
 
+import type { CustomerContactLookup } from "./customer-lookup.ts";
 import type { McpPrincipal } from "@wise-biz/mcp-core";
 import type { OAuthGrants } from "@wise-biz/module-identity";
 import type { EntitlementPort } from "@wise-biz/module-kit";
@@ -34,6 +37,7 @@ export interface StoreMcpDeps {
   /** Rate-limit store. Absent or broken = tool calls are refused. */
   redis: HitStore | undefined;
   clock: { now(): number };
+  customerContact: CustomerContactLookup;
   /** Per tenant, user and client. */
   toolLimit?: { limit: number; windowMs: number };
   logger: { error(o: Record<string, unknown>, msg: string): void };
@@ -50,9 +54,9 @@ export function createStoreMcp(deps: StoreMcpDeps): (req: Request) => Promise<Re
     authorization_servers: [deps.issuer],
     bearer_methods_supported: ["header"],
   };
-  const catalog = createCatalog(REPORTING_PERMISSIONS);
+  const catalog = createCatalog([...REPORTING_PERMISSIONS, ...CUSTOMERS_PERMISSIONS]);
   const registry = createToolRegistry({
-    tools: storeTools,
+    tools: [...storeTools, customerLookup(deps.customerContact)],
     limit: deps.toolLimit ?? TOOL_RATE_LIMIT,
     ports: {
       now: () => deps.clock.now(),

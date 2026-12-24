@@ -26,6 +26,7 @@
     "@wise-biz/ids": "workspace:*",
     "@wise-biz/mcp-core": "workspace:*",
     "@wise-biz/module-billing": "workspace:*",
+    "@wise-biz/module-customers": "workspace:*",
     "@wise-biz/module-identity": "workspace:*",
     "@wise-biz/module-kit": "workspace:*",
     "@wise-biz/module-reporting": "workspace:*",
