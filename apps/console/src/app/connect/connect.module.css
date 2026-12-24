@@ -6,6 +6,10 @@
   border: 0;
 }
 
+.choices legend {
+  margin-bottom: var(--wb-space-3);
+}
+
 .choice {
   display: flex;
   align-items: center;
