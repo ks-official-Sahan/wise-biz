@@ -36,6 +36,7 @@ let otherApp: (req: Request) => Promise<Response>;
 let deps: Omit<StoreMcpDeps, "resource">;
 const mailer = createCaptureMailer();
 const logged: unknown[] = [];
+const refreshTokens = new Map<string, string>();
 
 /** Every HTTP call in the test (MCP client, JWKS fetch) is routed in-process by origin. */
 function route(input: string | URL | Request, init?: RequestInit): Promise<Response> {
@@ -143,7 +144,9 @@ async function accessToken(user: User, clientId: string, resource = MCP): Promis
     }),
   });
   expect(res.status).toBe(200);
-  return ((await res.json()) as { access_token: string }).access_token;
+  const tokens = (await res.json()) as { access_token: string; refresh_token: string };
+  refreshTokens.set(clientId, tokens.refresh_token);
+  return tokens.access_token;
 }
 
 async function grantedUser() {
@@ -259,6 +262,26 @@ describe("a granted token", () => {
     expect((await client.listTools()).tools).toEqual([]);
     expect(client.getServerVersion()?.name).toBe("wise-biz-store");
     await client.close();
+  });
+
+  it("keeps its business across a refresh", async () => {
+    const { tenantId, clientId } = await grantedUser();
+    const res = await route(`${ISSUER}/oauth2/token`, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        grant_type: "refresh_token",
+        refresh_token: refreshTokens.get(clientId) ?? "",
+        client_id: clientId,
+        resource: MCP,
+      }),
+    });
+    const { access_token } = (await res.json()) as { access_token: string };
+    const claims = JSON.parse(
+      Buffer.from(access_token.split(".")[1] ?? "", "base64url").toString(),
+    ) as Record<string, unknown>;
+    expect(claims.tenant_id).toBe(tenantId);
+    expect((await mcpPost(access_token)).status).toBe(200);
   });
 
   it("is refused without a tenant_id claim, however well signed", async () => {
