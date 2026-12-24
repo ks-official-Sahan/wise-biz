@@ -2,6 +2,8 @@ import { DomainError } from "@wise-biz/errors";
 import { defineTool } from "@wise-biz/mcp-core";
 import { salesReport, SalesQuerySchema } from "@wise-biz/module-reporting";
 
+import { adjustPrice } from "./tools/adjust-price.ts";
+
 import type { TxHandle } from "@wise-biz/db";
 import type { ToolContext } from "@wise-biz/mcp-core";
 
@@ -35,4 +37,5 @@ export const storeTools = [
         }),
       ),
   }),
+  adjustPrice,
 ];
