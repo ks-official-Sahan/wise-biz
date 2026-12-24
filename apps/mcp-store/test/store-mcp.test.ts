@@ -14,6 +14,7 @@ import { createClient as createRedis } from "redis";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { createStoreMcp } from "../src/app.ts";
+import { capRows, MAX_TOOL_ROWS } from "../src/tools.ts";
 
 import type { StoreMcpDeps } from "../src/app.ts";
 import type { IdentityPort } from "@wise-biz/module-identity";
@@ -172,12 +173,12 @@ const mcpPost = (token?: string, url = MCP): Promise<Response> =>
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
   });
 
-async function connect(token: string): Promise<Client> {
+async function connect(token: string, fetchImpl: typeof route = route): Promise<Client> {
   const client = new Client({ name: "test", version: "0.0.0" });
   await client.connect(
     new StreamableHTTPClientTransport(new URL(MCP), {
-      fetch: route,
-      requestInit: { headers: { authorization: `Bearer ${token}` } },
+      fetch: fetchImpl,
+      requestInit: { headers: { authorization: `Bearer ${token}`, "user-agent": "test-agent" } },
     }),
   );
   return client;
@@ -436,11 +437,11 @@ const sell = (tenantId: string, branchId: string, payable: number) =>
     ),
   );
 
-async function store(role: "owner" | "cashier" | "manager" = "owner") {
+async function store(role: "owner" | "cashier" | "manager" = "owner", atA = 1000) {
   const g = await grantedUser();
   await giveRole(g.tenantId, g.user.userId, role, role === "manager" ? ["reporting:read"] : []);
   await enableMcp(g.tenantId);
-  await sell(g.tenantId, BRANCH_A, 1000);
+  await sell(g.tenantId, BRANCH_A, atA);
   await sell(g.tenantId, BRANCH_B, 250);
   return g;
 }
@@ -460,7 +461,7 @@ const textOf = (r: unknown) => (r as { content: { text: string }[] }).content[0]
 
 describe("sales_summary", () => {
   it("returns the token tenant's numbers, ignores a tenant argument, and audits the call", async () => {
-    const other = await store();
+    const other = await store("owner", 9000);
     const mine = await store();
     const client = await connect(mine.token);
     const listed = (await client.listTools()).tools;
@@ -481,7 +482,8 @@ describe("sales_summary", () => {
       {
         actor_type: "mcp",
         action: "mcp.sales_summary",
-        after: { client: mine.clientId, tool: "sales_summary" },
+        // The test client speaks 2025-era MCP, which carries no name on a stateless call.
+        after: { client: mine.clientId, clientName: "test-agent", tool: "sales_summary" },
       },
     ]);
     expect(rows[0]?.after.argsSha256).toMatch(/^[0-9a-f]{64}$/);
@@ -525,25 +527,46 @@ describe("sales_summary", () => {
     await client.close();
   });
 
+  it("refuses past the rate limit, counted in Redis", async () => {
+    const { token } = await store();
+    await serving({ ...deps, toolLimit: { limit: 1, windowMs: 60_000 } }, token, async (client) => {
+      expect((await summary(client)).isError).toBeUndefined();
+      expect(textOf(await summary(client))).toMatch(/^Too many requests\. Retry in \d+ seconds\.$/);
+    });
+  });
+
   it("is refused when the rate-limit store is missing", async () => {
     const { token } = await store();
-    const down = createStoreMcp({ ...deps, redis: undefined, resource: MCP });
-    vi.stubGlobal("fetch", (input: string | URL | Request, init?: RequestInit) => {
-      const req = new Request(input, init);
-      return new URL(req.url).origin === new URL(MCP).origin ? down(req) : route(input, init);
-    });
-    try {
-      const client = new Client({ name: "test", version: "0.0.0" });
-      await client.connect(
-        new StreamableHTTPClientTransport(new URL(MCP), {
-          fetch: globalThis.fetch,
-          requestInit: { headers: { authorization: `Bearer ${token}` } },
-        }),
-      );
+    await serving({ ...deps, redis: undefined }, token, async (client) => {
       expect(textOf(await summary(client))).toBe("Service temporarily unavailable");
-      await client.close();
-    } finally {
-      vi.stubGlobal("fetch", route);
-    }
+    });
   });
 });
+
+describe("capRows", () => {
+  it("cuts at the cap and says so", () => {
+    const rows = Array.from({ length: MAX_TOOL_ROWS + 1 }, (_, i) => i);
+    expect(capRows({ rows })).toEqual({ rows: rows.slice(0, MAX_TOOL_ROWS), truncated: true });
+    expect(capRows({ rows: [1] })).toEqual({ rows: [1], truncated: false });
+  });
+});
+
+/** A client of a server built with other dependencies, at the same address. */
+async function serving(
+  with_: Omit<StoreMcpDeps, "resource">,
+  token: string,
+  run: (client: Client) => Promise<void>,
+): Promise<void> {
+  const server = createStoreMcp({ ...with_, resource: MCP });
+  vi.stubGlobal("fetch", (input: string | URL | Request, init?: RequestInit) => {
+    const req = new Request(input, init);
+    return new URL(req.url).origin === new URL(MCP).origin ? server(req) : route(input, init);
+  });
+  try {
+    const client = await connect(token, globalThis.fetch);
+    await run(client);
+    await client.close();
+  } finally {
+    vi.stubGlobal("fetch", route);
+  }
+}

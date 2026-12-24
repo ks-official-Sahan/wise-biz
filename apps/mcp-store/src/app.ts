@@ -34,6 +34,8 @@ export interface StoreMcpDeps {
   /** Rate-limit store. Absent or broken = tool calls are refused. */
   redis: HitStore | undefined;
   clock: { now(): number };
+  /** Per tenant, user and client. */
+  toolLimit?: { limit: number; windowMs: number };
   logger: { error(o: Record<string, unknown>, msg: string): void };
 }
 
@@ -51,7 +53,7 @@ export function createStoreMcp(deps: StoreMcpDeps): (req: Request) => Promise<Re
   const catalog = createCatalog(REPORTING_PERMISSIONS);
   const registry = createToolRegistry({
     tools: storeTools,
-    limit: TOOL_RATE_LIMIT,
+    limit: deps.toolLimit ?? TOOL_RATE_LIMIT,
     ports: {
       now: () => deps.clock.now(),
       suspended: (tenantId) => deps.entitlements.suspended(tenantId),
