@@ -1,10 +1,25 @@
 import { createMcpProtectedRequestHandler } from "@better-auth/mcp";
-import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
+import {
+  CLIENT_INFO_META_KEY,
+  createMcpHandler,
+  McpServer,
+  ProtocolError,
+  ProtocolErrorCode,
+} from "@modelcontextprotocol/server";
+import { appendAudit, withTenantTx } from "@wise-biz/db";
 import { isUuidv7, uuidv7 } from "@wise-biz/ids";
+import { createToolRegistry, ToolNotFoundError } from "@wise-biz/mcp-core";
 import { AUTH_BASE_PATH } from "@wise-biz/module-identity";
+import { REPORTING_PERMISSIONS } from "@wise-biz/module-reporting";
+import { createCatalog, matrixFromRows } from "@wise-biz/policy";
 
+import { storeTools, TOOL_RATE_LIMIT } from "./tools.ts";
+
+import type { McpPrincipal } from "@wise-biz/mcp-core";
 import type { OAuthGrants } from "@wise-biz/module-identity";
+import type { EntitlementPort } from "@wise-biz/module-kit";
 import type { TenancyPorts } from "@wise-biz/module-tenancy";
+import type { HitStore } from "@wise-biz/rate-limit";
 
 export interface StoreMcpDeps {
   /** Public URL of this server: the only audience it accepts. */
@@ -13,7 +28,15 @@ export interface StoreMcpDeps {
   issuer: string;
   jwksUrl: string;
   grants: OAuthGrants;
-  memberships: Pick<TenancyPorts, "loadMembership">;
+  memberships: Pick<TenancyPorts, "loadMembership" | "loadPolicyRows">;
+  entitlements: Pick<EntitlementPort, "isEnabled" | "suspended">;
+  /** The app-role pool: tool reads and their audit row run in one tenant-scoped transaction. */
+  pool: Parameters<typeof withTenantTx>[0];
+  /** Rate-limit store. Absent or broken = tool calls are refused. */
+  redis: HitStore | undefined;
+  clock: { now(): number };
+  /** Per tenant, user and client. */
+  toolLimit?: { limit: number; windowMs: number };
   logger: { error(o: Record<string, unknown>, msg: string): void };
 }
 
@@ -34,10 +57,60 @@ export function createStoreMcp(deps: StoreMcpDeps): (req: Request) => Promise<Re
     authorization_servers: [deps.issuer],
     bearer_methods_supported: ["header"],
   };
-  const mcp = createMcpHandler(
-    () =>
-      new McpServer({ name: "wise-biz-store", version: "0.0.0" }, { capabilities: { tools: {} } }),
-  );
+  const catalog = createCatalog(REPORTING_PERMISSIONS);
+  const registry = createToolRegistry({
+    tools: storeTools,
+    limit: deps.toolLimit ?? TOOL_RATE_LIMIT,
+    ports: {
+      now: () => deps.clock.now(),
+      suspended: (tenantId) => deps.entitlements.suspended(tenantId),
+      entitled: (tenantId) => deps.entitlements.isEnabled(tenantId, "mcp.store"),
+      // shortcut: one policy read per request; reuse the API's versioned policy cache if this shows up in latency.
+      matrix: async (p) =>
+        matrixFromRows(catalog, await deps.memberships.loadPolicyRows(p.tenantId, p.requestId)),
+      redis: deps.redis,
+      transaction: (p, fn) =>
+        withTenantTx(deps.pool, { tenantId: p.tenantId, requestId: p.requestId }, fn),
+      audit: (tx, entry) => appendAudit(tx, [entry]),
+      onError: (err, p, tool) => {
+        deps.logger.error(
+          {
+            tenant_id: p.tenantId,
+            requestId: p.requestId,
+            tool,
+            errorClass: err instanceof Error ? err.name : "unknown",
+          },
+          "mcp tool failed",
+        );
+      },
+    },
+  });
+
+  // Own tool handlers: McpServer's registry would validate arguments before the guard order could run.
+  const mcp = createMcpHandler(({ authInfo, requestInfo }) => {
+    const principal = authInfo?.extra?.principal as McpPrincipal;
+    const mcpServer = new McpServer(
+      { name: "wise-biz-store", version: "0.0.0" },
+      { capabilities: { tools: {} } },
+    );
+    const { server } = mcpServer;
+    server.setRequestHandler("tools/list", async () => ({
+      tools: await registry.list(principal),
+    }));
+    server.setRequestHandler("tools/call", async ({ params }, ctx) => {
+      try {
+        const envelope = ctx.mcpReq.envelope as Record<string, unknown> | undefined;
+        const info = envelope?.[CLIENT_INFO_META_KEY] as { name?: string } | undefined;
+        // 2025-era clients send their name only on initialize; stateless, so fall back to the user agent.
+        const clientName = info?.name ?? requestInfo?.headers.get("user-agent") ?? undefined;
+        return await registry.call({ ...principal, clientName }, params.name, params.arguments);
+      } catch (err) {
+        if (!(err instanceof ToolNotFoundError)) throw err;
+        throw new ProtocolError(ProtocolErrorCode.InvalidParams, err.message);
+      }
+    });
+    return mcpServer;
+  });
 
   const unauthorized = () =>
     new Response(null, {
@@ -55,14 +128,17 @@ export function createStoreMcp(deps: StoreMcpDeps): (req: Request) => Promise<Re
         return unauthorized();
       }
       const requestId = uuidv7();
-      let allowed: boolean;
+      let principal: McpPrincipal | undefined;
       try {
         // A valid signature is not enough: consent and membership are read on every call, so revoking is immediate.
         const [consented, membership] = await Promise.all([
           deps.grants.isActive(userId, clientId, tenantId),
           deps.memberships.loadMembership(userId, tenantId, requestId),
         ]);
-        allowed = consented && membership !== null;
+        if (consented && membership !== null) {
+          const { roles, branchScope } = membership;
+          principal = { tenantId, userId, clientId, requestId, roles, branchScope };
+        }
       } catch (err) {
         deps.logger.error(
           {
@@ -74,14 +150,14 @@ export function createStoreMcp(deps: StoreMcpDeps): (req: Request) => Promise<Re
         );
         return new Response(null, { status: 503 });
       }
-      if (!allowed) return unauthorized();
+      if (principal === undefined) return unauthorized();
       return mcp.fetch(req, {
         authInfo: {
           token: req.headers.get("authorization")?.split(" ")[1] ?? "",
           clientId,
           scopes: typeof claims.scope === "string" ? claims.scope.split(" ") : [],
           ...(typeof exp === "number" && { expiresAt: exp }),
-          extra: { userId, tenantId, requestId },
+          extra: { principal },
         },
       });
     },

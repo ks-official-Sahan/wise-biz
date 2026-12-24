@@ -1,7 +1,6 @@
 import { isValidConditions, matrixFromRows } from "@wise-biz/policy";
+import { withTimeout } from "@wise-biz/rate-limit";
 import { z } from "zod";
-
-import { withTimeout } from "./timeout.ts";
 
 import type { KernelRedis, PolicyRowsLoader } from "./types.ts";
 import type { PermissionCatalog, PolicyMatrix, PolicyRow } from "@wise-biz/policy";

@@ -93,13 +93,19 @@ services:
       STORE_MCP_URL: ${STORE_MCP_URL:-}
       STORE_MCP_PORT: "3003"
       AUTH_INTERNAL_URL: http://api:3001
+      # The same value the api service gets from .env.prod. Tool calls are refused without it.
+      REDIS_URL: ${REDIS_URL:-}
     healthcheck:
       test:
         - CMD
         - node
         - -e
         - "fetch('http://127.0.0.1:3003/.well-known/oauth-protected-resource/mcp').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
-    depends_on: { migrate: { condition: service_completed_successfully } }
+    depends_on:
+      {
+        migrate: { condition: service_completed_successfully },
+        redis: { condition: service_healthy },
+      }
     deploy: { resources: { limits: { cpus: "0.5", memory: 384m } } }
 
   console:

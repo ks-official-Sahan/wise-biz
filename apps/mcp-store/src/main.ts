@@ -6,9 +6,13 @@ import {
   defineEnv,
   identityDbEnv,
   observabilityEnv,
+  redisEnv,
 } from "@wise-biz/env";
+import { createEntitlementStore } from "@wise-biz/module-billing";
 import { createOAuthGrants } from "@wise-biz/module-identity";
 import { createTenancyPorts } from "@wise-biz/module-tenancy";
+import { nodeRedisHit } from "@wise-biz/rate-limit";
+import { createClient } from "redis";
 import { z } from "zod";
 
 import { authEndpoints, createStoreMcp } from "./app.ts";
@@ -18,6 +22,7 @@ import { createLogger } from "./logger.ts";
 const ENV = {
   ...databaseEnv,
   ...identityDbEnv,
+  ...redisEnv,
   ...observabilityEnv,
   AUTH_URL: z.url(),
   STORE_MCP_URL: z.url(),
@@ -37,6 +42,13 @@ const identityPool = createPool(env.DATABASE_IDENTITY_URL, {
   max: Math.min(env.DATABASE_POOL_MAX, 10),
   applicationName: "wb-mcp-identity",
 });
+// No offline queue: a call during an outage is refused at once instead of queued.
+const redis = createClient({ url: env.REDIS_URL, disableOfflineQueue: true });
+redis.on("error", (err: unknown) => {
+  logger.warn({ errorClass: err instanceof Error ? err.name : "unknown" }, "redis error");
+});
+void redis.connect().catch(() => undefined);
+const clock = { now: () => Date.now() };
 
 const server = serve(
   {
@@ -45,6 +57,10 @@ const server = serve(
       ...authEndpoints(env.AUTH_URL, env.AUTH_INTERNAL_URL),
       grants: createOAuthGrants(identityPool),
       memberships: createTenancyPorts(pool),
+      entitlements: createEntitlementStore({ pool, clock }),
+      pool,
+      redis: { hit: nodeRedisHit(redis) },
+      clock,
       logger,
     }),
     port: env.STORE_MCP_PORT,
@@ -55,6 +71,7 @@ const server = serve(
 );
 
 const stop = () => {
+  redis.destroy();
   server.close(() => void Promise.all([pool.end(), identityPool.end()]));
 };
 process.once("SIGTERM", stop);

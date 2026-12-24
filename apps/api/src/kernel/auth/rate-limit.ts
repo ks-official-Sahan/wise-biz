@@ -2,16 +2,16 @@ import { createHash } from "node:crypto";
 import { isIP } from "node:net";
 
 import { DomainError, toProblem } from "@wise-biz/errors";
+import { RATE_LIMIT_TIMEOUT_MS, takeHits } from "@wise-biz/rate-limit";
 
 import { problemResponse } from "../../problem.ts";
-
-import { withTimeout } from "./timeout.ts";
 
 import type { KernelRedis } from "./types.ts";
 import type { AppEnv } from "@wise-biz/module-kit";
 import type { Context, MiddlewareHandler } from "hono";
 
-export const RATE_LIMIT_TIMEOUT_MS = 200;
+export { RATE_LIMIT_TIMEOUT_MS };
+
 const MINUTE = 60_000;
 const UNSAFE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
@@ -55,12 +55,12 @@ export function rateLimit(
     }
     if (buckets.length === 0) return next();
 
-    let results: { count: number; ttlMs: number }[];
+    let retryAfterMs: number;
     try {
-      const redis = opts.redis;
-      if (redis === undefined) throw new Error("redis not configured");
-      results = await Promise.all(
-        buckets.map((b) => withTimeout(redis.hit(b.key, b.rule.windowMs), timeoutMs, "rate limit")),
+      retryAfterMs = await takeHits(
+        opts.redis,
+        buckets.map((b) => ({ key: b.key, limit: b.rule.limit, windowMs: b.rule.windowMs })),
+        timeoutMs,
       );
     } catch (err) {
       c.get("logger").warn({ err }, "rate limiter unavailable; failing closed");
@@ -72,11 +72,6 @@ export function rateLimit(
         ),
       );
     }
-    let retryAfterMs = 0;
-    results.forEach((r, i) => {
-      const limit = buckets[i]?.rule.limit ?? 0;
-      if (r.count > limit) retryAfterMs = Math.max(retryAfterMs, r.ttlMs);
-    });
     if (retryAfterMs > 0) {
       c.header("Retry-After", String(Math.max(1, Math.ceil(retryAfterMs / 1000))));
       return problemResponse(
