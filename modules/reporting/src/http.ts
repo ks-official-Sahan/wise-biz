@@ -1,6 +1,5 @@
 import { createRoute } from "@hono/zod-openapi";
 import { withReadTx } from "@wise-biz/db";
-import { DomainError } from "@wise-biz/errors";
 import { authorize, requireTenant, runCommand } from "@wise-biz/module-kit";
 import { z } from "zod";
 
@@ -16,6 +15,7 @@ import {
   taxRates,
   toCsv,
 } from "./queries.ts";
+import { reportRange } from "./sales-report.ts";
 import {
   HoursReportSchema,
   OperatorsReportSchema,
@@ -152,15 +152,9 @@ function scoped(
   c: Parameters<typeof requireTenant>[0],
   q: { from: string; to: string; branchId?: string | undefined },
 ): Range {
-  const auth = c.get("auth");
-  const { branchId, ...range } = q;
-  if (auth.kind !== "user" || auth.branchScope === "all") {
-    return branchId === undefined ? range : { ...range, branchIds: [branchId] };
-  }
-  const wanted = branchId === undefined ? [...auth.branchScope] : [branchId];
-  if (wanted.length === 0) throw new DomainError("NOT_FOUND", "Not found");
-  for (const b of wanted) authorize(c, "reporting:read", { branchId: b });
-  return { ...range, branchIds: wanted };
+  return reportRange(q, c.get("auth"), (branchId) => {
+    authorize(c, "reporting:read", { branchId });
+  });
 }
 
 export function mountRoutes(app: OpenAPIHono<AppEnv>, deps: ModuleDeps, store: ObjectStore): void {

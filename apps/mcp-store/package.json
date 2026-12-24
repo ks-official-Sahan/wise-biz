@@ -22,10 +22,18 @@
     "@modelcontextprotocol/server": "2.6.0",
     "@wise-biz/db": "workspace:*",
     "@wise-biz/env": "workspace:*",
+    "@wise-biz/errors": "workspace:*",
     "@wise-biz/ids": "workspace:*",
+    "@wise-biz/mcp-core": "workspace:*",
+    "@wise-biz/module-billing": "workspace:*",
     "@wise-biz/module-identity": "workspace:*",
+    "@wise-biz/module-kit": "workspace:*",
+    "@wise-biz/module-reporting": "workspace:*",
     "@wise-biz/module-tenancy": "workspace:*",
+    "@wise-biz/policy": "workspace:*",
+    "@wise-biz/rate-limit": "workspace:*",
     "pino": "10.4.0",
+    "redis": "6.3.0",
     "zod": "4.6.7"
   },
   "devDependencies": {
@@ -38,6 +46,7 @@
     "eslint": "10.13.0",
     "pg": "8.23.1",
     "typescript": "6.0.3",
-    "vitest": "5.0.5"
+    "vitest": "5.0.5",
+    "@testcontainers/redis": "12.2.1"
   }
 }

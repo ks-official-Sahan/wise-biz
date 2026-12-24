@@ -61,6 +61,7 @@
     "@wise-biz/observability": "workspace:*",
     "@wise-biz/payments-adapters": "workspace:*",
     "@wise-biz/policy": "workspace:*",
+    "@wise-biz/rate-limit": "workspace:*",
     "@wise-biz/storage": "workspace:*",
     "hono": "4.13.13",
     "pg": "8.23.1",
