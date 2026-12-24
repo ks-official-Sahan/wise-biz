@@ -3,6 +3,9 @@ import { defineTool } from "@wise-biz/mcp-core";
 import { salesReport, SalesQuerySchema } from "@wise-biz/module-reporting";
 
 import { adjustPrice } from "./tools/adjust-price.ts";
+import { changeStaffRole } from "./tools/change-staff-role.ts";
+import { publishTheme } from "./tools/publish-theme.ts";
+import { suspendDevice } from "./tools/suspend-device.ts";
 
 import type { TxHandle } from "@wise-biz/db";
 import type { ToolContext } from "@wise-biz/mcp-core";
@@ -38,4 +41,7 @@ export const storeTools = [
       ),
   }),
   adjustPrice,
+  changeStaffRole,
+  suspendDevice,
+  publishTheme,
 ];

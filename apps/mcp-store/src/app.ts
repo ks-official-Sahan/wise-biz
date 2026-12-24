@@ -9,8 +9,11 @@ import {
 import { appendAudit, withTenantTx } from "@wise-biz/db";
 import { isUuidv7, uuidv7 } from "@wise-biz/ids";
 import { createToolRegistry, ToolNotFoundError } from "@wise-biz/mcp-core";
+import { DEVICE_PERMISSIONS } from "@wise-biz/module-devices";
 import { PRICING_PERMISSIONS } from "@wise-biz/module-pricing";
 import { REPORTING_PERMISSIONS } from "@wise-biz/module-reporting";
+import { TENANCY_PERMISSIONS } from "@wise-biz/module-tenancy";
+import { THEMING_PERMISSIONS } from "@wise-biz/module-theming";
 import { createCatalog, matrixFromRows } from "@wise-biz/policy";
 
 import { storeTools, TOOL_RATE_LIMIT } from "./tools.ts";
@@ -51,7 +54,13 @@ export function createStoreMcp(deps: StoreMcpDeps): (req: Request) => Promise<Re
     authorization_servers: [deps.issuer],
     bearer_methods_supported: ["header"],
   };
-  const catalog = createCatalog([...REPORTING_PERMISSIONS, ...PRICING_PERMISSIONS]);
+  const catalog = createCatalog([
+    ...REPORTING_PERMISSIONS,
+    ...PRICING_PERMISSIONS,
+    ...TENANCY_PERMISSIONS,
+    ...DEVICE_PERMISSIONS,
+    ...THEMING_PERMISSIONS,
+  ]);
   const registry = createToolRegistry({
     tools: storeTools,
     limit: deps.toolLimit ?? TOOL_RATE_LIMIT,

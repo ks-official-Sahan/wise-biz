@@ -23,6 +23,8 @@ export {
   TenantMemberInvitedV1,
 } from "./events.ts";
 export { TENANCY_PERMISSIONS } from "./permissions.ts";
+export { updateMemberRolesCommand } from "./application/members.ts";
+export { MemberRolesUpdateSchema } from "./schemas.ts";
 export {
   createInviteEmailConsumer,
   INVITE_EMAIL_CONSUMER,
