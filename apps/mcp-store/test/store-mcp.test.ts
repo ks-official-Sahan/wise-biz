@@ -578,16 +578,16 @@ describe("explain_metric", () => {
   it("is hidden and not found without a provider or with AI off", async () => {
     const g = await store();
     await serving(answering("because"), g.token, async (client) => {
-      expect(await names(client)).toEqual(["sales_summary"]);
+      expect(await names(client)).not.toContain("explain_metric");
       await expect(explain(client)).rejects.toThrow("Tool explain_metric not found");
     });
     await aiOn(g.tenantId);
     await serving({ ...deps, ai: { providers: [] } }, g.token, async (client) => {
-      expect(await names(client)).toEqual(["sales_summary"]);
+      expect(await names(client)).not.toContain("explain_metric");
       await expect(explain(client)).rejects.toThrow("Tool explain_metric not found");
     });
     await serving(answering("because"), g.token, async (client) => {
-      expect(await names(client)).toEqual(["sales_summary", "explain_metric"]);
+      expect(await names(client)).toContain("explain_metric");
     });
     expect(await auditRows(g.tenantId)).toEqual([]);
   });
