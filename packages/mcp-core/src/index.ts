@@ -23,6 +23,8 @@ export interface McpPrincipal {
 
 export interface ToolContext<Tx> {
   principal: McpPrincipal;
+  /** Epoch ms from the guard's clock: tools needing "today" read this, not Date.now(). */
+  now: number;
   tx: Tx;
   can: (permission: Permission, resource: { branchId?: string }) => boolean;
 }
@@ -189,6 +191,7 @@ export function createToolRegistry<Tx>(opts: {
     const data = await ports.transaction(p, async (tx) => {
       const out = await tool.run(parsed.data, {
         principal: p,
+        now: ports.now(),
         tx,
         can: (permission, resource) => allows(matrix, p, ports.now(), permission, resource),
       });

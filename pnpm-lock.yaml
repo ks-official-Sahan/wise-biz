@@ -571,12 +571,18 @@ importers:
       '@wise-biz/module-identity':
         specifier: workspace:*
         version: link:../../modules/identity
+      '@wise-biz/module-inventory':
+        specifier: workspace:*
+        version: link:../../modules/inventory
       '@wise-biz/module-kit':
         specifier: workspace:*
         version: link:../../packages/module-kit
       '@wise-biz/module-reporting':
         specifier: workspace:*
         version: link:../../modules/reporting
+      '@wise-biz/module-sales':
+        specifier: workspace:*
+        version: link:../../modules/sales
       '@wise-biz/module-tenancy':
         specifier: workspace:*
         version: link:../../modules/tenancy
