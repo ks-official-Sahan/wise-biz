@@ -337,6 +337,13 @@ export const COMMANDS: readonly Command[] = [
     icon: "shield",
   },
   {
+    id: "act:mcp",
+    label: "Connect an AI assistant",
+    keywords: ["mcp", "claude", "cursor", "vs code", "revoke"],
+    href: "/settings/mcp",
+    icon: "shield",
+  },
+  {
     id: "act:export",
     label: "Export the audit log",
     keywords: ["csv", "download"],

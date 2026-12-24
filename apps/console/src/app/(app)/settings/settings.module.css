@@ -37,3 +37,9 @@
     border-top: 1px solid var(--wb-color-border);
   }
 }
+
+.link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 48px;
+}

@@ -1,0 +1,41 @@
+.help {
+  margin: 0;
+  max-width: 68ch;
+}
+
+.guides {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+  gap: var(--wb-space-4);
+}
+
+.guides > * {
+  min-width: 0;
+}
+
+.steps {
+  margin: 0;
+  padding-inline-start: var(--wb-space-5);
+}
+
+.code {
+  margin: 0;
+  padding: var(--wb-space-3);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--wb-color-border);
+  border-radius: var(--wb-radius-control);
+}
+
+.grants {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: var(--wb-space-2);
+}
+
+.grant {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

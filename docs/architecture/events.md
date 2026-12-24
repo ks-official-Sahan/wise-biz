@@ -55,6 +55,7 @@ Schemas: zod in `@wise-biz/contracts/events`, exported as JSON Schema + AsyncAPI
 | `tenancy.tenant` | `tenantId` | 6 | entitlements cache, notifications |
 | `devices.device` | `tenantId` | 12 | notifications, security monitoring |
 | `audit.export` | `tenantId` | 6 | SIEM export |
+| `identity` | `tenantId` | 6 | security monitoring |
 | `*.dlq` | same | 6 | ops console |
 
 Key choice keeps per-branch or per-entity ordering. Increase partitions before hot tenants appear; never key by a single global value. Partition counts only ever rise: provisioning refuses to lower one, with or without a flag, because Kafka cannot shrink a topic. Pick the starting count with that in mind.
