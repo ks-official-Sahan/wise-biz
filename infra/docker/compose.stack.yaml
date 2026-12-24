@@ -236,7 +236,7 @@ services:
       redis: { condition: service_healthy }
     deploy: { resources: { limits: { cpus: "0.5", memory: 256m } } }
 
-  # Store MCP (ADR 0049), off unless `--profile mcp`; run with STORE_MCP_URL=http://localhost:3003/mcp.
+  # Store MCP (ADR 0049), off unless `--profile mcp`; run with STORE_MCP_URL=http://localhost:8080/mcp (through nginx).
   mcp-store:
     <<: *app
     profiles: [mcp]
@@ -249,7 +249,9 @@ services:
       DATABASE_URL: postgres://wb_app:${WB_APP_PASSWORD:?run pnpm stack:env first}@postgres:5432/wise_biz
       DATABASE_IDENTITY_URL: postgres://wb_identity:${WB_IDENTITY_PASSWORD:?run pnpm stack:env first}@postgres:5432/wise_biz
       AUTH_URL: ${STACK_PUBLIC_ORIGIN:?run pnpm stack:env first}
-      STORE_MCP_URL: ${STORE_MCP_URL:-http://localhost:3003/mcp}
+      STORE_MCP_URL: ${STORE_MCP_URL:-http://localhost:8080/mcp}
+      # STACK_PUBLIC_ORIGIN is the browser's address; inside the network the keys come from the API itself.
+      AUTH_INTERNAL_URL: http://api:3001
       STORE_MCP_PORT: "3003"
     healthcheck:
       test:
@@ -257,7 +259,6 @@ services:
         - node
         - -e
         - "fetch('http://127.0.0.1:3003/.well-known/oauth-protected-resource/mcp').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
-    ports: ["127.0.0.1:3003:3003"]
     networks: [data, edge]
     depends_on:
       migrate: { condition: service_completed_successfully }

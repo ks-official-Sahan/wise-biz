@@ -287,6 +287,19 @@ describe("assertProductionEnv", () => {
     }
   });
 
+  it("asks only for the keys a service declares: one without an auth secret boots, its other checks stay", () => {
+    const bare = { ...ok, AUTH_SECRET: undefined };
+    expect(() => {
+      assertProductionEnv(bare, []);
+    }).not.toThrow();
+    expect(() => {
+      assertProductionEnv(bare);
+    }).toThrow(/AUTH_SECRET: required/);
+    expect(() => {
+      assertProductionEnv({ ...bare, WEBHOOK_SECRET: "short" }, []);
+    }).toThrow(/WEBHOOK_SECRET/);
+  });
+
   it("rejects the capture email provider; an unset one means auto and is allowed", () => {
     expect(() => {
       assertProductionEnv({ ...ok, EMAIL_PROVIDER: "capture" });

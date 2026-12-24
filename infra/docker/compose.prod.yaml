@@ -92,6 +92,7 @@ services:
       AUTH_URL: ${AUTH_URL:-}
       STORE_MCP_URL: ${STORE_MCP_URL:-}
       STORE_MCP_PORT: "3003"
+      AUTH_INTERNAL_URL: http://api:3001
     healthcheck:
       test:
         - CMD

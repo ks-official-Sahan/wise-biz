@@ -14,8 +14,8 @@ test.skip(
 );
 
 const MAILPIT = process.env.MAILPIT_URL ?? "http://127.0.0.1:8025";
-// The same value the API and apps/mcp-store run with.
-const MCP_URL = process.env.STORE_MCP_URL ?? "http://localhost:3003/mcp";
+// The same value the API and apps/mcp-store run with: the public URL, proxied by the console.
+const MCP_URL = process.env.STORE_MCP_URL ?? "http://localhost:3000/mcp";
 // Nothing listens here: the browser's navigation to it is caught by page.route.
 const CALLBACK = "http://127.0.0.1:8976/callback";
 const SHOTS = process.env.E2E_SHOTS_DIR;
@@ -107,9 +107,19 @@ function mcpClient() {
     saveCodeVerifier: (verifier) => void (state.verifier = verifier),
     codeVerifier: () => state.verifier,
   };
+  // Every request of the SDK, so the test can tell which discovery document it really used.
+  const seen: string[] = [];
+  const recording: typeof fetch = async (input, init) => {
+    const res = await fetch(input, init);
+    seen.push(`${String(res.status)} ${new Request(input, init).url}`);
+    return res;
+  };
   const transport = () =>
-    new StreamableHTTPClientTransport(new URL(MCP_URL), { authProvider: provider });
-  return { state, transport };
+    new StreamableHTTPClientTransport(new URL(MCP_URL), {
+      authProvider: provider,
+      fetch: recording,
+    });
+  return { state, transport, seen };
 }
 
 /** Connects without a token: the SDK discovers, registers and asks for a browser. */
@@ -198,4 +208,9 @@ test("an owner connects an AI client to one business, and deny connects nothing"
   await client.connect(mcp.transport());
   expect((await client.listTools()).tools).toEqual([]);
   await client.close();
+
+  // The root documents, not the OpenID fallback under /v1/auth.
+  expect(mcp.seen).toContain(`200 ${origin}/.well-known/oauth-authorization-server/v1/auth`);
+  expect(mcp.seen).toContain(`200 ${origin}/.well-known/oauth-protected-resource/mcp`);
+  expect(mcp.seen.filter((line) => line.includes("openid-configuration"))).toEqual([]);
 });

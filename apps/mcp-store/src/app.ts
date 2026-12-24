@@ -1,6 +1,7 @@
 import { createMcpProtectedRequestHandler } from "@better-auth/mcp";
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { isUuidv7, uuidv7 } from "@wise-biz/ids";
+import { AUTH_BASE_PATH } from "@wise-biz/module-identity";
 
 import type { OAuthGrants } from "@wise-biz/module-identity";
 import type { TenancyPorts } from "@wise-biz/module-tenancy";
@@ -17,6 +18,12 @@ export interface StoreMcpDeps {
 }
 
 const METADATA_PATH = "/.well-known/oauth-protected-resource";
+
+/** The issuer is the public URL tokens name. Only the key download may use an address inside the network. */
+export function authEndpoints(publicUrl: string, internalUrl = publicUrl) {
+  const base = (url: string) => `${url.replace(/\/+$/, "")}${AUTH_BASE_PATH}`;
+  return { issuer: base(publicUrl), jwksUrl: `${base(internalUrl)}/jwks` };
+}
 
 /** The Store MCP server: an OAuth resource server in front of stateless Streamable HTTP. */
 export function createStoreMcp(deps: StoreMcpDeps): (req: Request) => Promise<Response> {
