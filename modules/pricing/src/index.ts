@@ -23,18 +23,26 @@ export type { CouponUsesConsumer } from "./coupon-uses.ts";
 export { createPricingFactsConsumer, PRICING_FACTS_CONSUMER } from "./projection.ts";
 export type { PricingFactsConsumer } from "./projection.ts";
 export { quote } from "./application/quote.ts";
-export { knownFxRates } from "./application/setup.ts";
+export {
+  getPriceList,
+  knownFxRates,
+  pricesByVariant,
+  setPricesCommand,
+} from "./application/setup.ts";
+export { SetPricesSchema } from "./schemas.ts";
 export { FX_PAIRS_SQL, FX_SYSTEM_ACTOR, runFxRefresh } from "./jobs.ts";
 export { createEcbProvider, ECB_DAILY_URL } from "./ecb.ts";
 export type { FxJobDeps, FxPair, FxRateProvider } from "./jobs.ts";
 export type { BatchPrices, Quote } from "./application/quote.ts";
+
+export const PRICING_PERMISSIONS = definePermissions("pricing", ["read", "write"]);
 
 /** Price lists, tax regions, fees, promotions, coupons, FX rates and the server-side quote (same engine as devices). */
 export function createPricingModule(opts: { batchPrices?: BatchPrices } = {}): WbModule {
   return defineModule({
     name: "pricing",
     migrationsDir: join(import.meta.dirname, "..", "migrations"),
-    permissions: definePermissions("pricing", ["read", "write"]),
+    permissions: PRICING_PERMISSIONS,
     events: [...PRICING_EVENTS],
     routes: (app, deps) => {
       mountRoutes(app, deps, opts.batchPrices);

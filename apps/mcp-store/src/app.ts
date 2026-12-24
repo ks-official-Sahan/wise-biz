@@ -10,12 +10,13 @@ import { appendAudit, withTenantTx } from "@wise-biz/db";
 import { isUuidv7, uuidv7 } from "@wise-biz/ids";
 import { createToolRegistry, ToolNotFoundError } from "@wise-biz/mcp-core";
 import { AUTH_BASE_PATH } from "@wise-biz/module-identity";
+import { PRICING_PERMISSIONS } from "@wise-biz/module-pricing";
 import { REPORTING_PERMISSIONS } from "@wise-biz/module-reporting";
 import { createCatalog, matrixFromRows } from "@wise-biz/policy";
 
 import { storeTools, TOOL_RATE_LIMIT } from "./tools.ts";
 
-import type { McpPrincipal } from "@wise-biz/mcp-core";
+import type { ConfirmationStore, McpPrincipal } from "@wise-biz/mcp-core";
 import type { OAuthGrants } from "@wise-biz/module-identity";
 import type { EntitlementPort } from "@wise-biz/module-kit";
 import type { TenancyPorts } from "@wise-biz/module-tenancy";
@@ -32,8 +33,8 @@ export interface StoreMcpDeps {
   entitlements: Pick<EntitlementPort, "isEnabled" | "suspended">;
   /** The app-role pool: tool reads and their audit row run in one tenant-scoped transaction. */
   pool: Parameters<typeof withTenantTx>[0];
-  /** Rate-limit store. Absent or broken = tool calls are refused. */
-  redis: HitStore | undefined;
+  /** Rate-limit and confirmation-token store. Absent or broken = tool calls are refused. */
+  redis: (HitStore & ConfirmationStore) | undefined;
   clock: { now(): number };
   /** Per tenant, user and client. */
   toolLimit?: { limit: number; windowMs: number };
@@ -57,7 +58,7 @@ export function createStoreMcp(deps: StoreMcpDeps): (req: Request) => Promise<Re
     authorization_servers: [deps.issuer],
     bearer_methods_supported: ["header"],
   };
-  const catalog = createCatalog(REPORTING_PERMISSIONS);
+  const catalog = createCatalog([...REPORTING_PERMISSIONS, ...PRICING_PERMISSIONS]);
   const registry = createToolRegistry({
     tools: storeTools,
     limit: deps.toolLimit ?? TOOL_RATE_LIMIT,
@@ -69,6 +70,7 @@ export function createStoreMcp(deps: StoreMcpDeps): (req: Request) => Promise<Re
       matrix: async (p) =>
         matrixFromRows(catalog, await deps.memberships.loadPolicyRows(p.tenantId, p.requestId)),
       redis: deps.redis,
+      confirmations: deps.redis,
       transaction: (p, fn) =>
         withTenantTx(deps.pool, { tenantId: p.tenantId, requestId: p.requestId }, fn),
       audit: (tx, entry) => appendAudit(tx, [entry]),
