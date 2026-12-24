@@ -571,12 +571,18 @@ importers:
       '@wise-biz/module-billing':
         specifier: workspace:*
         version: link:../../modules/billing
+      '@wise-biz/module-catalog':
+        specifier: workspace:*
+        version: link:../../modules/catalog
       '@wise-biz/module-identity':
         specifier: workspace:*
         version: link:../../modules/identity
       '@wise-biz/module-kit':
         specifier: workspace:*
         version: link:../../packages/module-kit
+      '@wise-biz/module-pricing':
+        specifier: workspace:*
+        version: link:../../modules/pricing
       '@wise-biz/module-reporting':
         specifier: workspace:*
         version: link:../../modules/reporting

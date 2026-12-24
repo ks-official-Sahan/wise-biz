@@ -17,7 +17,8 @@ import { createClient } from "redis";
 import { z } from "zod";
 
 import { createStoreMcp } from "./app.ts";
-import { aiProviders } from "./explain-metric.ts";
+import { nodeRedisConfirmations } from "./redis.ts";
+import { aiProviders } from "./tools/explain-metric.ts";
 
 // No auth secret here: tokens are verified with the authorization server's public JWKS.
 const ENV = {
@@ -60,7 +61,7 @@ const server = serve(
       memberships: createTenancyPorts(pool),
       entitlements: createEntitlementStore({ pool, clock }),
       pool,
-      redis: { hit: nodeRedisHit(redis) },
+      redis: { hit: nodeRedisHit(redis), ...nodeRedisConfirmations(redis) },
       clock,
       ai: { providers: aiProviders() },
       logger,
