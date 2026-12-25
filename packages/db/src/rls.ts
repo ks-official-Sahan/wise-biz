@@ -77,17 +77,26 @@ export async function findTablesWithoutRls(
 }
 
 /**
- * Platform-mode policies (they test `app.platform`) must apply to wb_platform only (ADR 0051).
- * Returns "schema.table: policy" for the others.
+ * Platform-mode policies (they read `app.platform`, directly or through a function) must apply to wb_platform only
+ * (ADR 0051). Returns "schema.table: policy" for the others. Setting names are case-insensitive, so the match is too.
+ * It follows one call level (the policy's own dependencies): a lint, not a proof.
  */
 export async function findPlatformPolicyRoleLeaks(
   client: Pick<pg.ClientBase, "query">,
 ): Promise<string[]> {
   const res = await client.query<{ name: string }>(
-    `select schemaname || '.' || tablename || ': ' || policyname as name from pg_policies
-      where coalesce(qual, '') || coalesce(with_check, '') like '%app.platform%'
-        and roles <> array['wb_platform']::name[]
-      order by schemaname, tablename, policyname`,
+    `select n.nspname || '.' || c.relname || ': ' || pol.polname as name
+       from pg_policy pol
+       join pg_class c on c.oid = pol.polrelid
+       join pg_namespace n on n.oid = c.relnamespace
+      where pol.polroles <> array[(select oid from pg_roles where rolname = 'wb_platform')]
+        and (coalesce(pg_get_expr(pol.polqual, pol.polrelid), '')
+               || coalesce(pg_get_expr(pol.polwithcheck, pol.polrelid), '') ~* 'app\\.platform'
+          or exists (
+            select 1 from pg_depend d join pg_proc f on f.oid = d.refobjid
+             where d.classid = 'pg_policy'::regclass and d.objid = pol.oid and d.refclassid = 'pg_proc'::regclass
+               and case when f.prokind <> 'a' then pg_get_functiondef(f.oid) end ~* 'app\\.platform'))
+      order by n.nspname, c.relname, pol.polname`,
   );
   return res.rows.map((r) => r.name);
 }

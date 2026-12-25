@@ -606,7 +606,19 @@ describe("platform database role", () => {
 
   it("wb_app with the platform flag reads no platform-only rows and writes nothing", async () => {
     await tenant({ plan: STARTER, status: "active" });
+    // Prices are not seeded by a migration: without a row, "reads nothing" would prove nothing.
+    const payg = "select id from billing.plans where code = 'payg' and tenant_id is null";
+    await admin.query(
+      `insert into billing.plan_prices (plan_id, currency, amount_minor)
+       select id, 'LKR', 1 from (${payg}) p on conflict do nothing`,
+    );
+    await admin.query(
+      `insert into billing.plan_unit_prices (plan_id, currency, key, amount_minor)
+       select id, 'LKR', 'role.test', 1 from (${payg}) p on conflict do nothing`,
+    );
     for (const table of ["plan_features", "plan_prices", "plan_unit_prices", "subscriptions"]) {
+      const seeded = await admin.query(`select 1 from billing.${table} limit 1`);
+      expect(seeded.rowCount, `${table} has rows`).toBe(1);
       const r = await flagged(app, (c) => c.query(`select 1 from billing.${table}`));
       expect(r.rowCount, table).toBe(0);
     }

@@ -87,8 +87,16 @@ Workflows pin every third-party action to a commit SHA (Renovate `helpers:pinGit
 
 Order, per database:
 
-1. **Before the migrations**, create the role and save its URL as `DATABASE_PLATFORM_URL` (pooled host). The migrations grant to the role and fail without it. Neon: run `provision-neon` again (`docs/runbooks/neon.md`). Compose stack: add `WB_PLATFORM_PASSWORD` to `.env.stack.db-roles` and `DATABASE_PLATFORM_URL` to `.env.stack.api` by hand (`stack:env --force` would also replace the keys that protect stored data). Self-hosted: add the variable to `.env.prod` and run `split-env-prod.mts`.
-2. Run the migrations (billing 0012, infra 0006, audit 0005).
+1. **Before the migrations**, create the role and save its URL as `DATABASE_PLATFORM_URL` (pooled host). The migrations grant to the role and fail without it. Neon: run `provision-neon` again (`docs/runbooks/neon.md`). Compose stack: add `WB_PLATFORM_PASSWORD` to `.env.stack.db-roles` and `DATABASE_PLATFORM_URL` to `.env.stack.api` by hand (`stack:env --force` would also replace the keys that protect stored data). Self-hosted: create the role (SQL below, as the database owner), add the variable to `.env.prod` and run `split-env-prod.mts`.
+
+   ```sql
+   CREATE ROLE wb_platform WITH LOGIN PASSWORD '<WB_PLATFORM_PASSWORD>' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS CONNECTION LIMIT 20;
+   ALTER ROLE wb_platform SET statement_timeout = '15s';
+   ALTER ROLE wb_platform SET idle_in_transaction_session_timeout = '30s';
+   GRANT CONNECT ON DATABASE wise_biz TO wb_platform;
+   ```
+
+2. Run the migrations (billing 0012, infra 0006, audit 0005). If one stops with a lock timeout, nothing from that file was applied: run the migrations again.
 3. Deploy the new API at once.
 
 Between 2 and 3 the old API still runs as `wb_app`. Platform-staff routes break: the plan list shows no features or prices, and plan edits, pay-as-you-go prices, platform settings and every dead-letter route fail with 500. Nothing is changed by those attempts. Tenant routes, the workers and the other platform routes (grants, trials, invoices, suspend) keep working.
@@ -99,8 +107,16 @@ Rollback: the old API image can run on the migrated database, with the same plat
 
 Order, per database:
 
-1. **Before the migrations**, create the role and save its URL as `DATABASE_STORE_MCP_URL` (pooled host). The migrations grant to the role and fail without it. Neon: run `provision-neon` again (`docs/runbooks/neon.md`). Compose stack: add `WB_STORE_MCP_PASSWORD` to `.env.stack` and `.env.stack.db-roles` by hand. Self-hosted: create the role and add the variable to `.env.prod`.
-2. Run the migrations.
+1. **Before the migrations**, create the role and save its URL as `DATABASE_STORE_MCP_URL` (pooled host). The migrations grant to the role and fail without it. Neon: run `provision-neon` again (`docs/runbooks/neon.md`). Compose stack: add `WB_STORE_MCP_PASSWORD` to `.env.stack` and `.env.stack.db-roles` by hand. Self-hosted: create the role (SQL below, as the database owner) and add the variable to `.env.prod`.
+
+   ```sql
+   CREATE ROLE wb_store_mcp WITH LOGIN PASSWORD '<WB_STORE_MCP_PASSWORD>' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS CONNECTION LIMIT 50;
+   ALTER ROLE wb_store_mcp SET statement_timeout = '15s';
+   ALTER ROLE wb_store_mcp SET idle_in_transaction_session_timeout = '30s';
+   GRANT CONNECT ON DATABASE wise_biz TO wb_store_mcp;
+   ```
+
+2. Run the migrations. If one stops with a lock timeout, nothing from that file was applied: run the migrations again.
 3. Deploy the new Store MCP server.
 
 The old Store MCP server keeps working after step 2: nothing is taken from `wb_app`.

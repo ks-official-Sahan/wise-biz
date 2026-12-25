@@ -433,6 +433,31 @@ describe("platform database role", () => {
     }
   });
 
+  it("keeps wb_app out even if a grant returns: the restrictive policy returns no rows", async () => {
+    const t = uuidv7();
+    await park(t, "c1");
+    const c = await admin.connect();
+    // As wb_app, with the row's tenant set, so only no_app_access can hide it.
+    const visible = async () => {
+      await c.query("set local role wb_app");
+      await c.query("select set_config('app.tenant_id', $1, true)", [t]);
+      const r = await c.query("select 1 from infra.dead_letters");
+      await c.query("reset role");
+      return r.rowCount;
+    };
+    try {
+      await c.query("begin");
+      await c.query("grant select on infra.dead_letters to wb_app");
+      expect(await visible()).toBe(0);
+      // Control: without the policy the same grant would show the row.
+      await c.query("drop policy no_app_access on infra.dead_letters");
+      expect(await visible()).toBe(1);
+    } finally {
+      await c.query("rollback");
+      c.release();
+    }
+  });
+
   it("wb_platform reaches no tenant's idempotency rows", async () => {
     const t = uuidv7();
     await admin.query(

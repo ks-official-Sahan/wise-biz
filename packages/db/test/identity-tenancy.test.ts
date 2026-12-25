@@ -657,6 +657,41 @@ describe("rls lint: policy shape", () => {
 });
 
 describe("platform policy check", () => {
+  const found = async (sql: string): Promise<string[]> => {
+    const db = await migratedDb([fixture("good")]);
+    const c = createPool(db.url("admin"));
+    try {
+      await c.query(`create schema lint; create table lint.t (id int); ${sql}`);
+      return await findPlatformPolicyRoleLeaks(c);
+    } finally {
+      await c.end();
+      await db.drop();
+    }
+  };
+
+  it("matches the setting name in any case, as Postgres does", async () => {
+    expect(
+      await found(
+        "create policy upper_name on lint.t using (current_setting('App.Platform', true) = 'on')",
+      ),
+    ).toEqual(["lint.t: upper_name"]);
+  });
+
+  it("follows a policy into the function it calls, for both SQL body styles", async () => {
+    expect(
+      await found(`
+        create function lint.quoted() returns boolean language sql
+          as $$ select current_setting('app.platform', true) = 'on' $$;
+        create function lint.atomic() returns boolean language sql
+          return current_setting('APP.PLATFORM', true) = 'on';
+        create function lint.other() returns boolean language sql as 'select true';
+        create policy via_quoted on lint.t using (lint.quoted());
+        create policy via_atomic on lint.t for select using (lint.atomic());
+        create policy unrelated on lint.t for select using (lint.other());
+        create policy owned on lint.t to wb_platform using (lint.quoted())`),
+    ).toEqual(["lint.t: via_atomic", "lint.t: via_quoted"]);
+  });
+
   it("flags a platform-mode policy that applies to any role but wb_platform", async () => {
     const db = await migratedDb([fixture("good")]);
     const c = createPool(db.url("admin"));

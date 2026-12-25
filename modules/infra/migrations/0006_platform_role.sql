@@ -1,5 +1,8 @@
 -- infra 0006: restrict platform policies to wb_platform (ADR 0051). The role must exist before this runs.
 
+-- ALTER/CREATE POLICY takes ACCESS EXCLUSIVE: give up and rerun rather than queue behind a long reader.
+SET LOCAL lock_timeout = '5s';
+
 ALTER POLICY platform_access ON infra.dead_letters TO wb_platform;
 ALTER POLICY platform_only ON infra.dead_letters TO wb_platform;
 -- wb_app has no dead-letter access at all: the revoke below is the rule, this policy holds if a grant ever returns.

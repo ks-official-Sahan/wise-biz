@@ -2,6 +2,9 @@
 -- The tenant_isolation policies apply to every role, so the tenant-scoped half of a platform transaction needs grants
 -- only, no new policy.
 
+-- ALTER/CREATE POLICY takes ACCESS EXCLUSIVE: give up and rerun rather than queue behind a long reader.
+SET LOCAL lock_timeout = '5s';
+
 ALTER POLICY platform_write ON billing.plan_features TO wb_platform;
 ALTER POLICY platform_write ON billing.plan_prices TO wb_platform;
 ALTER POLICY platform_write ON billing.plan_unit_prices TO wb_platform;
