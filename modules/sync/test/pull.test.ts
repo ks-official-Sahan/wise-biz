@@ -518,6 +518,7 @@ describe("pull", () => {
         }),
       );
     }
+    await settled(T); // another file's open transaction can hold the horizon and hide rows from the first page
     const seen: string[] = [];
     let cursor: string | undefined;
     let pages = 0;
