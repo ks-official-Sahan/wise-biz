@@ -7,6 +7,7 @@ import {
   identityDbEnv,
   observabilityEnv,
   redisEnv,
+  storeMcpEnv,
 } from "@wise-biz/env";
 import { createEntitlementStore } from "@wise-biz/module-billing";
 import { createOAuthGrants } from "@wise-biz/module-identity";
@@ -26,11 +27,10 @@ const ENV = {
   ...identityDbEnv,
   ...redisEnv,
   ...observabilityEnv,
+  ...storeMcpEnv,
   AUTH_URL: z.url(),
+  // Required here: this service is the resource the tokens are issued for.
   STORE_MCP_URL: z.url(),
-  // Where this service reaches the authorization server inside the network, for the JWKS only (default AUTH_URL).
-  AUTH_INTERNAL_URL: z.url().optional(),
-  STORE_MCP_PORT: z.coerce.number().int().min(1).max(65535).default(3003),
 };
 
 assertProductionEnv(process.env, []);
