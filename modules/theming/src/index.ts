@@ -15,14 +15,16 @@ export {
   ReceiptTemplateChangedV1,
   ThemePublishedV1,
 } from "./events.ts";
-export { contrastIssues } from "./application.ts";
+export { contrastIssues, loadTheme, publishCommand } from "./application.ts";
+
+export const THEMING_PERMISSIONS = definePermissions("theming", ["read", "write"]);
 
 /** The look of the business: versioned themes (draft, publish, rollback), receipt templates and logos. */
 export function createThemingModule(opts: { store: ObjectStore }): WbModule {
   return defineModule({
     name: "theming",
     migrationsDir: join(import.meta.dirname, "..", "migrations"),
-    permissions: definePermissions("theming", ["read", "write"]),
+    permissions: THEMING_PERMISSIONS,
     events: [...THEMING_EVENTS],
     routes: (app, deps) => {
       mountRoutes(app, deps, opts.store);

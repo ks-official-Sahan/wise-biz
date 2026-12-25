@@ -577,6 +577,9 @@ importers:
       '@wise-biz/module-catalog':
         specifier: workspace:*
         version: link:../../modules/catalog
+      '@wise-biz/module-devices':
+        specifier: workspace:*
+        version: link:../../modules/devices
       '@wise-biz/module-identity':
         specifier: workspace:*
         version: link:../../modules/identity
@@ -601,6 +604,9 @@ importers:
       '@wise-biz/module-tenancy':
         specifier: workspace:*
         version: link:../../modules/tenancy
+      '@wise-biz/module-theming':
+        specifier: workspace:*
+        version: link:../../modules/theming
       '@wise-biz/policy':
         specifier: workspace:*
         version: link:../../packages/policy
@@ -632,15 +638,27 @@ importers:
       '@wise-biz/config':
         specifier: workspace:*
         version: link:../../packages/config
+      '@wise-biz/crypto':
+        specifier: workspace:*
+        version: link:../../packages/crypto
+      '@wise-biz/http-signatures':
+        specifier: workspace:*
+        version: link:../../packages/http-signatures
       '@wise-biz/mailer':
         specifier: workspace:*
         version: link:../../packages/mailer
       '@wise-biz/testing':
         specifier: workspace:*
         version: link:../../packages/testing
+      '@wise-biz/theme':
+        specifier: workspace:*
+        version: link:../../packages/theme
       eslint:
         specifier: 10.13.0
         version: 10.13.0(jiti@2.7.0)(supports-color@7.2.0)
+      hono:
+        specifier: 4.13.13
+        version: 4.13.13
       pg:
         specifier: 8.23.1
         version: 8.23.1

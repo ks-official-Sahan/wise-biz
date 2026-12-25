@@ -9,12 +9,15 @@ import {
 import { appendAudit, withTenantTx } from "@wise-biz/db";
 import { isUuidv7, uuidv7 } from "@wise-biz/ids";
 import { createToolRegistry, ToolNotFoundError } from "@wise-biz/mcp-core";
+import { DEVICE_PERMISSIONS } from "@wise-biz/module-devices";
 import { AUTH_BASE_PATH } from "@wise-biz/module-identity";
 import { INVENTORY_PERMISSIONS } from "@wise-biz/module-inventory";
 import { PRICING_PERMISSIONS } from "@wise-biz/module-pricing";
 import { PROCUREMENT_PERMISSIONS } from "@wise-biz/module-procurement";
 import { REPORTING_PERMISSIONS } from "@wise-biz/module-reporting";
 import { SALES_PERMISSIONS } from "@wise-biz/module-sales";
+import { TENANCY_PERMISSIONS } from "@wise-biz/module-tenancy";
+import { THEMING_PERMISSIONS } from "@wise-biz/module-theming";
 import { createCatalog, matrixFromRows } from "@wise-biz/policy";
 
 import { explainMetricTools } from "./tools/explain-metric.ts";
@@ -70,6 +73,9 @@ export function createStoreMcp(deps: StoreMcpDeps): (req: Request) => Promise<Re
     SALES_PERMISSIONS,
     INVENTORY_PERMISSIONS,
     PROCUREMENT_PERMISSIONS,
+    TENANCY_PERMISSIONS,
+    DEVICE_PERMISSIONS,
+    THEMING_PERMISSIONS,
   );
   const registry = createToolRegistry({
     tools: [...storeTools, ...explainMetricTools(deps.pool, deps.ai)],

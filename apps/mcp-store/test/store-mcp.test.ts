@@ -2,19 +2,26 @@ import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto"
 import { join } from "node:path";
 
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { generateKeyPair } from "@wise-biz/crypto";
 import { createPool, migrate, withTenantTx } from "@wise-biz/db";
+import { DomainError, toProblem } from "@wise-biz/errors";
+import { signRequest } from "@wise-biz/http-signatures";
 import { uuidv7 } from "@wise-biz/ids";
 import { createCaptureMailer } from "@wise-biz/mailer";
 import { createEntitlementStore } from "@wise-biz/module-billing";
+import { deviceAuth } from "@wise-biz/module-devices";
 import {
   createIdentity,
   createOAuthGrants,
   listMcpGrants,
   revokeMcpGrant,
 } from "@wise-biz/module-identity";
+import { requireTerminal } from "@wise-biz/module-kit";
 import { createTenancyPorts } from "@wise-biz/module-tenancy";
 import { nodeRedisHit } from "@wise-biz/rate-limit";
 import { startRedis, testDatabase } from "@wise-biz/testing/containers";
+import { PLATFORM_THEME } from "@wise-biz/theme";
+import { Hono } from "hono";
 import { createClient as createRedis } from "redis";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
@@ -27,7 +34,7 @@ import { capRows, MAX_TOOL_ROWS } from "../src/tools.ts";
 import type { StoreMcpDeps } from "../src/app.ts";
 import type { AiProvider } from "@sahan-sac/ai-core/providers";
 import type { IdentityPort } from "@wise-biz/module-identity";
-import type { CommandResult } from "@wise-biz/module-kit";
+import type { AppEnv, CommandResult } from "@wise-biz/module-kit";
 import type { RedisHarness, TestDatabase } from "@wise-biz/testing/containers";
 import type pg from "pg";
 
@@ -210,6 +217,8 @@ beforeAll(async () => {
       "sales",
       "inventory",
       "procurement",
+      "devices",
+      "theming",
     ].map((m) => ({
       module: m,
       dir: join(modules, m, "migrations"),
@@ -561,6 +570,9 @@ describe("sales_summary", () => {
       "pause_promotion",
       "adjust_stock",
       "draft_po",
+      "change_staff_role",
+      "suspend_device",
+      "publish_theme",
     ]);
     expect(listed[0]?.inputSchema.required).toEqual(["from", "to"]);
 
@@ -1734,6 +1746,367 @@ describe("write permission matrix", () => {
     for (const name of WRITES) {
       const res = await client.callTool({ name, arguments: args[name] ?? {} });
       expect(textOf(res)).toBe("Not found");
+    }
+    await client.close();
+  });
+});
+
+const call = (client: Client, name: string, args: Record<string, unknown> = {}) =>
+  client.callTool({ name, arguments: args });
+
+const dataOf = (r: unknown) =>
+  (r as { structuredContent: { data: Record<string, unknown> } }).structuredContent.data;
+
+/** Preview, then the same call with the token it returned. */
+async function confirm(client: Client, name: string, args: Record<string, unknown> = {}) {
+  const { confirmationToken } = dataOf(await call(client, name, args));
+  return call(client, name, { ...args, confirmationToken });
+}
+
+const STAFF_ROLES = ["owner", "manager", "cashier", "accountant"] as const;
+type StaffRole = (typeof STAFF_ROLES)[number];
+
+/** A business on a plan with MCP, its four roles, and a caller holding one of them. */
+async function team(actor: StaffRole, permissions: string[] = []) {
+  const g = await grantedUser();
+  await enableMcp(g.tenantId);
+  const roles = Object.fromEntries(STAFF_ROLES.map((r) => [r, uuidv7()])) as unknown as Record<
+    StaffRole,
+    string
+  >;
+  for (const name of STAFF_ROLES) {
+    await admin.query("insert into tenancy.roles (id, tenant_id, name) values ($1, $2, $3)", [
+      roles[name],
+      g.tenantId,
+      name,
+    ]);
+  }
+  await withTenantTx(admin, { tenantId: g.tenantId, requestId: "seed" }, async (tx) => {
+    for (const p of permissions) {
+      await tx.query(
+        "insert into tenancy.role_permissions (tenant_id, role_id, permission) values ($1, $2, $3)",
+        [g.tenantId, roles[actor], p],
+      );
+    }
+  });
+  const assign = (membershipId: string, role: StaffRole) =>
+    admin.query(
+      "insert into tenancy.membership_roles (tenant_id, membership_id, role_id) values ($1, $2, $3)",
+      [g.tenantId, membershipId, roles[role]],
+    );
+  const own = await admin.query<{ id: string }>(
+    "select id from tenancy.memberships where tenant_id = $1 and user_id = $2",
+    [g.tenantId, g.user.userId],
+  );
+  await assign(own.rows[0]?.id ?? "", actor);
+  const member = async (role: StaffRole) => {
+    const id = uuidv7();
+    await admin.query(
+      "insert into tenancy.memberships (id, tenant_id, user_id) values ($1, $2, $3)",
+      [id, g.tenantId, uuidv7()],
+    );
+    await assign(id, role);
+    return id;
+  };
+  return { ...g, roles, member, membershipId: own.rows[0]?.id ?? "" };
+}
+
+const column = async (sql: string, tenantId: string) =>
+  (await admin.query<{ v: string }>(sql, [tenantId])).rows.map((r) => r.v);
+
+/** What one module's write leaves behind: its audit actors and the outbox events. */
+const trail = async (module: string, tenantId: string) => ({
+  audit: await column(
+    `select actor_type as v from audit.audit_log where tenant_id = $1 and action like '${module}.%'`,
+    tenantId,
+  ),
+  events: await column("select type as v from infra.outbox where tenant_id = $1", tenantId),
+});
+const NOTHING = { audit: [], events: [] };
+
+const rolesOf = (membershipId: string) =>
+  column(
+    `select r.name as v from tenancy.membership_roles mr
+     join tenancy.roles r on r.tenant_id = mr.tenant_id and r.id = mr.role_id
+     where mr.membership_id = $1 order by r.name`,
+    membershipId,
+  );
+
+describe("change_staff_role", () => {
+  it("previews the change, then writes it once with its audit row and event", async () => {
+    const t = await team("owner");
+    const membershipId = await t.member("cashier");
+    const client = await connect(t.token);
+    const args = { membershipId, roleIds: [t.roles.manager] };
+
+    const preview = dataOf(await call(client, "change_staff_role", args));
+    expect(preview).toMatchObject({
+      membershipId,
+      oldRoles: ["cashier"],
+      newRoles: ["manager"],
+    });
+    expect(await rolesOf(membershipId)).toEqual(["cashier"]);
+    expect(await trail("tenancy", t.tenantId)).toEqual(NOTHING);
+
+    const res = await call(client, "change_staff_role", {
+      ...args,
+      confirmationToken: preview.confirmationToken,
+    });
+    expect(res.isError).toBeUndefined();
+    expect(await rolesOf(membershipId)).toEqual(["manager"]);
+    expect(await trail("tenancy", t.tenantId)).toEqual({
+      audit: ["mcp"],
+      events: ["tenancy.member.roles_changed"],
+    });
+    await client.close();
+  });
+
+  it("keeps a non-owner under their own roles and away from the owner", async () => {
+    const t = await team("manager", ["tenancy:manage"]);
+    const cashier = await t.member("cashier");
+    const owner = await t.member("owner");
+    const client = await connect(t.token);
+    const refused = [
+      { membershipId: cashier, roleIds: [t.roles.owner] },
+      { membershipId: t.membershipId, roleIds: [t.roles.owner] },
+      { membershipId: cashier, roleIds: [t.roles.accountant] },
+      { membershipId: owner, roleIds: [t.roles.manager] },
+    ];
+    for (const args of refused) {
+      const res = await call(client, "change_staff_role", args);
+      expect(res.isError).toBe(true);
+      expect(textOf(res)).toBe("Not found");
+    }
+    expect(await redis.keys(`mcp:confirm:${t.tenantId}:*`)).toEqual([]);
+    expect(await rolesOf(cashier)).toEqual(["cashier"]);
+    expect(await rolesOf(owner)).toEqual(["owner"]);
+    expect(await trail("tenancy", t.tenantId)).toEqual(NOTHING);
+
+    // Within their own roles it works.
+    await confirm(client, "change_staff_role", {
+      membershipId: cashier,
+      roleIds: [t.roles.manager],
+    });
+    expect(await rolesOf(cashier)).toEqual(["manager"]);
+    await client.close();
+  });
+
+  it("re-checks at confirmation: a target promoted to owner in between is untouchable", async () => {
+    const t = await team("manager", ["tenancy:manage"]);
+    const membershipId = await t.member("cashier");
+    const client = await connect(t.token);
+    const args = { membershipId, roleIds: [t.roles.manager] };
+    const { confirmationToken } = dataOf(await call(client, "change_staff_role", args));
+    await admin.query("update tenancy.membership_roles set role_id = $2 where membership_id = $1", [
+      membershipId,
+      t.roles.owner,
+    ]);
+    const res = await call(client, "change_staff_role", { ...args, confirmationToken });
+    expect(textOf(res)).toBe("Not found");
+    expect(await rolesOf(membershipId)).toEqual(["owner"]);
+    expect(await trail("tenancy", t.tenantId)).toEqual(NOTHING);
+    await client.close();
+  });
+
+  it("refuses a confirmation when the member's roles changed after the preview", async () => {
+    const t = await team("owner");
+    const membershipId = await t.member("cashier");
+    const client = await connect(t.token);
+    const args = { membershipId, roleIds: [t.roles.manager] };
+    const { confirmationToken } = dataOf(await call(client, "change_staff_role", args));
+    await admin.query("update tenancy.membership_roles set role_id = $2 where membership_id = $1", [
+      membershipId,
+      t.roles.accountant,
+    ]);
+    const res = await call(client, "change_staff_role", { ...args, confirmationToken });
+    expect(textOf(res)).toContain("changed since the preview");
+    expect(await rolesOf(membershipId)).toEqual(["accountant"]);
+    expect(await trail("tenancy", t.tenantId)).toEqual(NOTHING);
+    await client.close();
+  });
+});
+
+/** An active terminal of the business, with the key to sign as it. */
+async function terminal(t: { tenantId: string; user: User }) {
+  const deviceId = uuidv7();
+  const keys = generateKeyPair();
+  await admin.query(
+    `insert into devices.devices (id, tenant_id, branch_id, name, platform, app_version, public_key, enrolled_by)
+     values ($1, $2, $3, 'Till 1', 'android', '1.0.0', $4, $5)`,
+    [deviceId, t.tenantId, BRANCH_A, Buffer.from(keys.publicKey), t.user.userId],
+  );
+  return { deviceId, keys };
+}
+
+/** The status a selling route answers the terminal's signed request with. */
+async function sellStatus(d: Awaited<ReturnType<typeof terminal>>): Promise<number> {
+  const till = new Hono<AppEnv>();
+  till.use("*", async (c, next) => {
+    c.set("requestId", "req-12345678");
+    c.set("logger", { info: () => undefined } as never);
+    await next();
+  });
+  till.use(
+    "*",
+    deviceAuth({
+      pool: appPool,
+      nonces: { claim: () => Promise.resolve(true) },
+      clock: { now: Date.now },
+    }),
+  );
+  till.onError((err, c) => {
+    if (!(err instanceof DomainError)) throw err;
+    return c.body(null, toProblem(err, "r").status as 401);
+  });
+  till.post("/sell", (c) => c.json(requireTerminal(c), 200));
+  const headers = signRequest({
+    method: "POST",
+    path: "/sell",
+    body: undefined,
+    deviceId: d.deviceId,
+    secretKey: d.keys.secretKey,
+    now: Math.floor(Date.now() / 1000),
+  });
+  return (await till.request("/sell", { method: "POST", headers })).status;
+}
+
+describe("suspend_device", () => {
+  it("previews, suspends, and the terminal's next request is refused", async () => {
+    const t = await team("owner");
+    const d = await terminal(t);
+    const client = await connect(t.token);
+    expect(await sellStatus(d)).toBe(200);
+
+    const preview = dataOf(await call(client, "suspend_device", { deviceId: d.deviceId }));
+    expect(preview).toMatchObject({
+      deviceId: d.deviceId,
+      name: "Till 1",
+      oldStatus: "active",
+      newStatus: "suspended",
+    });
+    expect(await sellStatus(d)).toBe(200);
+    expect(await trail("devices", t.tenantId)).toEqual(NOTHING);
+
+    const res = await call(client, "suspend_device", {
+      deviceId: d.deviceId,
+      confirmationToken: preview.confirmationToken,
+    });
+    expect(dataOf(res)).toMatchObject({ deviceId: d.deviceId, status: "suspended" });
+    expect(await sellStatus(d)).toBe(401);
+    expect(await trail("devices", t.tenantId)).toEqual({
+      audit: ["mcp"],
+      events: ["devices.device.status_changed"],
+    });
+    await client.close();
+  });
+
+  it("does not see another business's terminal", async () => {
+    const other = await team("owner");
+    const d = await terminal(other);
+    const client = await connect((await team("owner")).token);
+    const res = await call(client, "suspend_device", { deviceId: d.deviceId });
+    expect(res.isError).toBe(true);
+    expect(textOf(res)).toMatch(/not found/i);
+    expect(await sellStatus(d)).toBe(200);
+    await client.close();
+  });
+});
+
+const saveDraft = (t: { tenantId: string; user: User }, input: object) =>
+  admin.query(
+    `insert into theming.themes (tenant_id, status, name, input, created_by)
+     values ($1, 'draft', $2, $3, $4)
+     on conflict (tenant_id) where status = 'draft' do update set input = excluded.input, name = excluded.name`,
+    [t.tenantId, (input as { name: string }).name, JSON.stringify(input), t.user.userId],
+  );
+
+const themes = (tenantId: string) =>
+  column(
+    "select name || ':' || status as v from theming.themes where tenant_id = $1 order by name",
+    tenantId,
+  );
+
+describe("publish_theme", () => {
+  const spring = { ...PLATFORM_THEME, name: "Spring" };
+
+  it("previews the draft, then publishes it", async () => {
+    const t = await team("owner");
+    await saveDraft(t, spring);
+    const client = await connect(t.token);
+
+    const preview = dataOf(await call(client, "publish_theme"));
+    expect(preview).toMatchObject({ draft: { name: "Spring" }, published: null, newVersion: 1 });
+    expect(await themes(t.tenantId)).toEqual(["Spring:draft"]);
+    expect(await trail("theming", t.tenantId)).toEqual(NOTHING);
+
+    const res = await call(client, "publish_theme", {
+      confirmationToken: preview.confirmationToken,
+    });
+    expect(dataOf(res)).toMatchObject({ name: "Spring", version: 1 });
+    expect(await themes(t.tenantId)).toEqual(["Spring:published"]);
+    expect(await trail("theming", t.tenantId)).toEqual({
+      audit: ["mcp"],
+      events: ["theming.theme.published"],
+    });
+    await client.close();
+  });
+
+  it("publishes only the draft that was previewed", async () => {
+    const t = await team("owner");
+    await saveDraft(t, spring);
+    const client = await connect(t.token);
+    const { confirmationToken } = dataOf(await call(client, "publish_theme"));
+    await saveDraft(t, { ...spring, name: "Autumn" });
+    const res = await call(client, "publish_theme", { confirmationToken });
+    expect(textOf(res)).toContain("changed since the preview");
+    expect(await themes(t.tenantId)).toEqual(["Autumn:draft"]);
+    expect(await trail("theming", t.tenantId)).toEqual(NOTHING);
+    await client.close();
+  });
+
+  it("is not found without a draft", async () => {
+    const t = await team("owner");
+    const client = await connect(t.token);
+    expect(textOf(await call(client, "publish_theme"))).toBe("Not found");
+    await client.close();
+  });
+});
+
+describe("staff, device and theme permissions", () => {
+  const WRITES = ["change_staff_role", "suspend_device", "publish_theme"];
+  const listedWrites = async (client: Client) =>
+    (await client.listTools()).tools.map((t) => t.name).filter((n) => WRITES.includes(n));
+  const args = (name: string) =>
+    name === "change_staff_role"
+      ? { membershipId: uuidv7(), roleIds: [uuidv7()] }
+      : name === "suspend_device"
+        ? { deviceId: uuidv7() }
+        : {};
+
+  it.each([
+    { role: "owner", permissions: [], allowed: WRITES },
+    { role: "manager", permissions: ["tenancy:manage"], allowed: ["change_staff_role"] },
+    { role: "manager", permissions: ["devices:manage"], allowed: ["suspend_device"] },
+    { role: "manager", permissions: ["theming:write"], allowed: ["publish_theme"] },
+    { role: "cashier", permissions: ["tenancy:read", "devices:read", "theming:read"], allowed: [] },
+  ] as const)("$role with $permissions", async ({ role, permissions, allowed }) => {
+    const client = await connect((await team(role, [...permissions])).token);
+    expect(await listedWrites(client)).toEqual(allowed);
+    for (const name of WRITES.filter((w) => !(allowed as readonly string[]).includes(w))) {
+      await expect(call(client, name, args(name))).rejects.toThrow(`Tool ${name} not found`);
+    }
+    await client.close();
+  });
+
+  it("needs the permission tenant-wide, as the console does", async () => {
+    const t = await team("manager", ["tenancy:manage", "devices:manage", "theming:write"]);
+    await admin.query("update tenancy.memberships set branch_ids = $2 where id = $1", [
+      t.membershipId,
+      [BRANCH_A],
+    ]);
+    const client = await connect(t.token);
+    for (const name of WRITES) {
+      expect(textOf(await call(client, name, args(name)))).toBe("Not found");
     }
     await client.close();
   });
