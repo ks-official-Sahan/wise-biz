@@ -1,6 +1,6 @@
 import { DomainError } from "@wise-biz/errors";
 
-import { salesSummary } from "./queries.ts";
+import { operators, products, salesSummary } from "./queries.ts";
 
 import type { Q } from "./apply.ts";
 import type { Range } from "./queries.ts";
@@ -38,4 +38,29 @@ export async function salesReport(
   const { groupBy, ...rest } = query;
   const range = reportRange(rest, { branchScope }, authorizeBranch);
   return { groupBy, rows: await salesSummary(q, tenantId, range, groupBy) };
+}
+
+/** Best sellers, as `GET /v1/reporting/products` returns them (Store MCP). */
+export async function productsReport(
+  q: Q,
+  tenantId: string,
+  query: { from: string; to: string; branchId?: string | undefined; limit: number },
+  branchScope: "all" | readonly string[],
+  authorizeBranch: (branchId: string) => void,
+) {
+  const { limit, ...rest } = query;
+  const range = reportRange(rest, { branchScope }, authorizeBranch);
+  return { rows: await products(q, tenantId, range, limit) };
+}
+
+/** Sales per operator, as `GET /v1/reporting/operators` returns them (Store MCP staff report). */
+export async function operatorsReport(
+  q: Q,
+  tenantId: string,
+  query: { from: string; to: string; branchId?: string | undefined },
+  branchScope: "all" | readonly string[],
+  authorizeBranch: (branchId: string) => void,
+) {
+  const range = reportRange(query, { branchScope }, authorizeBranch);
+  return { rows: await operators(q, tenantId, range) };
 }
