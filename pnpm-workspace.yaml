@@ -42,6 +42,11 @@ minimumReleaseAgeExclude:
 
 auditConfig:
   ignoreGhsas:
+    # domutils 3.2.2 (2026-12-22 advisories; fix only in 4.1, which css-select 5 does not accept), reached
+    # only via apps/pos > @tabler/icons-react-native > react-native-svg > css-select. It parses the
+    # bundled icon SVGs, never untrusted input. Remove when react-native-svg moves to css-select 7.
+    - GHSA-42h4-gpjh-8xhf
+    - GHSA-67qx-9g9r-35qr
     # braces@3.0.3 (no patched release) reached only via @wise-biz/config >
     # @next/eslint-plugin-next > fast-glob: lint-time tooling, never shipped at runtime.
     # Re-check on every Renovate eslint group PR; remove once a patched braces exists.
@@ -97,5 +102,8 @@ overrides:
   "ws@>=7 <7.5.14": ^7.5.14
   "ws@>=8 <8.23.0": ^8.23.0
   "vite@>=8.3.0 <8.3.7": ^8.3.7
-  # @better-auth/mcp depends on ^1.7.12; later oauth-provider patches peer a newer better-auth (ADR 0045).
-  "@better-auth/oauth-provider": 1.7.12
+  # Keep oauth-provider on the same patch as better-auth (ADR 0049): bump the family together.
+  # 1.7.32 also clears GHSA-q747-mqgr-4gh7 (phone-number plugin; not used here).
+  "@better-auth/oauth-provider": 1.7.32
+  # GHSA-wp8c-jm64-5g84: parse5 8.0.x via jsdom (tests only); 8.1.1 is the patched minor.
+  "parse5@>=8 <8.1.1": ^8.1.1

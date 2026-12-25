@@ -17,7 +17,7 @@
     "e2e": "playwright test"
   },
   "dependencies": {
-    "@better-auth/passkey": "1.7.12",
+    "@better-auth/passkey": "1.7.32",
     "@sentry/nextjs": "10.76.2",
     "@tanstack/react-query": "5.104.5",
     "@wise-biz/barcode": "workspace:*",
@@ -26,7 +26,7 @@
     "@wise-biz/observability": "workspace:*",
     "@wise-biz/receipt": "workspace:*",
     "@wise-biz/theme": "workspace:*",
-    "better-auth": "1.7.12",
+    "better-auth": "1.7.32",
     "next": "16.5.1",
     "qrcode-generator": "2.0.4",
     "react": "19.3.0",

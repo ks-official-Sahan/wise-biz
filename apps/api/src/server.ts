@@ -21,6 +21,7 @@ import {
   storefrontEnv,
   shopperEnv,
   webauthnEnv,
+  storeMcpEnv,
 } from "@wise-biz/env";
 import { createMailer, mailerLogHooks } from "@wise-biz/mailer";
 import { createCustomerContactLookup, envKeyWrapper } from "@wise-biz/module-customers";
@@ -39,7 +40,6 @@ import {
 } from "@wise-biz/payments-adapters/simulator";
 import { guardFromEnv, storeFromEnv } from "@wise-biz/storage";
 import { createClient } from "redis";
-import { z } from "zod";
 
 import { tenantAnalytics, upstashPipelineAdapter } from "./analytics-redis.ts";
 import { createApp } from "./app.ts";
@@ -77,7 +77,7 @@ export const API_ENV = {
   ...paymentsEnv,
   ...entitlementEnv,
   // Public URL of apps/mcp-store (the same value it runs with). Set: the API is its OAuth server (ADR 0049).
-  STORE_MCP_URL: z.url().optional(),
+  STORE_MCP_URL: storeMcpEnv.STORE_MCP_URL,
 };
 
 export interface RunningServer {

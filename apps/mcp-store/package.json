@@ -17,7 +17,7 @@
     "start": "node --conditions=react-server src/main.ts"
   },
   "dependencies": {
-    "@better-auth/mcp": "1.7.12",
+    "@better-auth/mcp": "1.7.32",
     "@hono/node-server": "2.1.5",
     "@modelcontextprotocol/server": "2.6.0",
     "@sahan-sac/ai-core": "0.7.0",
