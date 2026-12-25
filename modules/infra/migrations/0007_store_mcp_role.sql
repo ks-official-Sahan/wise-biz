@@ -8,7 +8,7 @@ GRANT INSERT (tenant_id, id, topic, key, type, version, payload, headers) ON inf
 GRANT SELECT, INSERT ON infra.idempotency_keys TO wb_store_mcp;
 GRANT UPDATE (request_hash, status, response_status, response_body, response_headers, created_at, expires_at)
   ON infra.idempotency_keys TO wb_store_mcp;
--- Only the keys of its own writes (`<userId>:mcp-...`, apps/mcp-store/src/command.ts): stored responses of other
--- commands stay out of reach.
+-- Only keys shaped like its own writes (`<userId>:mcp-...`, apps/mcp-store/src/command.ts). An API client picks its
+-- own key suffix, so one that starts with `mcp-` is visible too.
 CREATE POLICY store_mcp_keys ON infra.idempotency_keys AS RESTRICTIVE FOR ALL TO wb_store_mcp
   USING (key LIKE '%:mcp-%') WITH CHECK (key LIKE '%:mcp-%');

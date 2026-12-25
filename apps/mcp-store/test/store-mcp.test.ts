@@ -1648,7 +1648,7 @@ describe("runMcpCommand", () => {
         ...result,
       }),
     );
-    const body = await withTenantTx(appPool, { tenantId, requestId: "r" }, (tx) =>
+    const body = await withTenantTx(storePool, { tenantId, requestId: "r" }, (tx) =>
       runMcpCommand(
         {
           principal,

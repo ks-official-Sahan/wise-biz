@@ -10,7 +10,7 @@ Date: 2026-12-25
 - The tool reads and writes connect as `wb_store_mcp` (`DATABASE_STORE_MCP_URL`; login, `NOBYPASSRLS`, limit 50, no default privileges). The process no longer takes `DATABASE_URL`. The OAuth grant is still read as `wb_mcp` (ADR 0049).
 - Each module grants its own tables in its own migration, with column grants where a whole table is not needed.
 - `apps/mcp-store/test/db-role.test.ts` lists every effective privilege of the role, so a new grant is a visible diff.
-- On `infra.idempotency_keys` a restrictive policy limits the role to the keys of its own writes (`%:mcp-%`).
+- On `infra.idempotency_keys` a restrictive policy limits the role to keys shaped like its own writes (`%:mcp-%`). API clients choose their key suffix, so a client key containing that pattern is visible too.
 
 ## Limit
 The role still sets `app.tenant_id` itself. It narrows **which tables** a compromised Store MCP host reaches, not **which tenant**. Within those tables it can still do what the tools do, without the application's checks: for example replace a member's role rows, set prices or adjust stock.
