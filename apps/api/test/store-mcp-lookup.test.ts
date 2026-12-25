@@ -279,6 +279,19 @@ describe("POST /internal/mcp/customer-lookup", () => {
     expect((await lookup({ phone: PHONE })).status).toBe(404);
   });
 
+  it("still answers a suspended business: the lookup is a read", async () => {
+    await setGrants("owner");
+    await admin.query(
+      `insert into billing.subscriptions (tenant_id, id, plan_id, status)
+       select $1, $2, id, 'suspended' from billing.plans where code = 'enterprise'`,
+      [tenantId, uuidv7()],
+    );
+    // Past the entitlement cache's TTL, so the status is the one read.
+    await new Promise((resolve) => setTimeout(resolve, 5_100));
+    expect((await lookup({ phone: PHONE })).status).toBe(200);
+    await admin.query("delete from billing.subscriptions where tenant_id = $1", [tenantId]);
+  }, 15_000);
+
   it("is 404 once the consent is deleted", async () => {
     await setGrants("owner");
     await admin.query("delete from identity.oauth_consents where client_id = $1", [clientId]);
