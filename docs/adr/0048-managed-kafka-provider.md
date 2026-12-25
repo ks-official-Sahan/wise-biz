@@ -1,6 +1,6 @@
 # 0048. Managed Kafka provider
 
-Status: Proposed (the owner accepts or changes it before the staging soak; #41)
+Status: Accepted 2026-12-25 by the owner. Production stays on EVENT_BUS=pg until the staging soak passes and P1-16 lands (#41).
 Date: 2026-12-18
 
 ## Context
