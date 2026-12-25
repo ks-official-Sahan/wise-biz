@@ -6,7 +6,12 @@ import { createPool, migrate, withTenantTx } from "@wise-biz/db";
 import { uuidv7 } from "@wise-biz/ids";
 import { createCaptureMailer } from "@wise-biz/mailer";
 import { createEntitlementStore } from "@wise-biz/module-billing";
-import { createIdentity, createOAuthGrants } from "@wise-biz/module-identity";
+import {
+  createIdentity,
+  createOAuthGrants,
+  listMcpGrants,
+  revokeMcpGrant,
+} from "@wise-biz/module-identity";
 import { createTenancyPorts } from "@wise-biz/module-tenancy";
 import { nodeRedisHit } from "@wise-biz/rate-limit";
 import { startRedis, testDatabase } from "@wise-biz/testing/containers";
@@ -387,6 +392,30 @@ describe("a granted token", () => {
     const { user, token } = await grantedUser();
     await admin.query("delete from identity.oauth_consents where user_id = $1", [user.userId]);
     expect((await mcpPost(token)).status).toBe(401);
+  });
+
+  it("is cut off by revoking it: the next call fails and the refresh token is dead", async () => {
+    const { user, tenantId, clientId, token } = await grantedUser();
+    expect((await mcpPost(token)).status).toBe(200);
+
+    await withTenantTx(appPool, { tenantId, requestId: uuidv7() }, async (tx) => {
+      const [grant] = await listMcpGrants(tx, { ownerId: user.userId, limit: 1 });
+      await revokeMcpGrant(tx, { grantId: grant?.grantId ?? "", ownerId: user.userId });
+    });
+
+    expect((await mcpPost(token)).status).toBe(401);
+    const refresh = await route(`${ISSUER}/oauth2/token`, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        grant_type: "refresh_token",
+        refresh_token: refreshTokens.get(clientId) ?? "",
+        client_id: clientId,
+        resource: MCP,
+      }),
+    });
+    expect(refresh.status).toBe(400);
+    expect(await refresh.text()).not.toContain("access_token");
   });
 
   it("stops working when the membership is deactivated", async () => {

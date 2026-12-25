@@ -24,6 +24,7 @@ import {
 import { deviceNonces } from "./kernel/device/nonces.ts";
 import { mountPlatform } from "./kernel/platform.ts";
 import { createLogger } from "./logger.ts";
+import { mountMcpGrants } from "./mcp-grants.ts";
 import { bodyLimit } from "./middleware/body-limit.ts";
 import { corsAllowlist } from "./middleware/cors.ts";
 import { requestLogger } from "./middleware/logger.ts";
@@ -463,6 +464,7 @@ export function createApp(opts: CreateAppOptions): OpenAPIHono<AppEnv> {
     ...(opts.idempotencyTtlMs !== undefined && { idempotencyTtlMs: opts.idempotencyTtlMs }),
   };
   mountPlatform(app);
+  mountMcpGrants(app, deps);
   for (const m of modules) m.routes(app, deps);
 
   if (isDevLike(env.NODE_ENV)) {

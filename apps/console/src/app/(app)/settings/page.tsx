@@ -2,6 +2,7 @@
 
 import { DEFAULT_RULES } from "@wise-biz/barcode";
 import { uuidv7 } from "@wise-biz/ids";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useMemo, useRef, useState } from "react";
 
@@ -608,7 +609,12 @@ function SettingsView() {
   const tab: TabKey = TABS.find((x) => x.key === params.get("tab"))?.key ?? "business";
   return (
     <Stack>
-      <h1>Settings</h1>
+      <Row spread>
+        <h1>Settings</h1>
+        <Link href="/settings/mcp" className={s.link}>
+          AI assistants (MCP)
+        </Link>
+      </Row>
       <div
         role="tablist"
         aria-label="Settings sections"

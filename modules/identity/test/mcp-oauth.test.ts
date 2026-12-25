@@ -1,9 +1,10 @@
 import { createHash, randomBytes } from "node:crypto";
 
+import { findGlobalSchemaLeaks, withTenantTx } from "@wise-biz/db";
 import { uuidv7 } from "@wise-biz/ids";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { createOAuthGrants, OAUTH_GRANT_SQL } from "../src/index.ts";
+import { createOAuthGrants, listMcpGrants, OAUTH_GRANT_SQL, revokeMcpGrant } from "../src/index.ts";
 
 import { call, ORIGIN, signedInJar, signUpVerified, startIdentity } from "./support/harness.ts";
 
@@ -36,12 +37,12 @@ async function register(): Promise<string> {
   return ((await res.json()) as { client_id: string }).client_id;
 }
 
-async function authorize(jar: CookieJar, clientId: string): Promise<URL> {
+async function authorize(jar: CookieJar, clientId: string, scope = "openid"): Promise<URL> {
   const query = new URLSearchParams({
     response_type: "code",
     client_id: clientId,
     redirect_uri: REDIRECT,
-    scope: "openid",
+    scope,
     state: "st",
     code_challenge: createHash("sha256").update(VERIFIER).digest("base64url"),
     code_challenge_method: "S256",
@@ -123,6 +124,137 @@ describe("OAuth for MCP clients", () => {
       ]);
       const text = plan.rows.map((r) => r["QUERY PLAN"]).join("\n");
       expect(text).toContain("oauth_consents_grant_idx");
+    } finally {
+      await client.query("reset enable_seqscan");
+      client.release();
+    }
+  });
+});
+
+const tokenRequest = (body: Record<string, string>): Promise<Response> =>
+  identity.handler(
+    new Request(`${ORIGIN}/v1/auth/oauth2/token`, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams(body),
+    }),
+  );
+
+/** The whole flow for one user and business: register, consent, exchange the code. */
+async function connect(user: Awaited<ReturnType<typeof signedIn>>, tenantId: string) {
+  await identity.setActiveTenant(user.sessionId, user.userId, tenantId);
+  const clientId = await register();
+  const page = await authorize(user.jar, clientId, "openid offline_access");
+  const consent = await call(identity, "POST", "/oauth2/consent", {
+    jar: user.jar,
+    body: { accept: true, oauth_query: page.search.slice(1) },
+  });
+  const { url } = (await consent.json()) as { url: string };
+  const res = await tokenRequest({
+    grant_type: "authorization_code",
+    code: new URL(url).searchParams.get("code") ?? "",
+    code_verifier: VERIFIER,
+    client_id: clientId,
+    redirect_uri: REDIRECT,
+    resource: RESOURCE,
+  });
+  const { refresh_token } = (await res.json()) as { refresh_token: string };
+  return { clientId, refreshToken: refresh_token };
+}
+
+const refresh = (g: { clientId: string; refreshToken: string }) =>
+  tokenRequest({
+    grant_type: "refresh_token",
+    refresh_token: g.refreshToken,
+    client_id: g.clientId,
+    resource: RESOURCE,
+  });
+
+const inTenant = <T>(tenantId: string, fn: Parameters<typeof withTenantTx<T>>[2]): Promise<T> =>
+  withTenantTx(h.appPool, { tenantId, requestId: uuidv7() }, fn);
+
+const list = (tenantId: string, ownerId: string | null) =>
+  inTenant(tenantId, (tx) => listMcpGrants(tx, { ownerId, limit: 50 }));
+
+describe("connected MCP clients", () => {
+  it("lists a business's grants, all of them or one person's", async () => {
+    const [a, b] = [await signedIn(), await signedIn()];
+    const [shop, other] = [uuidv7(), uuidv7()];
+    const mine = await connect(a, shop);
+    const theirs = await connect(b, shop);
+    await connect(a, other);
+
+    const all = await list(shop, null);
+    expect(all.map((g) => g.clientId)).toEqual([theirs.clientId, mine.clientId]);
+    expect(all[0]).toMatchObject({ userId: b.userId, userName: "Test User" });
+    expect((await list(shop, a.userId)).map((g) => g.clientId)).toEqual([mine.clientId]);
+    const page = await inTenant(shop, (tx) =>
+      listMcpGrants(tx, { ownerId: null, limit: 50, after: all[0]?.grantId }),
+    );
+    expect(page.map((g) => g.clientId)).toEqual([mine.clientId]);
+  });
+
+  it("revoke removes one user's grant for one business, and its refresh tokens", async () => {
+    const user = await signedIn();
+    const bystander = await signedIn();
+    const [shop, other] = [uuidv7(), uuidv7()];
+    const gone = await connect(user, shop);
+    const elsewhere = await connect(user, other);
+    const peer = await connect(bystander, shop);
+    const grantId = (await list(shop, user.userId))[0]?.grantId ?? "";
+
+    const revoked = await inTenant(shop, (tx) =>
+      revokeMcpGrant(tx, { grantId, ownerId: user.userId }),
+    );
+
+    expect(revoked).toMatchObject({ clientId: gone.clientId, userId: user.userId });
+    const grants = createOAuthGrants(h.identityPool);
+    expect(await grants.isActive(user.userId, gone.clientId, shop)).toBe(false);
+    expect((await refresh(gone)).status).toBe(400);
+    expect((await refresh(elsewhere)).status).toBe(200);
+    expect((await refresh(peer)).status).toBe(200);
+  });
+
+  it("does not revoke another person's or another business's grant", async () => {
+    const owner = await signedIn();
+    const shop = uuidv7();
+    const g = await connect(owner, shop);
+    const grantId = (await list(shop, null))[0]?.grantId ?? "";
+
+    const asStranger = inTenant(shop, (tx) => revokeMcpGrant(tx, { grantId, ownerId: uuidv7() }));
+    expect(await asStranger).toBeNull();
+    const fromElsewhere = inTenant(uuidv7(), (tx) =>
+      revokeMcpGrant(tx, { grantId, ownerId: null }),
+    );
+    expect(await fromElsewhere).toBeNull();
+    expect((await refresh(g)).status).toBe(200);
+  });
+
+  it("gives wb_app the two functions and nothing in the identity schema", async () => {
+    expect(await findGlobalSchemaLeaks(h.adminPool, ["identity"])).toEqual([]);
+    await expect(h.appPool.query("select 1 from identity.oauth_consents")).rejects.toThrow(
+      /permission denied/,
+    );
+    expect(
+      await h.appPool.query("select * from identity_api.list_mcp_grants(null, null, 5)"),
+    ).toEqual(expect.objectContaining({ rows: [] }));
+  });
+
+  it("lists a business's grants through the reference index", async () => {
+    const client = await h.adminPool.connect();
+    try {
+      const fn = await client.query<{ prosrc: string }>(
+        "select prosrc from pg_proc where proname = 'list_mcp_grants'",
+      );
+      const sql = (fn.rows[0]?.prosrc ?? "")
+        .replaceAll("p_owner", "$1::uuid")
+        .replaceAll("p_after", "$2::uuid")
+        .replaceAll("p_limit", "$3::int");
+      await client.query("set enable_seqscan = off");
+      const plan = await client.query<{ "QUERY PLAN": string }>(`explain ${sql}`, [null, null, 50]);
+      expect(plan.rows.map((r) => r["QUERY PLAN"]).join("\n")).toContain(
+        "oauth_consents_reference_idx",
+      );
     } finally {
       await client.query("reset enable_seqscan");
       client.release();
