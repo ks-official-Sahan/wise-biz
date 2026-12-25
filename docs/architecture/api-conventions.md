@@ -56,3 +56,5 @@ Signed (`HMAC-SHA256`, timestamped), retried with backoff up to 24 h, delivery l
 ## Rate limits
 
 `RateLimit` / `RateLimit-Policy` headers (IETF draft). Buckets: per IP (edge), per token, per tenant, per device. 429 with `Retry-After`.
+
+Snapshotted platform writes also have a cap and a kill switch (`security.md`, Platform write guard).

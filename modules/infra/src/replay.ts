@@ -1,4 +1,4 @@
-import { appendAudit } from "@wise-biz/db";
+import { appendAudit, platformWritesEnabled } from "@wise-biz/db";
 import { createInTx, deliverInTx } from "@wise-biz/events";
 
 import type { ConsumerDefinition, DeliverDeps, EventMessage } from "@wise-biz/events";
@@ -32,6 +32,7 @@ interface Row {
  * (no publish, no fan-out, nothing re-produced to Kafka). Runs through `deliverInTx` (shared tx.ts), so the
  * processed-event dedupe keeps a replay idempotent. Success = a processed row exists afterwards; a handler that fails
  * again re-parks the row (status back to open, request cleared, new error) inside deliverInTx.
+ * The platform kill switch is read in the attempt tx: while it is off nothing is sent and the request is cancelled.
  * Single runner at a time: the caller wraps it in the advisory-lock `exclusive` like every inventory job.
  */
 export async function runDeadLetterReplays(deps: ReplayDeps): Promise<number> {
@@ -80,6 +81,8 @@ export async function runDeadLetterReplays(deps: ReplayDeps): Promise<number> {
       ...consumer,
       handle: async (ev, ctx) => {
         const { client } = ctx;
+        // Flag lock before the row lock, the same order as a flip, so the two cannot deadlock.
+        const enabled = await platformWritesEnabled(client);
         // Index: dead_letters_consumer_event_key (consumer, tenant_id, event_id).
         const cur = await client.query<{
           id: string;
@@ -92,11 +95,28 @@ export async function runDeadLetterReplays(deps: ReplayDeps): Promise<number> {
           [ev.tenantId, consumer.name, ev.id],
         );
         const dl = cur.rows[0];
-        if (dl === undefined) {
+        if (dl === undefined || !enabled) {
           await client.query(
             "delete from infra.processed_events where tenant_id = $1 and consumer = $2 and event_id = $3",
             [ev.tenantId, consumer.name, ev.id],
           );
+          if (dl !== undefined) {
+            await client.query(
+              "update infra.dead_letters set replay_requested_at = null where tenant_id = $1 and id = $2",
+              [ev.tenantId, dl.id],
+            );
+            await appendAudit(client, [
+              {
+                actorType: "system",
+                actorId: "worker:dead-letter-replay",
+                action: "infra.dead_letter.replay_cancelled",
+                entity: "dead_letter",
+                entityId: dl.id,
+                after: { consumer: consumer.name, eventId: ev.id },
+                requestId: ev.id,
+              },
+            ]);
+          }
           return;
         }
         await consumer.handle(ev, ctx);

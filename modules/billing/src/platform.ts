@@ -13,7 +13,7 @@ import {
 import { appendAudit, appendOutbox, withTenantTx } from "@wise-biz/db";
 import { withPlatformTx } from "@wise-biz/db/platform";
 import { FEATURE_KEYS } from "@wise-biz/entitlements";
-import { DomainError } from "@wise-biz/errors";
+import { DomainError, isDomainError } from "@wise-biz/errors";
 import { IDEMPOTENCY_HEADER, REPLAYED_HEADER, requireUser, runCommand } from "@wise-biz/module-kit";
 import { PLATFORM_ADMIN_ROLE } from "@wise-biz/policy";
 
@@ -26,6 +26,7 @@ import type { OpenAPIHono } from "@hono/zod-openapi";
 import type { OutboxEvent, TxHandle } from "@wise-biz/db";
 import type { SubscriptionStatus } from "@wise-biz/entitlements";
 import type { AppEnv, CommandContext, ModuleDeps } from "@wise-biz/module-kit";
+import type { CapStore } from "@wise-biz/rate-limit";
 import type { Context, MiddlewareHandler } from "hono";
 import type pg from "pg";
 
@@ -87,6 +88,8 @@ async function versionOf(tx: TxHandle, tenantId: string): Promise<number> {
 export interface PlatformOptions {
   /** wb_platform pool: the only role the platform-mode policies apply to (ADR 0051). */
   readonly platformPool?: pg.Pool | undefined;
+  /** Redis cap on snapshotted writes; absent: they are refused. */
+  readonly writeCap?: CapStore | undefined;
 }
 
 /** Plan edits, grants and trial extension for platform staff. Cache invalidation happens after each commit. */
@@ -391,14 +394,20 @@ export function mountPlatformRoutes(
       throw new DomainError("VALIDATION_FAILED", "Request body must be valid JSON");
     });
     const r = await command(
-      { ...deps, pool: platformPool() },
+      { ...deps, pool: platformPool(), writeCap: opts.writeCap },
       {
         userId,
         requestId: c.get("requestId"),
         idempotencyKey: c.req.header(IDEMPOTENCY_HEADER),
         input,
       },
-    );
+    ).catch((err: unknown) => {
+      if (isDomainError(err) && err.code === "RATE_LIMITED") {
+        const { retryAfterMs } = err.details as { retryAfterMs: number };
+        c.header("Retry-After", String(Math.ceil(retryAfterMs / 1000)));
+      }
+      throw err;
+    });
     store.invalidate(r.tenantId);
     return c.body(r.bodyText, 200, {
       "content-type": "application/json; charset=UTF-8",

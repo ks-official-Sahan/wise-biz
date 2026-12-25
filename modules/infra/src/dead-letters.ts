@@ -33,7 +33,7 @@ export const staffOnly: MiddlewareHandler<AppEnv> = async (c, next) => {
 };
 
 /** Idempotency rows are tenant-keyed; staff batches span tenants, so they live under this fixed scope, per actor. */
-const PLATFORM_SCOPE = "00000000-0000-0000-0000-000000000000";
+export const PLATFORM_SCOPE = "00000000-0000-0000-0000-000000000000";
 const KEY_RE = /^[A-Za-z0-9_-]{8,255}$/;
 
 const uuid = z.uuid();
@@ -139,7 +139,7 @@ function conditions(f: FilterInput, params: unknown[]): string[] {
  * dead-letter write first, then switch scope per tenant and append one audit row each (actor, reason, count; never
  * the payload). All in the caller's one transaction.
  */
-async function auditPerTenant(
+export async function auditPerTenant(
   tx: TxHandle,
   rows: readonly { tenant_id: string }[],
   base: { action: string; actorId: string; reason: string; requestId: string; filter?: unknown },

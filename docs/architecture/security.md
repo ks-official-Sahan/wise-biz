@@ -121,6 +121,15 @@ Overrides: when an operator lacks permission (edit qty after add, price override
 - Only kinds on the code allowlist restore. Audit rows, platform flags, platform admins and approvals never do.
 - A restore that shortens a trial is destructive by effect. It runs with one admin until P2-11c (#63), which must put it behind the two-person rule.
 
+## Platform write guard
+
+- Every snapshotted platform command passes two checks in its own transaction: the `platform_writes` kill switch, then the write cap. A refusal writes nothing.
+- Switch off: `409 CONFLICT`. It is read with no cache.
+- Cap: 20 writes a minute per admin and 60 in total, checked and charged atomically in Redis; a bulk call costs one per row. Over it: `429 RATE_LIMITED` with `Retry-After`. Redis missing, slow or failing: `503 RATE_LIMIT_UNAVAILABLE`.
+- A replay of a completed idempotent command returns the stored result without either check.
+- `GET` and `POST /v1/platform/flags/platform-writes` read and flip the switch (platform admin, `Idempotency-Key`, `{ enabled, reason }`; anyone else gets 404). The flip is audited, is exempt from the switch and the cap, and is not restorable.
+- Switching off cancels queued dead-letter replays; switching back on cancels any requested while it was off. The worker checks the switch before it sends one.
+
 ## Web security
 
 | Control | Rule |

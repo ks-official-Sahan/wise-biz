@@ -133,6 +133,14 @@ At sale: if the variant tracks batches, pick the earliest `expires_on` with posi
 - `(tenant_id, audit_at, audit_public_id)` names the audit row. No foreign key (the log is partitioned); the link and payload hash are checked on read.
 - Index `snapshots_created_idx (created_at)` serves the daily prune.
 
+## Platform flags
+
+`infra.platform_flags(tenant_id, key, enabled, updated_by, updated_at)`, PK `(tenant_id, key)`, one row per flag, `tenant_id` always the nil UUID, RLS forced.
+
+- `platform_writes` (seeded `true`) is the kill switch. A missing row counts as off.
+- Only `wb_platform` reads and updates it. No runtime role inserts or deletes; a migration seeds a new flag.
+- Writers call `infra.platform_writes_enabled()` (`SECURITY DEFINER`; `wb_platform` and `wb_worker` only) inside their transaction. It share-locks the row, so a flip waits for in-flight writes.
+
 ## Multi-currency
 
 - Tenant base currency; branch currency; sale currency = branch currency.

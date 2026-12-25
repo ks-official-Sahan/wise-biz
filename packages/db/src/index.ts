@@ -14,6 +14,7 @@ export type { AppliedMigration, ModuleEntry } from "./migrator.ts";
 export { loadGlobalSchemas, loadRegistry } from "./registry.ts";
 export { countQueries, instrumentPool } from "./query-counter.ts";
 export { appendOutbox } from "./infra/outbox.ts";
+export { platformWritesEnabled } from "./infra/platform-flags.ts";
 export type { OutboxEvent } from "./infra/outbox.ts";
 export {
   claimOutboxBatch,

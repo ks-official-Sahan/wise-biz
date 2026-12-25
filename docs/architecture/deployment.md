@@ -123,6 +123,7 @@ The old Store MCP server keeps working after step 2: nothing is taken from `wb_a
 
 ## Releases and flags
 
+- Platform write switch (infra 0008): run the migrations before the new API and workers; both call `infra.platform_writes_enabled()`. It is seeded on. Flip it with `POST /v1/platform/flags/platform-writes` (`security.md`).
 - Feature flags per tenant/branch/plan (`@wise-biz/entitlements` reads flags + plan). Kill switches for integrations and MCP writes.
 - Mobile: store releases for native changes; OTA (EAS Update) for JS within the same runtime version; minimum version gate via `426`.
 - Desktop: staged rollout (10% → 50% → 100%) through update channels.

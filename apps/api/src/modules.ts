@@ -46,6 +46,7 @@ import type { OrdersDeps } from "@wise-biz/module-orders";
 import type { PaymentsDeps } from "@wise-biz/module-payments";
 import type { OnSyncMetric, RealtimeOptions } from "@wise-biz/module-sync";
 import type { ActiveTenantSetter, TenancyModuleOptions } from "@wise-biz/module-tenancy";
+import type { CapStore } from "@wise-biz/rate-limit";
 import type { ObjectStore } from "@wise-biz/storage";
 import type pg from "pg";
 
@@ -92,6 +93,8 @@ export function createModules(
   billingGateway?: InvoiceGateway,
   /** wb_platform pool for billing's and infra's platform-staff routes (ADR 0051); absent: those routes fail. */
   platformPool?: pg.Pool,
+  /** Redis cap on snapshotted platform writes; absent: they are refused. */
+  writeCap?: CapStore,
 ): readonly WbModule[] {
   // Customers is built first: its terminal quick-create (a sync command) shares the module's key cache.
   // Orders is built before sync: its terminal commands (advance, complete, redeem) go through sync push.
@@ -118,6 +121,7 @@ export function createModules(
     createTenancyModule(sessions, tenancy),
     createBillingModule({
       platformPool,
+      writeCap,
       ...(billingGateway !== undefined && { gateway: billingGateway }),
     }),
     createDevicesModule({

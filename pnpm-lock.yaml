@@ -1301,6 +1301,9 @@ importers:
       '@wise-biz/policy':
         specifier: workspace:*
         version: link:../../packages/policy
+      '@wise-biz/rate-limit':
+        specifier: workspace:*
+        version: link:../../packages/rate-limit
       hono:
         specifier: 4.13.13
         version: 4.13.13

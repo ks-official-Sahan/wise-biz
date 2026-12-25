@@ -39,6 +39,7 @@ import {
   simulatorHandler,
   simulatorHostedPage,
 } from "@wise-biz/payments-adapters/simulator";
+import { nodeRedisCap } from "@wise-biz/rate-limit";
 import { guardFromEnv, storeFromEnv } from "@wise-biz/storage";
 import { createClient } from "redis";
 
@@ -265,6 +266,7 @@ export async function startServer(
         entitlementTokens(env, pool),
         billingGateway(env.BILLING_GATEWAY_SECRET, env.BILLING_GATEWAY_API_URL),
         platformPool,
+        nodeRedisCap(redis),
       ),
       pool,
       ...(readPool && { readPool }),
