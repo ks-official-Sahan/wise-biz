@@ -186,6 +186,31 @@ describe("startServer", () => {
     }
   });
 
+  it("refuses to start when DATABASE_PLATFORM_URL connects as another role", async () => {
+    await expect(
+      startServer({
+        NODE_ENV: "test",
+        LOG_LEVEL: "fatal",
+        DATABASE_URL: db.url("app"),
+        DATABASE_IDENTITY_URL: db.url("identity"),
+        DATABASE_PLATFORM_URL: db.url("app"),
+        AUTH_SECRET: AUTH_SECRET,
+        AUTH_URL: "http://localhost:3001",
+        MAIL_FROM: "no-reply@wise-biz.local",
+        INVITE_SECRET: "integration-invite-secret-".padEnd(40, "x"),
+        PIN_PEPPER: "integration-pin-pepper-".padEnd(40, "x"),
+        CUSTOMER_KEK: "integration-customer-kek-".padEnd(43, "x"),
+        STOREFRONT_SHOPPER_SECRET: "integration-shopper-secret-".padEnd(40, "x"),
+        STORAGE_BUCKET: "test-bucket",
+        STORAGE_ACCESS_KEY_ID: "test-access",
+        STORAGE_SECRET_ACCESS_KEY: "test-secret-not-real",
+        CONSOLE_URL: "http://localhost:3001",
+        REDIS_URL: redis.url,
+        PORT: String(await freePort()),
+      }),
+    ).rejects.toThrow(/must connect as wb_platform/);
+  });
+
   it("still enforces the production env guard", async () => {
     await expect(
       startServer({

@@ -5,7 +5,14 @@ import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 
 export type Db = NodePgDatabase;
 
+/** The pool's connection is not the database role it was built for. */
+export class DbRoleError extends Error {
+  override name = "DbRoleError";
+}
+
 export interface PoolOptions {
+  /** The only database role a connection may have (`current_user`). Any other connection is refused and dropped. */
+  requireRole?: string;
   max?: number;
   applicationName?: string;
   statementTimeoutMs?: number;
@@ -57,6 +64,7 @@ export function createPool(url: string, opts: PoolOptions = {}): pg.Pool {
   if (production) assertTls(url, opts.ssl);
   const statement = String(Math.trunc(opts.statementTimeoutMs ?? 15_000));
   const idleTx = String(Math.trunc(opts.idleInTxTimeoutMs ?? 30_000));
+  const role = opts.requireRole;
   const pool = new pg.Pool({
     connectionString: url,
     max: opts.max ?? 10,
@@ -64,12 +72,40 @@ export function createPool(url: string, opts: PoolOptions = {}): pg.Pool {
     connectionTimeoutMillis: opts.connectionTimeoutMs ?? 5000,
     ...(opts.ssl === undefined ? {} : { ssl: opts.ssl }),
     options: `-c statement_timeout=${statement} -c idle_in_transaction_session_timeout=${idleTx}`,
+    // pg-pool runs `verify` once on each new connection, before anyone gets it. A plain query with no session state, so
+    // a transaction-mode pooler (Neon) is fine.
+    ...(role !== undefined && {
+      verify: (client: pg.PoolClient, done: (err?: Error) => void) => {
+        client.query<{ role: string }>("select current_user as role").then(({ rows }) => {
+          const actual = rows[0]?.role;
+          done(
+            actual === role
+              ? undefined
+              : new DbRoleError(`database pool must connect as ${role}, not ${String(actual)}`),
+          );
+        }, done);
+      },
+    }),
   });
   // Idle clients can die (failover, terminate); without a listener Node would crash. pg evicts them.
   pool.on("error", (err: Error) => {
     opts.onError?.(err);
   });
   return pool;
+}
+
+/**
+ * Startup check for a pool built with `requireRole`: throws on the wrong role. Returns false when the database cannot be
+ * reached; the service may then start, because every later connection is checked before use.
+ */
+export async function checkPoolRole(pool: pg.Pool): Promise<boolean> {
+  try {
+    await pool.query("select 1");
+    return true;
+  } catch (err) {
+    if (err instanceof DbRoleError) throw err;
+    return false;
+  }
 }
 
 /** Drizzle instance bound to a pool (typed tables, no hidden queries). */

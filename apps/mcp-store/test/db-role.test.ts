@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 
 import { createPool, loadRegistry, migrate, withTenantTx } from "@wise-biz/db";
@@ -200,6 +201,195 @@ describe("wb_store_mcp", () => {
     await expect(inTenant(sql)).rejects.toMatchObject({ code: "42501" });
   });
 
+  it("has only restrictive policies of its own, listed here", async () => {
+    const r = await admin.query<{ line: string; permissive: string }>(
+      `select schemaname || '.' || tablename || ' ' || cmd || ' ' || policyname
+              || coalesce(' using ' || qual, '') || coalesce(' check ' || with_check, '') as line, permissive
+         from pg_policies where 'wb_store_mcp' = any(roles) order by schemaname, tablename, policyname`,
+    );
+    expect(r.rows.every((x) => x.permissive === "RESTRICTIVE")).toBe(true);
+    expect(r.rows.map((x) => x.line.replaceAll(/\s+/g, " "))).toMatchInlineSnapshot(`
+      [
+        "audit.audit_log INSERT store_mcp_actor check (actor_type = 'mcp'::text)",
+        "devices.devices UPDATE store_mcp_suspend using (status = ANY (ARRAY['active'::text, 'suspended'::text])) check (status = 'suspended'::text)",
+        "infra.idempotency_keys ALL store_mcp_keys using (key ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:mcp-'::text) check (key ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:mcp-'::text)",
+        "infra.outbox INSERT store_mcp_events check (((((((((topic = 'pricing'::text) AND (type = 'pricing.price.changed'::text)) OR ((topic = 'pricing'::text) AND (type = 'pricing.promotion.archived'::text))) OR ((topic = 'inventory'::text) AND (type = 'inventory.movement.recorded'::text))) OR ((topic = 'inventory'::text) AND (type = 'inventory.balance.negative'::text))) OR ((topic = 'tenancy.tenant'::text) AND (type = 'tenancy.member.roles_changed'::text))) OR ((topic = 'devices.device'::text) AND (type = 'devices.device.status_changed'::text))) OR ((topic = 'theming'::text) AND (type = 'theming.theme.published'::text))) AND ((payload ->> 'type'::text) = type) AND ((payload ->> 'tenantId'::text) = (tenant_id)::text) AND ((NOT COALESCE(((payload -> 'data'::text) ? 'tenantId'::text), false)) OR (((payload -> 'data'::text) ->> 'tenantId'::text) = (tenant_id)::text)))",
+        "pricing.promotions UPDATE store_mcp_archive_promotion check (status = 'archived'::text)",
+        "pricing.promotions INSERT store_mcp_draft_promotion check (status = 'draft'::text)",
+        "procurement.po_lines DELETE store_mcp_draft_lines_delete using (EXISTS ( SELECT 1 FROM procurement.purchase_orders p WHERE ((p.tenant_id = po_lines.tenant_id) AND (p.id = po_lines.purchase_order_id) AND (p.status = 'draft'::text))))",
+        "procurement.po_lines INSERT store_mcp_draft_lines_insert check (EXISTS ( SELECT 1 FROM procurement.purchase_orders p WHERE ((p.tenant_id = po_lines.tenant_id) AND (p.id = po_lines.purchase_order_id) AND (p.status = 'draft'::text))))",
+        "procurement.purchase_orders INSERT store_mcp_draft_po check (status = 'draft'::text)",
+        "tenancy.membership_roles DELETE store_mcp_no_owner_delete using (EXISTS ( SELECT 1 FROM tenancy.roles r WHERE ((r.tenant_id = membership_roles.tenant_id) AND (r.id = membership_roles.role_id) AND (r.name <> 'owner'::text))))",
+        "tenancy.membership_roles INSERT store_mcp_no_owner_insert check (EXISTS ( SELECT 1 FROM tenancy.roles r WHERE ((r.tenant_id = membership_roles.tenant_id) AND (r.id = membership_roles.role_id) AND (r.name <> 'owner'::text))))",
+      ]
+    `);
+  });
+
+  const event = (over: { tenantId?: string; type?: string; data?: object } = {}, type: string) => ({
+    type: over.type ?? type,
+    tenantId: over.tenantId ?? tenantId,
+    ...(over.data !== undefined && { data: over.data }),
+  });
+  const publish = (topic: string, type: string, payload: object) =>
+    inTenant(
+      `insert into infra.outbox (tenant_id, id, topic, key, type, version, payload, headers)
+       values ($1, uuidv7(), $2, 'k', $3, 1, $4::jsonb, '{}')`,
+      [tenantId, topic, type, JSON.stringify(payload)],
+    );
+  const EMITTED = [
+    ["pricing", "pricing.price.changed"],
+    ["pricing", "pricing.promotion.archived"],
+    ["inventory", "inventory.movement.recorded"],
+    ["inventory", "inventory.balance.negative"],
+    ["tenancy.tenant", "tenancy.member.roles_changed"],
+    ["devices.device", "devices.device.status_changed"],
+    ["theming", "theming.theme.published"],
+  ] as const;
+
+  it.each(EMITTED)("publishes %s %s", async (topic, type) => {
+    await publish(topic, type, event({ data: {} }, type));
+    await publish(topic, type, event({ data: { tenantId } }, type));
+    await publish(topic, type, event({}, type));
+  });
+
+  it.each([
+    ["a billing event", "billing", "billing.entitlements.changed", {}],
+    ["a sales event", "sales", "sales.sale.completed", {}],
+    ["an emitted type on another topic", "billing", "pricing.price.changed", {}],
+    ["a payload of another type", "pricing", "pricing.price.changed", { type: "billing.x" }],
+    ["a payload of another tenant", "pricing", "pricing.price.changed", { tenantId: uuidv7() }],
+    [
+      "data of another tenant",
+      "tenancy.tenant",
+      "tenancy.member.roles_changed",
+      { data: { tenantId: uuidv7() } },
+    ],
+  ])("cannot publish %s", async (_what, topic, type, over) => {
+    await expect(publish(topic, type, event(over, type))).rejects.toMatchObject({ code: "42501" });
+  });
+
+  it("neither gives nor takes the owner role", async () => {
+    const [owner, cashier, member] = [uuidv7(), uuidv7(), uuidv7()];
+    await admin.query(
+      `insert into tenancy.roles (tenant_id, id, name) values ($1, $2, 'owner'), ($1, $3, 'cashier')`,
+      [tenantId, owner, cashier],
+    );
+    await admin.query(
+      "insert into tenancy.memberships (tenant_id, id, user_id) values ($1, $2, $3)",
+      [tenantId, member, uuidv7()],
+    );
+    const give = `insert into tenancy.membership_roles (tenant_id, membership_id, role_id)
+                  values ($1, $2, $3)`;
+    await expect(inTenant(give, [tenantId, member, owner])).rejects.toMatchObject({
+      code: "42501",
+    });
+    await admin.query(give, [tenantId, member, owner]);
+    await inTenant(give, [tenantId, member, cashier]);
+    const removed = await inTenant(
+      "delete from tenancy.membership_roles where membership_id = $1",
+      [member],
+    );
+    expect(removed.rowCount).toBe(1);
+    const left = await admin.query(
+      "select role_id from tenancy.membership_roles where membership_id = $1",
+      [member],
+    );
+    expect(left.rows).toEqual([{ role_id: owner }]);
+  });
+
+  it("only suspends a device that is active or already suspended", async () => {
+    const statuses = ["active", "suspended", "pending", "revoked", "blacklisted"];
+    const ids = new Map(statuses.map((s) => [s, uuidv7()]));
+    for (const [status, id] of ids) {
+      await admin.query(
+        `insert into devices.devices (id, tenant_id, branch_id, name, platform, app_version, status, public_key,
+           enrolled_by) values ($1, $2, $3, 'Till', 'android', '1', $4, $5, $3)`,
+        [id, tenantId, uuidv7(), status, randomBytes(32)],
+      );
+    }
+    const set = (from: string, to: string) =>
+      inTenant("update devices.devices set status = $2 where id = $1", [ids.get(from), to]);
+    for (const from of ["pending", "revoked", "blacklisted"]) {
+      expect((await set(from, "suspended")).rowCount, from).toBe(0);
+      expect((await set(from, "active")).rowCount, from).toBe(0);
+    }
+    await expect(set("suspended", "active")).rejects.toMatchObject({ code: "42501" });
+    await expect(set("active", "revoked")).rejects.toMatchObject({ code: "42501" });
+    expect((await set("active", "suspended")).rowCount).toBe(1);
+    const after = await admin.query<{ id: string; status: string }>(
+      "select id, status from devices.devices where tenant_id = $1",
+      [tenantId],
+    );
+    const now = new Map(after.rows.map((x) => [x.id, x.status]));
+    expect(statuses.map((s) => now.get(ids.get(s) ?? ""))).toEqual([
+      "suspended",
+      "suspended",
+      "pending",
+      "revoked",
+      "blacklisted",
+    ]);
+  });
+
+  it("creates purchase orders and their lines in draft only", async () => {
+    const supplier = uuidv7();
+    await admin.query(
+      `insert into procurement.suppliers (tenant_id, id, name, currency) values ($1, $2, 'S', 'USD')`,
+      [tenantId, supplier],
+    );
+    let no = 0;
+    const order = (pool: (sql: string, p: unknown[]) => Promise<unknown>, status: string) => {
+      const id = uuidv7();
+      no += 1;
+      return pool(
+        `insert into procurement.purchase_orders (tenant_id, id, po_no, supplier_id, branch_id, location_id,
+           currency, status, created_by) values ($1, $2, $3, $4, $2, $2, 'USD', $5, $2)`,
+        [tenantId, id, no, supplier, status],
+      ).then(() => id);
+    };
+    const addLine = `insert into procurement.po_lines (tenant_id, purchase_order_id, line, variant_id,
+      ordered_qty, unit_cost_minor) values ($1, $2, $3, $4, 1, 1)`;
+    await expect(order(inTenant, "sent")).rejects.toMatchObject({ code: "42501" });
+    const draft = await order(inTenant, "draft");
+    const sent = await order((sql, p) => admin.query(sql, p), "sent");
+    await inTenant(addLine, [tenantId, draft, 1, uuidv7()]);
+    await expect(inTenant(addLine, [tenantId, sent, 1, uuidv7()])).rejects.toMatchObject({
+      code: "42501",
+    });
+    await admin.query(addLine, [tenantId, sent, 1, uuidv7()]);
+    const del = "delete from procurement.po_lines where purchase_order_id = $1";
+    expect((await inTenant(del, [sent])).rowCount).toBe(0);
+    expect((await inTenant(del, [draft])).rowCount).toBe(1);
+  });
+
+  it("creates promotions as drafts and only archives them", async () => {
+    const insert = `insert into pricing.promotions (tenant_id, id, name, status, target, effect, published_at)
+      values ($1, $2, 'P', $3, '{}', '{}', case when $3 = 'published' then now() end)`;
+    await expect(inTenant(insert, [tenantId, uuidv7(), "published"])).rejects.toMatchObject({
+      code: "42501",
+    });
+    const id = uuidv7();
+    await inTenant(insert, [tenantId, id, "draft"]);
+    const to = (status: string) =>
+      inTenant(
+        `update pricing.promotions set status = $2,
+           published_at = case when $2 = 'published' then now() end where id = $1`,
+        [id, status],
+      );
+    await expect(to("published")).rejects.toMatchObject({ code: "42501" });
+    expect((await to("archived")).rowCount).toBe(1);
+  });
+
+  it("writes audit rows as mcp only", async () => {
+    const insert = `insert into audit.audit_log (tenant_id, actor_type, actor_id, action, entity, request_id)
+      values ($1, $2, 'a', 'test.x', 'test', 'r')`;
+    await inTenant(insert, [tenantId, "mcp"]);
+    for (const actor of ["user", "system", "device"]) {
+      await expect(inTenant(insert, [tenantId, actor]), actor).rejects.toMatchObject({
+        code: "42501",
+      });
+    }
+  });
+
   it("returns no rows without a tenant", async () => {
     const r = await store.query("select tenant_id from tenancy.tenants");
     expect(r.rows).toEqual([]);
@@ -210,6 +400,7 @@ describe("wb_store_mcp", () => {
         (tenant_id, key, request_hash, status, response_status, response_body, response_headers, expires_at)
       values ($1, $2, 'h', 'completed', 201, '{}', '{}', now() + interval '1 hour')`;
     await admin.query(insert, [tenantId, `${uuidv7()}:api-client-key`]);
+    await admin.query(insert, [tenantId, `${uuidv7()}:x:mcp-inside`]);
     await inTenant(insert, [tenantId, `${uuidv7()}:mcp-own-key`]);
     const r = await inTenant("select key from infra.idempotency_keys");
     expect(r.rows).toEqual([{ key: expect.stringMatching(/:mcp-own-key$/) as string }]);

@@ -11,4 +11,19 @@ GRANT UPDATE (request_hash, status, response_status, response_body, response_hea
 -- Only keys shaped like its own writes (`<userId>:mcp-...`, apps/mcp-store/src/command.ts). An API client picks its
 -- own key suffix, so one that starts with `mcp-` is visible too.
 CREATE POLICY store_mcp_keys ON infra.idempotency_keys AS RESTRICTIVE FOR ALL TO wb_store_mcp
-  USING (key LIKE '%:mcp-%') WITH CHECK (key LIKE '%:mcp-%');
+  USING (key ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:mcp-')
+  WITH CHECK (key ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:mcp-');
+-- Only the events the Store tools' commands emit, with an envelope that agrees with the row.
+CREATE POLICY store_mcp_events ON infra.outbox AS RESTRICTIVE FOR INSERT TO wb_store_mcp
+  WITH CHECK (
+    (topic, type) IN (
+      ('pricing', 'pricing.price.changed'),
+      ('pricing', 'pricing.promotion.archived'),
+      ('inventory', 'inventory.movement.recorded'),
+      ('inventory', 'inventory.balance.negative'),
+      ('tenancy.tenant', 'tenancy.member.roles_changed'),
+      ('devices.device', 'devices.device.status_changed'),
+      ('theming', 'theming.theme.published'))
+    AND payload ->> 'type' = type
+    AND payload ->> 'tenantId' = tenant_id::text
+    AND (NOT coalesce(payload -> 'data' ? 'tenantId', false) OR payload -> 'data' ->> 'tenantId' = tenant_id::text));

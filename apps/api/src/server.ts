@@ -1,5 +1,5 @@
 import { serve } from "@hono/node-server";
-import { createPool, instrumentPool } from "@wise-biz/db";
+import { checkPoolRole, createPool, instrumentPool } from "@wise-biz/db";
 import {
   assertProductionEnv,
   authEnv,
@@ -133,6 +133,7 @@ export async function startServer(
   const platformPool = createPool(env.DATABASE_PLATFORM_URL, {
     max: Math.min(env.DATABASE_POOL_MAX, 3),
     applicationName: "wb-api-platform",
+    requireRole: "wb_platform",
     onError: (err) => {
       logger.warn({ err }, "idle platform postgres client error");
     },
@@ -193,6 +194,9 @@ export async function startServer(
 
   let runningGuard: { stop(): void } | undefined;
   try {
+    if (!(await checkPoolRole(platformPool))) {
+      logger.warn({}, "platform database unreachable at startup: its role is checked on connect");
+    }
     // Not awaited: with an unreachable Redis connect() never settles. The client keeps reconnecting in the background.
     const connecting = redis.connect().catch((err: unknown) => {
       logger.error({ err }, "redis connect failed");

@@ -70,7 +70,7 @@ Only a hash of the token is kept, in Redis, bound to tenant, user, client, tool 
 
 ### Running it
 
-Compose profile `mcp`. Required: `DATABASE_STORE_MCP_URL` (role `wb_store_mcp`, ADR 0052), `DATABASE_MCP_IDENTITY_URL` (role `wb_mcp`), `REDIS_URL`, `AUTH_URL`, `STORE_MCP_URL`, `MCP_AUDIT_HASH_KEY`; the process refuses to start without them.
+Compose profile `mcp`. `change_staff_role` cannot grant or remove the owner role (console only, ADR 0052). Required: `DATABASE_STORE_MCP_URL` (role `wb_store_mcp`, ADR 0052), `DATABASE_MCP_IDENTITY_URL` (role `wb_mcp`), `REDIS_URL`, `AUTH_URL`, `STORE_MCP_URL`, `MCP_AUDIT_HASH_KEY`; the process refuses to start without them.
 
 ## Platform MCP (`apps/mcp-platform`)
 

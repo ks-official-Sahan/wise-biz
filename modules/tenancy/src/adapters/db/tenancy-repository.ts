@@ -541,13 +541,19 @@ export const drizzleTenancyRepository: TenancyRepository = {
 
   async replaceMembershipRoles(tx, tenantId, membershipId, roleIds) {
     // Grant: DELETE on membership_roles. Roles are read fresh per request, so no permissions_version bump is needed.
+    // Only the difference is written: a kept row is neither deleted nor inserted again (the Store MCP role may do
+    // neither to the owner row, ADR 0052). Index: membership_roles_pkey.
     await tx.query(
-      "delete from tenancy.membership_roles where tenant_id = $1 and membership_id = $2",
-      [tenantId, membershipId],
+      `delete from tenancy.membership_roles
+       where tenant_id = $1 and membership_id = $2 and role_id <> all($3::uuid[])`,
+      [tenantId, membershipId, [...roleIds]],
     );
     await tx.query(
       `insert into tenancy.membership_roles (tenant_id, membership_id, role_id)
-       select $1::uuid, $2::uuid, x.role_id from unnest($3::uuid[]) as x(role_id)`,
+       select $1::uuid, $2::uuid, x.role_id from unnest($3::uuid[]) as x(role_id)
+       where not exists (
+         select 1 from tenancy.membership_roles mr
+         where mr.tenant_id = $1 and mr.membership_id = $2 and mr.role_id = x.role_id)`,
       [tenantId, membershipId, [...roleIds]],
     );
   },

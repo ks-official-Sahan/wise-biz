@@ -1,5 +1,5 @@
 import { serve } from "@hono/node-server";
-import { createPool } from "@wise-biz/db";
+import { checkPoolRole, createPool } from "@wise-biz/db";
 import {
   assertProductionEnv,
   defineEnv,
@@ -41,7 +41,11 @@ const logger = createLogger(env.LOG_LEVEL);
 const pool = createPool(env.DATABASE_STORE_MCP_URL, {
   max: env.DATABASE_POOL_MAX,
   applicationName: "wb-mcp",
+  requireRole: "wb_store_mcp",
 });
+if (!(await checkPoolRole(pool))) {
+  logger.warn({}, "database unreachable at startup: its role is checked on each new connection");
+}
 const identityPool = createPool(env.DATABASE_MCP_IDENTITY_URL, {
   max: Math.min(env.DATABASE_POOL_MAX, 10),
   applicationName: "wb-mcp-identity",

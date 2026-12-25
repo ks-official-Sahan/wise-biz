@@ -1,4 +1,4 @@
-export { createDb, createPool } from "./pool.ts";
+export { checkPoolRole, createDb, createPool, DbRoleError } from "./pool.ts";
 export type { Db, PoolOptions } from "./pool.ts";
 export { isUuidV7, withLookupTx, withTenantTx, withUserTx } from "./tx.ts";
 export { isReplicaUnavailable, withReadTx } from "./read-tx.ts";

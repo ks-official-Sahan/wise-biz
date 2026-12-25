@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { createServer } from "node:net";
 import { join } from "node:path";
 
+import { testDatabase } from "@wise-biz/testing/containers";
 import { describe, expect, it, vi } from "vitest";
 
 const APP = join(import.meta.dirname, "..");
@@ -60,6 +61,26 @@ describe("main.ts", () => {
     } finally {
       app.child.kill("SIGKILL");
       await app.exited;
+    }
+  });
+
+  it("refuses to start when the tool pool connects as another role", async () => {
+    const db = await testDatabase();
+    // The password travels in PGPASSWORD: production mode refuses the test container's dev password in the URL.
+    const url = new URL(db.url("app"));
+    url.password = "";
+    try {
+      const app = boot({
+        ...ENV,
+        DATABASE_STORE_MCP_URL: url.href,
+        PGPASSWORD: "wb_app",
+        STORE_MCP_PORT: String(await freePort()),
+      });
+      expect(await app.exited).not.toBe(0);
+      expect(app.output()).toContain("wb_store_mcp");
+      expect(app.output()).not.toContain(url.href);
+    } finally {
+      await db.drop();
     }
   });
 

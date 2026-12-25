@@ -2055,6 +2055,38 @@ describe("change_staff_role", () => {
     await client.close();
   });
 
+  it("leaves granting and removing the owner role to the console, even for an owner", async () => {
+    const t = await team("owner");
+    const cashier = await t.member("cashier");
+    const coOwner = await t.member("owner");
+    const client = await connect(t.token);
+    for (const args of [
+      { membershipId: cashier, roleIds: [t.roles.owner] },
+      { membershipId: coOwner, roleIds: [t.roles.manager] },
+    ]) {
+      const res = await call(client, "change_staff_role", args);
+      expect(res.isError).toBe(true);
+      expect(textOf(res)).toContain("only in the console");
+    }
+    expect(await redis.keys(`mcp:confirm:${t.tenantId}:*`)).toEqual([]);
+    expect(await rolesOf(cashier)).toEqual(["cashier"]);
+    expect(await rolesOf(coOwner)).toEqual(["owner"]);
+    expect(await trail("tenancy", t.tenantId)).toEqual(NOTHING);
+
+    // An owner's other roles can still be edited: the owner row is left as it is.
+    await confirm(client, "change_staff_role", {
+      membershipId: coOwner,
+      roleIds: [t.roles.owner, t.roles.manager],
+    });
+    expect(await rolesOf(coOwner)).toEqual(["manager", "owner"]);
+    await confirm(client, "change_staff_role", {
+      membershipId: coOwner,
+      roleIds: [t.roles.owner, t.roles.cashier],
+    });
+    expect(await rolesOf(coOwner)).toEqual(["cashier", "owner"]);
+    await client.close();
+  });
+
   it("re-checks at confirmation: a target promoted to owner in between is untouchable", async () => {
     const t = await team("manager", ["tenancy:manage"]);
     const membershipId = await t.member("cashier");
