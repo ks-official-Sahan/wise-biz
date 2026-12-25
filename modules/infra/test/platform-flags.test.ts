@@ -143,6 +143,15 @@ function signal() {
   return { done, fire };
 }
 
+/** The statements of the sessions blocked on a lock in this database. */
+const blocked = async () =>
+  (
+    await admin.query<{ query: string }>(
+      "select query from pg_stat_activity where wait_event_type = 'Lock' and datname = current_database()",
+    )
+  ).rows.map((r) => r.query);
+const FLAG_LOCK = /from infra\.platform_flags .*for update/;
+
 /** True once some session is blocked on a lock. */
 const someoneWaits = async () =>
   (
@@ -345,11 +354,79 @@ describe("queued dead-letter replays", () => {
     });
     await started.done;
     const res = off();
+    // The flip must stop at the flag row, not later at the dead letter the worker also holds.
     await vi.waitFor(async () => {
-      expect(await someoneWaits()).toBe(true);
+      expect(await blocked()).not.toEqual([]);
     });
+    expect(await blocked()).toEqual([expect.stringMatching(FLAG_LOCK)]);
     gate.fire();
     expect(await sending).toBe(1);
     expect(await (await res).json()).toEqual({ enabled: false, cancelledReplays: 0 });
+  });
+});
+
+describe("replay and discard batches", () => {
+  const batch = (kind: "replay" | "discard", ids: object[], key: string = uuidv7()) =>
+    staff.request(`/v1/platform/dead-letters/${kind}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "idempotency-key": key },
+      body: JSON.stringify({ reason: "r", ids }),
+    });
+  const snapshot = async () => ({
+    rows: (await admin.query("select * from infra.dead_letters order by id")).rows,
+    audit: (await admin.query("select count(*)::int as n from audit.audit_log")).rows,
+    keys: (await admin.query("select count(*)::int as n from infra.idempotency_keys")).rows,
+  });
+
+  it.each(["replay", "discard"] as const)(
+    "%s is refused while off, with nothing written",
+    async (kind) => {
+      const t = uuidv7();
+      const id = await park(t, "c1", false);
+      await off();
+      const before = await snapshot();
+      const res = await batch(kind, [{ tenantId: t, id }]);
+      expect(res.status).toBe(409);
+      expect(await res.json()).toMatchObject({ code: "CONFLICT" });
+      expect(await snapshot()).toEqual(before);
+    },
+  );
+
+  it("a completed batch still replays its stored result while off", async () => {
+    const t = uuidv7();
+    const ids = [{ tenantId: t, id: await park(t, "c1", false) }];
+    const key = uuidv7();
+    const first = await (await batch("replay", ids, key)).text();
+    await off();
+    const again = await batch("replay", ids, key);
+    expect(again.status).toBe(200);
+    expect(again.headers.get("idempotency-replayed")).toBe("true");
+    expect(await again.text()).toBe(first);
+  });
+
+  it("a request in flight during a flip leaves no queued replay", async () => {
+    const t = uuidv7();
+    const id = await park(t, "c1", false);
+    const holder = await admin.connect();
+    try {
+      // Stops the request between its dead-letter update and its commit.
+      await holder.query("begin");
+      await holder.query("lock table audit.audit_log in share mode");
+      const request = Promise.resolve(batch("replay", [{ tenantId: t, id }]));
+      await vi.waitFor(async () => {
+        expect(await blocked()).toHaveLength(1);
+      });
+      const flipped = off();
+      await vi.waitFor(async () => {
+        expect(await blocked()).toHaveLength(2);
+      });
+      await holder.query("commit");
+      expect((await request).status).toBe(200);
+      expect((await flipped).status).toBe(200);
+      expect(await pending()).toBe(0);
+    } finally {
+      await holder.query("rollback");
+      holder.release();
+    }
   });
 });

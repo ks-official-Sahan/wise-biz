@@ -128,7 +128,7 @@ Overrides: when an operator lacks permission (edit qty after add, price override
 - Cap: 20 writes a minute per admin and 60 in total, checked and charged atomically in Redis; a bulk call costs one per row. Over it: `429 RATE_LIMITED` with `Retry-After`. Redis missing, slow or failing: `503 RATE_LIMIT_UNAVAILABLE`.
 - A replay of a completed idempotent command returns the stored result without either check.
 - `GET` and `POST /v1/platform/flags/platform-writes` read and flip the switch (platform admin, `Idempotency-Key`, `{ enabled, reason }`; anyone else gets 404). The flip is audited (platform audit scope `00000000-0000-7000-8000-000000000000`, so the chainer seals it), is exempt from the switch and the cap, and is not restorable.
-- Switching off cancels queued dead-letter replays; switching back on cancels any requested while it was off. The worker checks the switch before it sends one.
+- Dead-letter replay and discard requests check the switch too (`409 CONFLICT` while off; no write cap yet). Switching off cancels queued replays, switching back on clears any still queued, and the worker checks the switch before it sends one.
 
 ## Web security
 

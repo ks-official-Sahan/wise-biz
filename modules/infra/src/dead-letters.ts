@@ -1,6 +1,11 @@
 import { createHash } from "node:crypto";
 
-import { appendAudit, lockIdempotencyKey, saveIdempotencyResponse } from "@wise-biz/db";
+import {
+  appendAudit,
+  lockIdempotencyKey,
+  platformWritesEnabled,
+  saveIdempotencyResponse,
+} from "@wise-biz/db";
 import { withPlatformTx } from "@wise-biz/db/platform";
 import { DomainError } from "@wise-biz/errors";
 import {
@@ -272,6 +277,9 @@ export function mountDeadLetterRoutes(
             "IDEMPOTENCY_MISMATCH",
             `${IDEMPOTENCY_HEADER} was used with a different request`,
           );
+        // Flag lock before any dead-letter row: a flip waits for this batch, and both lock in the same order.
+        if (!(await platformWritesEnabled(tx)))
+          throw new DomainError("CONFLICT", "Platform writes are switched off");
         await tx.query("select set_config('app.tenant_id', '', true)");
         const result = await (async () => {
           // Target set: open rows only (replay also needs the stored envelope and no pending request).

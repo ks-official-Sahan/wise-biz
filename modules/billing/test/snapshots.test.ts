@@ -9,7 +9,7 @@ import { toProblem } from "@wise-biz/errors";
 import { uuidv7 } from "@wise-biz/ids";
 import { PLATFORM_ADMIN_ROLE } from "@wise-biz/policy";
 import { testDatabase } from "@wise-biz/testing/containers";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { createEntitlementStore } from "../src/entitlement-store.ts";
 import { createBillingModule } from "../src/index.ts";
@@ -526,6 +526,44 @@ describe("write guard", () => {
     expect(seen).toEqual([
       [[expect.stringMatching(/^rl:platform-write:admin:/), "rl:platform-write:global"], 1],
     ]);
+  });
+
+  it("makes a flip wait for an in-flight trial extend", async () => {
+    const t = await tenant();
+    const blocked = async () =>
+      (
+        await admin.query<{ query: string }>(
+          "select query from pg_stat_activity where wait_event_type = 'Lock' and datname = current_database()",
+        )
+      ).rows.map((r) => r.query);
+    const holder = await admin.connect();
+    try {
+      // Stops the extension after its guard, before it commits.
+      await holder.query("begin");
+      await holder.query("lock table audit.audit_log in share mode");
+      const request = Promise.resolve(
+        send(staff(), "POST", TRIAL, { tenantId: t, days: 1, reason: "r" }),
+      );
+      await vi.waitFor(async () => {
+        expect(await blocked()).toHaveLength(1);
+      });
+      let flipped = false;
+      const flip = flag(false).then(() => {
+        flipped = true;
+      });
+      await vi.waitFor(async () => {
+        expect(await blocked()).toContainEqual(
+          expect.stringMatching(/update infra\.platform_flags/),
+        );
+      });
+      expect(flipped).toBe(false);
+      await holder.query("commit");
+      expect((await request).status).toBe(200);
+      await flip;
+    } finally {
+      await holder.query("rollback");
+      holder.release();
+    }
   });
 
   it("replays a completed command without the switch or the cap", async () => {

@@ -33,6 +33,16 @@ describe("platform write cap on real Redis", () => {
     expect(await client.get("rl:platform-write:global")).toBe("20");
   });
 
+  it("expires both counters within the window", async () => {
+    const admin = uuidv7();
+    expect(await take(admin)).toBe(0);
+    for (const key of [`rl:platform-write:admin:${admin}`, "rl:platform-write:global"]) {
+      const ttl = await client.pTTL(key);
+      expect(ttl).toBeGreaterThan(0);
+      expect(ttl).toBeLessThanOrEqual(60_000);
+    }
+  });
+
   it("allows 60 a minute in total", async () => {
     for (let a = 0; a < 3; a++) expect(await take(uuidv7(), 20)).toBe(0);
     const fourth = uuidv7();

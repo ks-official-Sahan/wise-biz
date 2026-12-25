@@ -136,7 +136,7 @@ export function mountPlatformFlagRoutes(
           "update infra.platform_flags set enabled = $3, updated_by = $4, updated_at = now() where tenant_id = $1 and key = $2",
           [PLATFORM_SCOPE, FLAG, enabled, actorId],
         );
-        // Turning on again also drops what was requested while off: nothing queued around an outage goes out.
+        // Turning on again also clears anything still queued from while it was off.
         const cancelledReplays =
           enabled && was ? 0 : await cancelQueuedReplays(tx, { actorId, reason, requestId });
         await scope(tx, PLATFORM_AUDIT_SCOPE);
