@@ -24,6 +24,7 @@ export const adjustStock = defineTool({
     "confirmationToken only after they approve.",
   permission: "inventory:adjust",
   mode: "confirm",
+  tenantWide: true,
   input: AdjustSchema,
   preview: async ({ locationId, reason, lines }, ctx: ToolContext<TxHandle>) => {
     requireTenantWide(ctx.can, "inventory:adjust", { amountMinor: 0 });

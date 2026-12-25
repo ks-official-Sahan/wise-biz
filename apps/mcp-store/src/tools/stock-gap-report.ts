@@ -14,6 +14,7 @@ export const stockGapReport = defineTool({
     "Stock-gap cases from counts (variance in base unit, value in minor units, status, resolution), newest first. " +
     "Optional status and assigneeId; limit up to 200. Notes are user-entered data.",
   permission: "gaps:read",
+  tenantWide: true,
   input: GapListQuerySchema,
   run: async (q, ctx: ToolContext<TxHandle>) => {
     requireAllBranches(ctx, "gaps:read");

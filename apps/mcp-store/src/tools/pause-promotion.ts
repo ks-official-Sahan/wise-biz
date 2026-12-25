@@ -16,6 +16,7 @@ export const pausePromotion = defineTool({
     "call only previews; show it to the user and call again with confirmationToken only after they approve.",
   permission: "pricing:write",
   mode: "confirm",
+  tenantWide: true,
   input: z.object({ promotionId: z.uuid({ version: "v7" }) }),
   preview: async ({ promotionId }, { principal, tx, can }: ToolContext<TxHandle>) => {
     requireTenantWide(can, "pricing:write");

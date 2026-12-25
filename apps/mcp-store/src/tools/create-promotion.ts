@@ -16,6 +16,7 @@ export const createPromotion = defineTool({
     "again with confirmationToken only after they approve.",
   permission: "pricing:write",
   mode: "confirm",
+  tenantWide: true,
   input: CreatePromotionSchema,
   preview: async (promotion, { principal, tx, can }: ToolContext<TxHandle>) => {
     requireTenantWide(can, "pricing:write");

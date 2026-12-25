@@ -28,6 +28,7 @@ export const suspendDevice = defineTool({
     "call only previews; show it to the user and call again with confirmationToken only after they approve.",
   permission: "devices:manage",
   mode: "confirm",
+  tenantWide: true,
   input,
   preview: async ({ deviceId }, ctx: ToolContext<TxHandle>) => {
     requireTenantWide(ctx.can, "devices:manage");

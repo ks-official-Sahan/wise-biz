@@ -45,6 +45,7 @@ export const changeStaffRole = defineTool({
     "it to the user and call again with confirmationToken only after they approve.",
   permission: "tenancy:manage",
   mode: "confirm",
+  tenantWide: true,
   input,
   preview: async (args, ctx: ToolContext<TxHandle>) => {
     requireTenantWide(ctx.can, "tenancy:manage");

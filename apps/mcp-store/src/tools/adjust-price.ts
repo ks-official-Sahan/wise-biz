@@ -29,6 +29,7 @@ export const adjustPrice = defineTool({
     "with confirmationToken only after they approve.",
   permission: "pricing:write",
   mode: "confirm",
+  tenantWide: true,
   input: z.object({
     priceListId: z.uuid({ version: "v7" }),
     prices: SetPricesSchema.shape.prices.max(MAX_WRITE_ROWS),

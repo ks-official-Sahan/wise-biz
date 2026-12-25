@@ -14,6 +14,7 @@ export const lowStock = defineTool({
   description:
     "Number of variants below their minimum, per location (the low-stock evaluator's flags).",
   permission: "inventory:read",
+  tenantWide: true,
   input: z.object({}),
   run: async (_args, ctx: ToolContext<TxHandle>) => {
     requireAllBranches(ctx, "inventory:read");

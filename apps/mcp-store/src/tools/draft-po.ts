@@ -23,6 +23,7 @@ export const draftPo = defineTool({
     "previews; show it to the user and call again with confirmationToken only after they approve.",
   permission: "procurement:write",
   mode: "confirm",
+  tenantWide: true,
   // The shape only: the schema's `meta` id would turn the tool's root JSON schema into a `$ref`.
   input: z.object(CreatePoSchema.shape),
   preview: async (po, { principal, tx, can }: ToolContext<TxHandle>) => {

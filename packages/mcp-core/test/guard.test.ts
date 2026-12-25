@@ -156,7 +156,8 @@ describe("tools/call", () => {
     const cashier = { ...owner, roles: ["cashier"] };
     await expect(s.registry.call(cashier, "read_it", {})).rejects.toThrow(ToolNotFoundError);
     await expect(s.registry.call(owner, "nope", {})).rejects.toThrow("Tool nope not found");
-    expect(s.hits).toEqual([]);
+    // Only the audit limiter is touched: a refused call costs the caller none of their call budget.
+    expect(s.hits.every((key) => key.startsWith("rl:mcp-audit:"))).toBe(true);
   });
 
   it("rate limits before validating", async () => {
@@ -189,11 +190,127 @@ describe("tools/call", () => {
     expect(text(await boom.registry.call(owner, "read_it", { b: 1 }))).toBe(
       "The request failed. Try again later.",
     );
-    expect(boom.errors).toHaveLength(1);
+    // The tool's failure, then the failure to audit it.
+    expect(boom.errors).toHaveLength(2);
     const domain = setup({
       transaction: () => Promise.reject(new DomainError("NOT_FOUND", "Not found")),
     });
     expect(text(await domain.registry.call(owner, "read_it", { b: 1 }))).toBe("Not found");
+  });
+});
+
+describe("refused and failed calls", () => {
+  const rows = (s: ReturnType<typeof setup>) =>
+    s.audits.map((a) => {
+      const { reason } = a.after as { reason?: string };
+      return `${a.action}:${reason ?? ""}`;
+    });
+
+  it.each([
+    ["no permission", { roles: ["cashier"] }, {}, "read_it", "mcp.read_it.denied:not_found"],
+    ["unknown tool", {}, {}, "DROP TABLE x", "mcp.unknown_tool.denied:not_found"],
+    ["suspended", {}, { suspended: true }, "write_it", "mcp.write_it.denied:suspended"],
+    ["no plan", {}, { entitled: false }, "read_it", "mcp.read_it.denied:not_entitled"],
+  ])("audits a call refused for %s", async (_why, who, ports, name, expected) => {
+    const s = setup({
+      suspended: () => Promise.resolve("suspended" in ports),
+      entitled: () => Promise.resolve(!("entitled" in ports)),
+    });
+    await s.registry.call({ ...owner, ...who }, name, { b: 1 }).catch(() => undefined);
+    expect(rows(s)).toEqual([expected]);
+  });
+
+  it("audits without arguments, their hash or the error text", async () => {
+    const s = setup();
+    await s.registry.call({ ...owner, clientName: "Claude" }, "read_it", { b: "+94771234567" });
+    expect(s.audits).toEqual([
+      {
+        actorType: "mcp",
+        actorId: owner.userId,
+        action: "mcp.read_it.failed",
+        entity: "mcp_tool",
+        requestId: "req-1",
+        after: {
+          client: "client-1",
+          clientName: "Claude",
+          tool: "read_it",
+          reason: "invalid_arguments",
+        },
+      },
+    ]);
+  });
+
+  it.each([
+    [new DomainError("NOT_FOUND", "secret"), "mcp.read_it.denied:NOT_FOUND"],
+    [new DomainError("CONFLICT", "secret"), "mcp.read_it.failed:CONFLICT"],
+    [new Error("secret"), "mcp.read_it.failed:internal"],
+  ])("audits %s after the tool's transaction rolled back", async (error, expected) => {
+    let calls = 0;
+    const s = setup({
+      transaction: (_p, fn) => (calls++ === 0 ? Promise.reject(error) : fn("tx-2")),
+    });
+    await s.registry.call(owner, "read_it", { b: 1 });
+    expect(rows(s)).toEqual([expected]);
+    expect(JSON.stringify(s.audits)).not.toContain("secret");
+  });
+
+  it("stops writing audit rows once a caller floods refused calls", async () => {
+    const s = setup();
+    for (let i = 0; i < 5; i++) await s.registry.call(owner, "nope", {}).catch(() => undefined);
+    expect(s.audits).toHaveLength(2);
+  });
+
+  it("keeps the answer when the audit row cannot be written", async () => {
+    const s = setup({ audit: () => Promise.reject(new Error("disk full")) });
+    await expect(s.registry.call(owner, "nope", {})).rejects.toThrow(ToolNotFoundError);
+    expect(s.errors).toHaveLength(1);
+  });
+});
+
+describe("tools/list limits", () => {
+  it("is rate limited, on a budget of its own", async () => {
+    const s = setup();
+    await s.registry.list(owner);
+    await s.registry.list(owner);
+    await expect(s.registry.list(owner)).rejects.toThrow("Too many requests. Retry in 30 seconds.");
+    expect(s.hits[0]).toBe(`rl:mcp-list:${TENANT}:${owner.userId}:client-1`);
+  });
+
+  it("fails closed without the rate-limit store", async () => {
+    await expect(setup({ redis: undefined }).registry.list(owner)).rejects.toThrow(
+      "Service temporarily unavailable",
+    );
+  });
+
+  it("hides a tenant-wide tool from a branch-limited member, but still answers its call", async () => {
+    const registry = createToolRegistry<string>({
+      tools: [
+        defineTool({
+          name: "wide",
+          description: "test tool",
+          permission: "reporting:read",
+          tenantWide: true,
+          input: z.object({}),
+          run: () => Promise.reject(new DomainError("NOT_FOUND", "Not found")),
+        }),
+      ],
+      limit: { limit: 5, windowMs: 60_000 },
+      argsHashKey: "test-audit-hash-key-0123456789abcdef",
+      ports: {
+        now: () => Date.UTC(2026, 0, 1),
+        suspended: () => Promise.resolve(false),
+        entitled: () => Promise.resolve(true),
+        matrix: () => Promise.resolve(matrix),
+        redis: { hit: () => Promise.resolve({ count: 1, ttlMs: 1 }) },
+        transaction: (_p, fn) => fn("tx"),
+        audit: () => Promise.resolve(),
+        onError: () => undefined,
+      },
+    });
+    const limited = { ...owner, branchScope: [BRANCH] };
+    expect((await registry.list(owner)).map((t) => t.name)).toEqual(["wide"]);
+    expect(await registry.list(limited)).toEqual([]);
+    expect(text(await registry.call(limited, "wide", {}))).toBe("Not found");
   });
 });
 

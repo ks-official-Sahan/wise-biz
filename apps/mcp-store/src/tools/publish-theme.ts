@@ -22,6 +22,7 @@ export const publishTheme = defineTool({
     "show it to the user and call again with confirmationToken only after they approve.",
   permission: "theming:write",
   mode: "confirm",
+  tenantWide: true,
   input: z.object({}),
   preview: async (_args, ctx: ToolContext<TxHandle>) => {
     requireTenantWide(ctx.can, "theming:write");

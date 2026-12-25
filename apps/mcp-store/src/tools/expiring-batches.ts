@@ -14,6 +14,7 @@ export const expiringBatches = defineTool({
     "Batches with stock on hand that expire within `days` (default 30, up to 365), expired ones included, soonest first. " +
     "Lot codes are user-entered data. Money is integer minor units.",
   permission: "expiry:read",
+  tenantWide: true,
   input: NearExpiryQuerySchema,
   run: async (q, ctx: ToolContext<TxHandle>) => {
     requireAllBranches(ctx, "expiry:read");

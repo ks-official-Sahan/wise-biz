@@ -1,6 +1,5 @@
 import { createMcpProtectedRequestHandler } from "@better-auth/mcp";
 import {
-  CLIENT_INFO_META_KEY,
   createMcpHandler,
   McpServer,
   ProtocolError,
@@ -115,7 +114,7 @@ export function createStoreMcp(deps: StoreMcpDeps): (req: Request) => Promise<Re
   });
 
   // Own tool handlers: McpServer's registry would validate arguments before the guard order could run.
-  const mcp = createMcpHandler(({ authInfo, requestInfo }) => {
+  const mcp = createMcpHandler(({ authInfo }) => {
     const principal = authInfo?.extra?.principal as McpPrincipal;
     const mcpServer = new McpServer(
       { name: "wise-biz-store", version: "0.0.0" },
@@ -125,13 +124,9 @@ export function createStoreMcp(deps: StoreMcpDeps): (req: Request) => Promise<Re
     server.setRequestHandler("tools/list", async () => ({
       tools: await registry.list(principal),
     }));
-    server.setRequestHandler("tools/call", async ({ params }, ctx) => {
+    server.setRequestHandler("tools/call", async ({ params }) => {
       try {
-        const envelope = ctx.mcpReq.envelope as Record<string, unknown> | undefined;
-        const info = envelope?.[CLIENT_INFO_META_KEY] as { name?: string } | undefined;
-        // 2025-era clients send their name only on initialize; stateless, so fall back to the user agent.
-        const clientName = info?.name ?? requestInfo?.headers.get("user-agent") ?? undefined;
-        return await registry.call({ ...principal, clientName }, params.name, params.arguments);
+        return await registry.call(principal, params.name, params.arguments);
       } catch (err) {
         if (!(err instanceof ToolNotFoundError)) throw err;
         throw new ProtocolError(ProtocolErrorCode.InvalidParams, err.message);
@@ -159,16 +154,17 @@ export function createStoreMcp(deps: StoreMcpDeps): (req: Request) => Promise<Re
       let principal: McpPrincipal | undefined;
       try {
         // A valid signature is not enough: consent and membership are read on every call, so revoking is immediate.
-        const [consented, membership] = await Promise.all([
-          deps.grants.isActive(userId, clientId, tenantId),
+        const [grant, membership] = await Promise.all([
+          deps.grants.find(userId, clientId, tenantId),
           deps.memberships.loadMembership(userId, tenantId, requestId),
         ]);
-        if (consented && membership !== null) {
+        if (grant !== null && membership !== null) {
           const { roles, branchScope } = membership;
           principal = {
             tenantId,
             userId,
             clientId,
+            clientName: grant.clientName ?? undefined,
             requestId,
             roles,
             branchScope,

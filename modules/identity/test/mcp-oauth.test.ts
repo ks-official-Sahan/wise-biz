@@ -102,6 +102,9 @@ describe("OAuth for MCP clients", () => {
     const grants = createOAuthGrants(h.identityPool);
     expect(await grants.isActive(user.userId, clientId, tenantId)).toBe(true);
     expect(await grants.isActive(user.userId, clientId, uuidv7())).toBe(false);
+    // This client registered without a name; apps/mcp-store covers a named one.
+    expect(await grants.find(user.userId, clientId, tenantId)).toEqual({ clientName: null });
+    expect(await grants.find(user.userId, clientId, uuidv7())).toBeNull();
     await h.adminPool.query("update identity.oauth_clients set disabled = true");
     expect(await grants.isActive(user.userId, clientId, tenantId)).toBe(false);
   });

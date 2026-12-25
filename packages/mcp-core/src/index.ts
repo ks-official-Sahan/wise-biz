@@ -14,7 +14,7 @@ export interface McpPrincipal {
   tenantId: string;
   userId: string;
   clientId: string;
-  /** Self-declared by the MCP client; for the audit trail only, never for a decision. */
+  /** As registered at the authorization server. The client chose it: for the audit trail only, never for a decision. */
   clientName?: string | undefined;
   requestId: string;
   /** The caller's access token, for a tool that calls the API on their behalf. Never logged or audited. */
@@ -65,6 +65,8 @@ interface ToolBase<Tx, S extends z.ZodType, R> {
   permission: Permission;
   /** Writes are refused for suspended tenants. */
   write?: boolean;
+  /** `preview`/`run` refuse a branch-limited member, so it is not listed for one. */
+  tenantWide?: boolean;
   input: S;
   /** Extra per-caller switch (a tenant setting): false hides the tool and answers not found. */
   available?(principal: McpPrincipal): Promise<boolean>;
@@ -133,6 +135,11 @@ const BAD_TOKEN =
   "Confirmation token is invalid or expired. Call again without it for a new preview.";
 
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
+
+type Outcome = "denied" | "failed";
+
+const tooMany = (retryAfterMs: number) =>
+  `Too many requests. Retry in ${String(Math.ceil(retryAfterMs / 1000))} seconds.`;
 
 const writes = (tool: { write?: boolean; mode?: "confirm" | undefined }) =>
   tool.write === true || tool.mode === "confirm";
@@ -229,15 +236,58 @@ export function createToolRegistry<Tx>(opts: {
     }),
   );
 
+  const limitKey = (bucket: string, p: McpPrincipal) =>
+    `rl:${bucket}:${p.tenantId}:${p.userId}:${p.clientId}`;
+
+  const clientOf = (p: McpPrincipal) => ({
+    client: p.clientId,
+    ...(p.clientName !== undefined && { clientName: p.clientName.slice(0, 100) }),
+  });
+
+  /**
+   * The audit row of a refused or failed call, in its own transaction: the tool's has rolled back. No arguments and no
+   * error text, and an unknown tool name is not stored (both are the caller's text).
+   */
+  async function note(p: McpPrincipal, name: string, outcome: Outcome, reason: string) {
+    const tool = byName.has(name) ? name : "unknown_tool";
+    try {
+      // These calls are refused before (or by) the call limit, so their rows have a budget of their own.
+      const over = await takeHits(ports.redis, [
+        { key: limitKey("mcp-audit", p), ...opts.limit },
+      ]).catch(() => 0); // No limiter: keep the row.
+      if (over > 0) return;
+      await ports.transaction(p, (tx) =>
+        ports.audit(tx, {
+          actorType: "mcp",
+          actorId: p.userId,
+          action: `mcp.${tool}.${outcome}`,
+          entity: "mcp_tool",
+          requestId: p.requestId,
+          after: { ...clientOf(p), tool, reason },
+        }),
+      );
+    } catch (err) {
+      ports.onError(err, p, tool);
+    }
+  }
+
   async function guarded(p: McpPrincipal, name: string, args: unknown): Promise<ToolResult> {
+    const refuse = async (outcome: Outcome, reason: string, text: string) => {
+      await note(p, name, outcome, reason);
+      return refusal(text);
+    };
     const tool = byName.get(name);
     if (tool !== undefined && writes(tool) && (await ports.suspended(p.tenantId))) {
-      return refusal(
+      return refuse(
+        "denied",
+        "suspended",
         "Your subscription is suspended. Pay the outstanding invoice in Billing to continue.",
       );
     }
     if (!(await ports.entitled(p.tenantId))) {
-      return refusal(
+      return refuse(
+        "denied",
+        "not_entitled",
         "Your plan does not include the Store MCP server. Upgrade your plan in Billing to use it.",
       );
     }
@@ -250,22 +300,17 @@ export function createToolRegistry<Tx>(opts: {
 
     let retryAfterMs: number;
     try {
-      const key = `rl:mcp:${p.tenantId}:${p.userId}:${p.clientId}`;
-      retryAfterMs = await takeHits(ports.redis, [{ key, ...opts.limit }]);
+      retryAfterMs = await takeHits(ports.redis, [{ key: limitKey("mcp", p), ...opts.limit }]);
     } catch (err) {
       ports.onError(err, p, name);
-      return refusal(UNAVAILABLE);
+      return refuse("failed", "unavailable", UNAVAILABLE);
     }
-    if (retryAfterMs > 0) {
-      return refusal(
-        `Too many requests. Retry in ${String(Math.ceil(retryAfterMs / 1000))} seconds.`,
-      );
-    }
+    if (retryAfterMs > 0) return refuse("denied", "rate_limited", tooMany(retryAfterMs));
 
     const parsed = tool.input.safeParse(args ?? {});
     if (!parsed.success) {
       const issues = parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`);
-      return refusal(`Invalid arguments: ${issues.join("; ")}`);
+      return refuse("failed", "invalid_arguments", `Invalid arguments: ${issues.join("; ")}`);
     }
 
     const argsHmac = createHmac("sha256", opts.argsHashKey)
@@ -292,8 +337,7 @@ export function createToolRegistry<Tx>(opts: {
           entity: "mcp_tool",
           requestId: p.requestId,
           after: {
-            client: p.clientId,
-            ...(p.clientName !== undefined && { clientName: p.clientName.slice(0, 100) }),
+            ...clientOf(p),
             tool: tool.name,
             argsHmac,
             ...(step !== undefined && { step }),
@@ -308,7 +352,7 @@ export function createToolRegistry<Tx>(opts: {
     }
 
     const store = ports.confirmations;
-    if (store === undefined) return refusal(UNAVAILABLE);
+    if (store === undefined) return refuse("failed", "unavailable", UNAVAILABLE);
     // The binding is part of the key: a token presented by anyone else, or with other arguments, finds nothing and
     // stays usable by its owner. Only a hash of the token is stored.
     const keyOf = (token: string) =>
@@ -330,13 +374,13 @@ export function createToolRegistry<Tx>(opts: {
       });
     }
 
-    if (typeof token !== "string") return refusal(BAD_TOKEN);
+    if (typeof token !== "string") return refuse("denied", "bad_token", BAD_TOKEN);
     const pending = await withTimeout(
       store.take(keyOf(token)),
       RATE_LIMIT_TIMEOUT_MS,
       "confirmation store",
     );
-    if (pending === null) return refusal(BAD_TOKEN);
+    if (pending === null) return refuse("denied", "bad_token", BAD_TOKEN);
     const confirmation: Confirmation = {
       idempotencyKey: `mcp-${sha256(token)}`,
       argsHmac,
@@ -347,17 +391,29 @@ export function createToolRegistry<Tx>(opts: {
 
   return {
     async list(p: McpPrincipal): Promise<ToolListing[]> {
+      const unavailable = (err: unknown): never => {
+        ports.onError(err, p, "tools/list");
+        throw new Error(UNAVAILABLE, { cause: err });
+      };
+      // Its own budget, taken before the reads it protects.
+      const retryAfterMs = await takeHits(ports.redis, [
+        { key: limitKey("mcp-list", p), ...opts.limit },
+      ]).catch(unavailable);
+      if (retryAfterMs > 0) throw new Error(tooMany(retryAfterMs));
       try {
         if (!(await ports.entitled(p.tenantId))) return [];
         const matrix = await ports.matrix(p);
-        const permitted = opts.tools.filter((t) => holds(matrix, p, ports.now(), t.permission));
+        const permitted = opts.tools.filter(
+          (t) =>
+            (t.tenantWide !== true || p.branchScope === "all") &&
+            holds(matrix, p, ports.now(), t.permission),
+        );
         const available = await Promise.all(
           permitted.map((t) => t.available?.(p) ?? Promise.resolve(true)),
         );
         return permitted.filter((_, i) => available[i]).flatMap((t) => listings.get(t.name) ?? []);
       } catch (err) {
-        ports.onError(err, p, "tools/list");
-        throw new Error(UNAVAILABLE, { cause: err });
+        return unavailable(err);
       }
     },
 
@@ -365,9 +421,17 @@ export function createToolRegistry<Tx>(opts: {
       try {
         return await guarded(p, name, args);
       } catch (err) {
-        if (err instanceof ToolNotFoundError) throw err;
-        if (err instanceof DomainError && err.code !== "INTERNAL") return refusal(err.message);
+        if (err instanceof ToolNotFoundError) {
+          await note(p, name, "denied", "not_found");
+          throw err;
+        }
+        if (err instanceof DomainError && err.code !== "INTERNAL") {
+          const denied = err.code === "NOT_FOUND";
+          await note(p, name, denied ? "denied" : "failed", err.code);
+          return refusal(err.message);
+        }
         ports.onError(err, p, name);
+        await note(p, name, "failed", "internal");
         return refusal("The request failed. Try again later.");
       }
     },

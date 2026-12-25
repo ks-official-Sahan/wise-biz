@@ -29,6 +29,7 @@ export const stockLevel = defineTool({
     "On-hand and reserved quantity (base unit, decimal string) per location and variant, summed over batches. " +
     "Give locationId, variantId or both. Limit up to 500.",
   permission: "inventory:read",
+  tenantWide: true,
   input: StockLevelSchema,
   run: async (q, ctx: ToolContext<TxHandle>) => {
     requireAllBranches(ctx, "inventory:read");
