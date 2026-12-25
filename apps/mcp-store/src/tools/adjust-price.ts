@@ -9,7 +9,7 @@ import {
 } from "@wise-biz/module-pricing";
 import { z } from "zod";
 
-import { runMcpCommand } from "../command.ts";
+import { runMcpCommand, shownVersion } from "../command.ts";
 
 import type { TxHandle } from "@wise-biz/db";
 import type { ToolContext } from "@wise-biz/mcp-core";
@@ -25,7 +25,7 @@ export const adjustPrice = defineTool({
   name: "adjust_price",
   description:
     `Set or remove (priceMinor null) up to ${String(MAX_WRITE_ROWS)} prices on one price list. Amounts are integer ` +
-    "minor units of the list's currency. The first call only previews the change; show it to the user and call again " +
+    "minor units of the list's currency. Get priceListId from list_price_lists. The first call only previews the change; show it to the user and call again " +
     "with confirmationToken only after they approve.",
   permission: "pricing:write",
   mode: "confirm",
@@ -65,8 +65,8 @@ export const adjustPrice = defineTool({
   },
   run: ({ priceListId, prices }, ctx: ToolContext<TxHandle>) => {
     requireWrite(ctx.can);
-    return runMcpCommand(ctx, (command, version) =>
-      setPricesCommand(ctx.tx, command, priceListId, { version: version as number, prices }),
+    return runMcpCommand(ctx, (command, state) =>
+      setPricesCommand(ctx.tx, command, priceListId, { version: shownVersion(state), prices }),
     );
   },
 });

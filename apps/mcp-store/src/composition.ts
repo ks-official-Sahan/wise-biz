@@ -22,7 +22,7 @@ async function live(tx: TxHandle, sql: string, tenantId: string, id: string): Pr
  * Cross-module reference checks, wired at the composition root exactly as apps/api/src/procurement-ports.ts does (apps
  * cannot import each other). Every query is on the primary key.
  */
-export const refs: RefsPort = {
+export const refs = {
   branchExists: (tx, tenantId, branchId) =>
     live(
       tx,
@@ -45,4 +45,4 @@ export const refs: RefsPort = {
     );
     return new Set(r.rows.map((x) => x.variant_id));
   },
-};
+} satisfies RefsPort;

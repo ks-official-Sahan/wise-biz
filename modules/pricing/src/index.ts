@@ -26,6 +26,7 @@ export { quote } from "./application/quote.ts";
 export {
   getPriceList,
   knownFxRates,
+  listPriceLists,
   pricesByVariant,
   setPricesCommand,
 } from "./application/setup.ts";

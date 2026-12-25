@@ -12,6 +12,12 @@ import type { TxHandle } from "@wise-biz/db";
 import type { ToolContext } from "@wise-biz/mcp-core";
 import type { CommandContext, CommandResult } from "@wise-biz/module-kit";
 
+/** The version a preview showed (`Preview.state`), for a write that is refused if the record changed since. */
+export function shownVersion(state: unknown): number {
+  if (typeof state !== "number") throw new DomainError("INTERNAL", "preview kept no version");
+  return state;
+}
+
 /**
  * A module command for a confirmed MCP write: what module-kit's `runCommand` does for HTTP, inside the tool's
  * transaction (idempotency key, domain writes, audit as `mcp`, outbox).

@@ -64,7 +64,7 @@ export const adjustStock = defineTool({
     requireTenantWide(ctx.can, "inventory:adjust", { amountMinor: 0 });
     return runMcpCommand(ctx, (command) =>
       adjustCommand(ctx.tx, command, adjustment, {
-        locationExists: (...args) => refs.locationExists(...args),
+        locationExists: refs.locationExists,
         authorizeValue: (amountMinor) => {
           requireTenantWide(ctx.can, "inventory:adjust", { amountMinor });
         },

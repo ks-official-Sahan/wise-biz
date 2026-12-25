@@ -58,6 +58,9 @@ export interface ResolveInput {
   now: number;
 }
 
+/** Stays on while suspended: the Store MCP server still reads (its writes are refused like the console's). */
+const READABLE_WHEN_SUSPENDED = "mcp.store";
+
 const entry = (f: PlanFeature, enabled = f.enabled): Entitlement =>
   f.limit === undefined ? { enabled } : { enabled, limit: f.limit };
 
@@ -80,7 +83,10 @@ export function resolveEntitlements(input: ResolveInput): ResolvedEntitlements {
     case "suspended":
     case "canceled": {
       const off = new Map<string, Entitlement>();
-      for (const [k, v] of merged) off.set(k, { ...v, enabled: false });
+      for (const [k, v] of merged) {
+        const kept = input.status === "suspended" && k === READABLE_WHEN_SUSPENDED;
+        off.set(k, kept ? v : { ...v, enabled: false });
+      }
       return { state: input.status === null ? "none" : "suspended", features: off };
     }
     case "grace":

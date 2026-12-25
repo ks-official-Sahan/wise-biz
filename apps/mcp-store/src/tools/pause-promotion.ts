@@ -3,7 +3,7 @@ import { defineTool } from "@wise-biz/mcp-core";
 import { getPromotion, transitionPromotionCommand } from "@wise-biz/module-pricing";
 import { z } from "zod";
 
-import { runMcpCommand } from "../command.ts";
+import { runMcpCommand, shownVersion } from "../command.ts";
 import { requireTenantWide } from "../composition.ts";
 
 import type { TxHandle } from "@wise-biz/db";
@@ -33,8 +33,8 @@ export const pausePromotion = defineTool({
   },
   run: ({ promotionId }, ctx: ToolContext<TxHandle>) => {
     requireTenantWide(ctx.can, "pricing:write");
-    return runMcpCommand(ctx, (command, version) =>
-      transitionPromotionCommand(ctx.tx, command, promotionId, "archived", version as number),
+    return runMcpCommand(ctx, (command, state) =>
+      transitionPromotionCommand(ctx.tx, command, promotionId, "archived", shownVersion(state)),
     );
   },
 });

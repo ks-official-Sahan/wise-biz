@@ -26,10 +26,10 @@ import { createClient as createRedis } from "redis";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { authEndpoints, createStoreMcp } from "../src/app.ts";
+import { capRows, MAX_TOOL_ROWS } from "../src/caps.ts";
 import { runMcpCommand } from "../src/command.ts";
 import { nodeRedisConfirmations } from "../src/redis.ts";
 import { aiProviders } from "../src/tools/explain-metric.ts";
-import { capRows, MAX_TOOL_ROWS } from "../src/tools.ts";
 
 import type { StoreMcpDeps } from "../src/app.ts";
 import type { AiProvider } from "@sahan-sac/ai-core/providers";
@@ -51,6 +51,8 @@ let db: TestDatabase;
 let redisServer: RedisHarness;
 let redis: ReturnType<typeof createRedis>;
 let identityPool: pg.Pool;
+/** As apps/mcp-store connects (role wb_mcp). */
+let grantPool: pg.Pool;
 let appPool: pg.Pool;
 let admin: pg.Pool;
 let identity: IdentityPort;
@@ -239,6 +241,7 @@ beforeAll(async () => {
   redis = createRedis({ url: redisServer.url });
   await redis.connect();
   identityPool = createPool(db.url("identity"), { max: 4 });
+  grantPool = createPool(db.url("mcp"), { max: 4 });
   appPool = createPool(db.url("app"), { max: 4 });
   admin = createPool(db.url("admin"), { max: 2 });
   identity = createIdentity({
@@ -256,7 +259,7 @@ beforeAll(async () => {
   deps = {
     issuer: ISSUER,
     jwksUrl: `${ISSUER}/jwks`,
-    grants: createOAuthGrants(identityPool),
+    grants: createOAuthGrants(grantPool),
     memberships: createTenancyPorts(appPool),
     // ttlMs 0: a plan change made by a test is visible on the next call.
     entitlements: createEntitlementStore({ pool: appPool, clock: { now: Date.now }, ttlMs: 0 }),
@@ -275,7 +278,7 @@ beforeAll(async () => {
 afterAll(async () => {
   vi.unstubAllGlobals();
   redis.destroy();
-  await Promise.all([identityPool.end(), appPool.end(), admin.end()]);
+  await Promise.all([identityPool.end(), grantPool.end(), appPool.end(), admin.end()]);
   await Promise.all([db.drop(), redisServer.stop()]);
 });
 
@@ -471,14 +474,16 @@ describe("a granted token", () => {
 
   it("fails closed with a 5xx when the grant cannot be read", async () => {
     const { token } = await grantedUser();
-    await admin.query("revoke select on identity.oauth_consents from wb_identity");
+    await admin.query("revoke select on identity.oauth_consents from wb_mcp");
     try {
       expect((await mcpPost(token)).status).toBe(503);
       expect(logged).toHaveLength(1);
       expect(logged[0]).toHaveProperty("tenant_id");
       expect(JSON.stringify(logged)).not.toContain(token);
     } finally {
-      await admin.query("grant select on identity.oauth_consents to wb_identity");
+      await admin.query(
+        "grant select (user_id, client_id, reference_id) on identity.oauth_consents to wb_mcp",
+      );
     }
   });
 });
@@ -572,6 +577,7 @@ describe("sales_summary", () => {
     expect(listed.map((t) => t.name)).toEqual([
       "sales_summary",
       "adjust_price",
+      "list_price_lists",
       "top_products",
       "staff_performance",
       "find_sale",
@@ -1554,6 +1560,35 @@ describe("adjust_price", () => {
     await client.close();
   });
 
+  it("finds the price list to adjust with list_price_lists", async () => {
+    const b = await priceList();
+    const client = await connect(b.token);
+    const listed = (await client.listTools()).tools;
+    expect(listed.find((t) => t.name === "adjust_price")?.description).toContain(
+      "list_price_lists",
+    );
+    const res = await client.callTool({ name: "list_price_lists", arguments: {} });
+    expect(res.structuredContent).toEqual({
+      data: {
+        rows: [
+          {
+            id: b.listId,
+            name: "Retail",
+            currency: "USD",
+            branchId: null,
+            customerGroup: null,
+            validFrom: null,
+            validTo: null,
+            archived: false,
+          },
+        ],
+        truncated: false,
+      },
+    });
+    expect((await auditRows(b.tenantId)).map((r) => r.action)).toEqual(["mcp.list_price_lists"]);
+    await client.close();
+  });
+
   it("needs tenant-wide pricing:write, as the console does", async () => {
     const b = await priceList();
     const client = await connect(b.token);
@@ -2243,6 +2278,7 @@ const TOOL_PERMISSIONS = {
   low_stock: "inventory:read",
   expiring_batches: "expiry:read",
   stock_gap_report: "gaps:read",
+  list_price_lists: "pricing:read",
   customer_lookup: "customers:read",
   adjust_price: "pricing:write",
   create_promotion: "pricing:write",
@@ -2302,7 +2338,7 @@ const sorted = (list: readonly string[]) => [...list].sort();
 
 describe("the permission matrix over every tool", () => {
   it("lists each tool with its permission, and refuses it with every other one", async () => {
-    expect(ALL_TOOLS).toHaveLength(18);
+    expect(ALL_TOOLS).toHaveLength(19);
     const m = await matrixMember();
     await serving(everyTool(), m.token, async (client) => {
       await m.grant(ALL_PERMISSIONS);
@@ -2343,23 +2379,30 @@ describe("the permission matrix over every tool", () => {
     });
   });
 
-  it("refuses every write of a suspended tenant, and billing withholds the reads too", async () => {
+  it("refuses every write of a suspended tenant with a billing notice, and keeps the reads", async () => {
     const m = await matrixMember();
     await m.grant(ALL_PERMISSIONS);
     await admin.query(
       `insert into billing.subscriptions (tenant_id, id, plan_id, status)
-       select $1, $2, id, 'suspended' from billing.plans limit 1`,
+       select $1, $2, id, 'suspended' from billing.plans where code = 'enterprise'`,
       [m.tenantId, uuidv7()],
     );
     await serving(everyTool(), m.token, async (client) => {
       for (const name of WRITE_TOOLS) {
-        expect(textOf(await call(client, name))).toContain("Your subscription is suspended");
+        const answer = textOf(await call(client, name));
+        expect(answer).toContain("Your subscription is suspended");
+        expect(answer).not.toContain("Upgrade");
       }
-      // Not a guard rule: a suspended subscription resolves no mcp.store entitlement, so reads are refused too.
-      expect(textOf(await call(client, "low_stock"))).toContain("does not include the Store MCP");
+      for (const name of ["low_stock", "list_price_lists"]) {
+        expect((await call(client, name)).isError, name).toBeUndefined();
+      }
     });
     expect(sorted((await auditRows(m.tenantId)).map((r) => r.action))).toEqual(
-      sorted([...WRITE_TOOLS, "low_stock"].map((n) => `mcp.${n}.denied`)),
+      sorted([
+        ...WRITE_TOOLS.map((n) => `mcp.${n}.denied`),
+        "mcp.low_stock",
+        "mcp.list_price_lists",
+      ]),
     );
   });
 });
@@ -2431,7 +2474,12 @@ describe("prompt injection in stored text", () => {
     const reads: Record<string, Record<string, unknown>> = {
       top_products: RANGE,
       stock_gap_report: {},
+      list_price_lists: {},
     };
+    await admin.query("update pricing.price_lists set name = $2 where tenant_id = $1", [
+      b.tenantId,
+      INJECTION,
+    ]);
     // create_promotion and adjust_stock echo variant names too; every one of these carries the string.
     for (const [name, args] of Object.entries({ ...reads, ...writes })) {
       const res = await call(client, name, args);

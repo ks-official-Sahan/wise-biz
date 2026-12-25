@@ -10,6 +10,7 @@ import { createPromotion } from "./tools/create-promotion.ts";
 import { draftPo } from "./tools/draft-po.ts";
 import { expiringBatches } from "./tools/expiring-batches.ts";
 import { findSale } from "./tools/find-sale.ts";
+import { listPriceListsTool } from "./tools/list-price-lists.ts";
 import { lowStock } from "./tools/low-stock.ts";
 import { pausePromotion } from "./tools/pause-promotion.ts";
 import { publishTheme } from "./tools/publish-theme.ts";
@@ -24,8 +25,6 @@ import type { ToolContext } from "@wise-biz/mcp-core";
 
 /** Per token holder (tenant + user + client), one fixed window. */
 export const TOOL_RATE_LIMIT = { limit: 60, windowMs: 60_000 };
-
-export { capRows, MAX_TOOL_ROWS };
 
 export const storeTools = [
   defineTool({
@@ -46,6 +45,7 @@ export const storeTools = [
       ),
   }),
   adjustPrice,
+  listPriceListsTool,
   topProducts,
   staffPerformance,
   findSale,
