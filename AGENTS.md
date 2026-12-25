@@ -59,3 +59,17 @@ pnpm db:migrate   # apply migrations
 ## Agents and cost
 
 Use small models (Haiku 5.5) for subagents with exact file paths, the acceptance check, and the doc to read. Heavy models only for architecture decisions. Details: `CLAUDE.md`.
+
+## Agent skills
+
+### Issue tracker
+
+GitHub Issues on `ks-official-Sahan/wise-biz`, via the `gh` CLI. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Default five: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Multi-context: root `CONTEXT.md` (shared) + `GLOSSARY-MAP.md` → `modules/<name>/GLOSSARY.md`; ADRs in `docs/adr/` and `modules/<name>/docs/adr/`. See `docs/agents/domain.md`.
