@@ -20,7 +20,7 @@ export const customerLookup = (apiUrl: string) =>
       "masked unless you hold customers:view_pii. customer is null when nobody matches.",
     permission: "customers:read",
     input: LookupInput,
-    run: async (query, { principal }: ToolContext<TxHandle>) => {
+    prepare: async (query, principal) => {
       const res = await fetch(new URL(API_PATH, apiUrl), {
         method: "POST",
         headers: {
@@ -37,4 +37,6 @@ export const customerLookup = (apiUrl: string) =>
       if (!res.ok) throw new Error(`customer lookup: the API answered ${String(res.status)}`);
       return ContactLookupResult.parse(await res.json());
     },
+    // The call happened above, outside the transaction; this one only carries the audit row.
+    run: (_query, { prepared }: ToolContext<TxHandle>) => Promise.resolve(prepared),
   });

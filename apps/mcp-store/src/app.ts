@@ -99,6 +99,12 @@ export function createStoreMcp(deps: StoreMcpDeps): (req: Request) => Promise<Re
       transaction: (p, fn) =>
         withTenantTx(deps.pool, { tenantId: p.tenantId, requestId: p.requestId }, fn),
       audit: (tx, entry) => appendAudit(tx, [entry]),
+      onAuditDropped: (p, dropped) => {
+        deps.logger.error(
+          { tenant_id: p.tenantId, requestId: p.requestId, dropped },
+          "mcp audit rows dropped",
+        );
+      },
       onError: (err, p, tool) => {
         deps.logger.error(
           {

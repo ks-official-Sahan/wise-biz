@@ -27,7 +27,8 @@ function setup(overrides: Partial<GuardPorts<string>> = {}) {
   const audits: AuditEntry[] = [];
   const hits: string[] = [];
   const errors: unknown[] = [];
-  let count = 0;
+  const counts = new Map<string, number>();
+  const dropped: number[] = [];
   const tool = (name: string, write: boolean) =>
     defineTool({
       name,
@@ -52,7 +53,8 @@ function setup(overrides: Partial<GuardPorts<string>> = {}) {
       redis: {
         hit: (key) => {
           hits.push(key);
-          return Promise.resolve({ count: ++count, ttlMs: 30_000 });
+          counts.set(key, (counts.get(key) ?? 0) + 1);
+          return Promise.resolve({ count: counts.get(key) ?? 0, ttlMs: 30_000 });
         },
       },
       transaction: (_p, fn) => fn("tx-1"),
@@ -61,10 +63,11 @@ function setup(overrides: Partial<GuardPorts<string>> = {}) {
         return Promise.resolve();
       },
       onError: (err) => void errors.push(err),
+      onAuditDropped: (_p, n) => void dropped.push(n),
       ...overrides,
     },
   });
-  return { registry, ran, audits, hits, errors };
+  return { registry, ran, audits, hits, errors, dropped };
 }
 
 const text = (r: { content: { text: string }[] }) => r.content[0]?.text ?? "";
@@ -156,9 +159,10 @@ describe("tools/call", () => {
     const cashier = { ...owner, roles: ["cashier"] };
     await expect(s.registry.call(cashier, "read_it", {})).rejects.toThrow(ToolNotFoundError);
     await expect(s.registry.call(owner, "nope", {})).rejects.toThrow("Tool nope not found");
-    // Only the audit limiter is touched: a refused call costs the caller none of their call budget.
+    // Every call spends the caller's budget before anything is looked up, then the audit row's own.
+    const callKey = `rl:mcp:${TENANT}:${owner.userId}:client-1`;
     const auditKey = `rl:mcp-audit:${TENANT}:${owner.userId}:client-1`;
-    expect(s.hits).toEqual([auditKey, auditKey]);
+    expect(s.hits).toEqual([callKey, auditKey, callKey, auditKey]);
   });
 
   it("rate limits before validating", async () => {
@@ -168,6 +172,26 @@ describe("tools/call", () => {
     const third = await s.registry.call(owner, "read_it", {});
     expect(text(third)).toBe("Too many requests. Retry in 30 seconds.");
     expect(s.ran).toEqual([]);
+  });
+
+  it("refuses a flooding caller before any suspension, plan or permission read", async () => {
+    let reads = 0;
+    const read = <T>(value: T) => {
+      reads++;
+      return Promise.resolve(value);
+    };
+    const s = setup({
+      suspended: () => read(false),
+      entitled: () => read(true),
+      matrix: () => read(matrix),
+    });
+    await s.registry.call(owner, "write_it", { b: 1 });
+    await s.registry.call(owner, "write_it", { b: 1 });
+    const before = reads;
+    const third = await s.registry.call(owner, "write_it", { b: 1 });
+    expect(text(third)).toBe("Too many requests. Retry in 30 seconds.");
+    expect(await s.registry.call(owner, "nope", {})).toMatchObject({ isError: true });
+    expect(reads).toBe(before);
   });
 
   it.each([
@@ -255,17 +279,24 @@ describe("refused and failed calls", () => {
     expect(JSON.stringify(s.audits)).not.toContain("secret");
   });
 
-  it("stops writing audit rows once a caller floods refused calls", async () => {
+  it("stops writing audit rows once a caller floods refused calls, and says so once", async () => {
     const s = setup();
-    for (let i = 0; i < 5; i++) await s.registry.call(owner, "nope", {}).catch(() => undefined);
-    expect(s.audits).toHaveLength(2);
+    for (let i = 0; i < 7; i++) await s.registry.call(owner, "nope", {}).catch(() => undefined);
+    expect(rows(s)).toEqual([
+      "mcp.unknown_tool.denied:not_found",
+      "mcp.unknown_tool.denied:not_found",
+      "mcp.audit.dropped:audit_rate_limit",
+    ]);
+    // 5 rows dropped, reported at 1, 2 and 4 so a flood cannot flood the log either.
+    expect(s.dropped).toEqual([1, 2, 4]);
   });
 
   it("writes no row without the limiter that bounds them, and reports it", async () => {
     const s = setup({ redis: undefined });
-    await expect(s.registry.call(owner, "nope", {})).rejects.toThrow(ToolNotFoundError);
+    expect(text(await s.registry.call(owner, "nope", {}))).toBe("Service temporarily unavailable");
     expect(s.audits).toEqual([]);
-    expect(s.errors).toHaveLength(1);
+    // The limiter failing the call, then failing the call's audit row.
+    expect(s.errors).toHaveLength(2);
   });
 
   it("keeps the answer when the audit row cannot be written", async () => {
@@ -381,6 +412,8 @@ describe("confirm tools", () => {
       "invalid or expired",
     );
     expect(s.ran).toEqual([]);
+    // Confirming relies on the client's per-call approval, so the preview asks for the diff to be shown.
+    expect(preview.content[1]?.text).toContain("Show these changes to the user");
     await s.registry.call(owner, "one", { a: 1, confirmationToken });
     expect(s.ran).toEqual(["one:7"]);
   });
@@ -429,6 +462,50 @@ describe("optional tool hooks", () => {
     const registry = extra(false, []);
     expect(await registry.list(owner)).toEqual([]);
     await expect(registry.call(owner, "gated", {})).rejects.toThrow(ToolNotFoundError);
+  });
+
+  it("prepares outside the transaction, and returns it only with a committed audit row", async () => {
+    const order: string[] = [];
+    let fail = false;
+    const registry = createToolRegistry<string>({
+      tools: [
+        defineTool({
+          name: "remote",
+          description: "test tool",
+          permission: "reporting:read",
+          input: z.object({}),
+          prepare: () => {
+            order.push("prepare");
+            return Promise.resolve("answer");
+          },
+          run: (_args, ctx: ToolContext<string>) => Promise.resolve(ctx.prepared),
+        }),
+      ],
+      limit: { limit: 5, windowMs: 60_000 },
+      argsHashKey: "test-audit-hash-key-0123456789abcdef",
+      ports: {
+        now: () => Date.UTC(2026, 0, 1),
+        suspended: () => Promise.resolve(false),
+        entitled: () => Promise.resolve(true),
+        matrix: () => Promise.resolve(matrix),
+        redis: { hit: () => Promise.resolve({ count: 1, ttlMs: 1 }) },
+        transaction: async (_p, fn) => {
+          order.push("begin");
+          const out = await fn("tx");
+          order.push("commit");
+          return out;
+        },
+        audit: () => (fail ? Promise.reject(new Error("disk full")) : Promise.resolve()),
+        onError: () => undefined,
+      },
+    });
+    const res = await registry.call(owner, "remote", {});
+    expect(res.structuredContent).toEqual({ data: "answer" });
+    expect(order).toEqual(["prepare", "begin", "commit"]);
+    fail = true;
+    expect(text(await registry.call(owner, "remote", {}))).toBe(
+      "The request failed. Try again later.",
+    );
   });
 
   it("finishes the result only after the transaction committed", async () => {
