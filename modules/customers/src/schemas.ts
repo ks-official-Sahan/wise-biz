@@ -51,6 +51,19 @@ export const LookupInput = z
   );
 export const LookupSchema = LookupInput.meta({ id: "CustomersLookup" });
 
+/** What the API's internal Store MCP lookup answers; both ends parse it. Already masked when `masked`. */
+export const ContactLookupResult = z.object({
+  customer: z
+    .object({
+      id: z.string(),
+      displayName: z.string(),
+      phone: z.string().nullable(),
+      email: z.string().nullable(),
+      masked: z.boolean(),
+    })
+    .nullable(),
+});
+
 export const CustomerListQuery = z.object({
   q: str().trim().max(100).optional(),
   groupId: uuid.optional(),

@@ -1,13 +1,18 @@
+import { DomainError } from "@wise-biz/errors";
 import { defineTool } from "@wise-biz/mcp-core";
-import { LookupInput } from "@wise-biz/module-customers";
+import { ContactLookupResult, LookupInput } from "@wise-biz/module-customers";
 
 import type { TxHandle } from "@wise-biz/db";
 import type { ToolContext } from "@wise-biz/mcp-core";
-import type { createCustomerContactLookup } from "@wise-biz/module-customers";
 
-export type CustomerContactLookup = ReturnType<typeof createCustomerContactLookup>;
+const API_PATH = "/internal/mcp/customer-lookup";
+const TIMEOUT_MS = 3000;
 
-export const customerLookup = (lookup: CustomerContactLookup) =>
+/**
+ * Contact details are encrypted and only the API holds the key, so the API does the lookup with the caller's own
+ * token and masks there. Anything but a well-formed 200 is a failed call, never "no customer".
+ */
+export const customerLookup = (apiUrl: string) =>
   defineTool({
     name: "customer_lookup",
     description:
@@ -15,12 +20,21 @@ export const customerLookup = (lookup: CustomerContactLookup) =>
       "masked unless you hold customers:view_pii. customer is null when nobody matches.",
     permission: "customers:read",
     input: LookupInput,
-    run: async (query, { principal, tx, can }: ToolContext<TxHandle>) => {
-      // Customers belong to the whole business: a branch-limited member needs the permission in one of their branches.
-      const reveal =
-        principal.branchScope === "all"
-          ? can("customers:view_pii", {})
-          : principal.branchScope.some((branchId) => can("customers:view_pii", { branchId }));
-      return { customer: await lookup(tx, principal.tenantId, query, reveal) };
+    run: async (query, { principal }: ToolContext<TxHandle>) => {
+      const res = await fetch(new URL(API_PATH, apiUrl), {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${principal.bearerToken ?? ""}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify(query),
+        redirect: "error",
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      });
+      if (res.status === 422) {
+        throw new DomainError("VALIDATION_FAILED", "Invalid phone number or email address");
+      }
+      if (!res.ok) throw new Error(`customer lookup: the API answered ${String(res.status)}`);
+      return ContactLookupResult.parse(await res.json());
     },
   });

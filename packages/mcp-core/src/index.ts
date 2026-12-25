@@ -183,6 +183,17 @@ function allows(
   ).allow;
 }
 
+/** Permission for a tool as a whole: a branch-limited member needs it in one of their branches. */
+export function holds(
+  matrix: PolicyMatrix,
+  p: McpPrincipal,
+  now: number,
+  permission: Permission,
+): boolean {
+  if (p.branchScope === "all") return allows(matrix, p, now, permission, {});
+  return p.branchScope.some((branchId) => allows(matrix, p, now, permission, { branchId }));
+}
+
 export function createToolRegistry<Tx>(opts: {
   tools: readonly Tool<Tx>[];
   limit: { limit: number; windowMs: number };
@@ -213,14 +224,6 @@ export function createToolRegistry<Tx>(opts: {
     }),
   );
 
-  /** Permission for the tool as a whole: a branch-limited member needs it in one of their branches. */
-  const mayUse = (matrix: PolicyMatrix, p: McpPrincipal, permission: Permission): boolean => {
-    if (p.branchScope === "all") return allows(matrix, p, ports.now(), permission, {});
-    return p.branchScope.some((branchId) =>
-      allows(matrix, p, ports.now(), permission, { branchId }),
-    );
-  };
-
   async function guarded(p: McpPrincipal, name: string, args: unknown): Promise<ToolResult> {
     const tool = byName.get(name);
     if (tool !== undefined && writes(tool) && (await ports.suspended(p.tenantId))) {
@@ -235,7 +238,7 @@ export function createToolRegistry<Tx>(opts: {
     }
     if (tool === undefined) throw new ToolNotFoundError(name);
     const matrix = await ports.matrix(p);
-    if (!mayUse(matrix, p, tool.permission)) throw new ToolNotFoundError(name);
+    if (!holds(matrix, p, ports.now(), tool.permission)) throw new ToolNotFoundError(name);
 
     let retryAfterMs: number;
     try {
@@ -339,7 +342,7 @@ export function createToolRegistry<Tx>(opts: {
         if (!(await ports.entitled(p.tenantId))) return [];
         const matrix = await ports.matrix(p);
         return opts.tools
-          .filter((t) => mayUse(matrix, p, t.permission))
+          .filter((t) => holds(matrix, p, ports.now(), t.permission))
           .flatMap((t) => listings.get(t.name) ?? []);
       } catch (err) {
         ports.onError(err, p, "tools/list");

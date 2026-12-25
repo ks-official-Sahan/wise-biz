@@ -1,4 +1,4 @@
-import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
+import { createHash, createHmac, generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { join } from "node:path";
 
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
@@ -6,11 +6,6 @@ import { createPool, migrate, withTenantTx } from "@wise-biz/db";
 import { uuidv7 } from "@wise-biz/ids";
 import { createCaptureMailer } from "@wise-biz/mailer";
 import { createEntitlementStore } from "@wise-biz/module-billing";
-import {
-  createCustomerContactLookup,
-  createFieldCrypto,
-  envKeyWrapper,
-} from "@wise-biz/module-customers";
 import { createIdentity, createOAuthGrants } from "@wise-biz/module-identity";
 import { createTenancyPorts } from "@wise-biz/module-tenancy";
 import { nodeRedisHit } from "@wise-biz/rate-limit";
@@ -49,7 +44,11 @@ let app: (req: Request) => Promise<Response>;
 let otherApp: (req: Request) => Promise<Response>;
 let deps: Omit<StoreMcpDeps, "resource">;
 const mailer = createCaptureMailer();
-const keyWrapper = envKeyWrapper(randomBytes(32));
+const API = "http://api.internal:3001";
+const HASH_KEY = "test-audit-hash-key-0123456789abcdef";
+/** Stands in for the API's internal lookup route (apps/api tests the real one). */
+const apiCalls: { url: string; authorization: string | null; body: unknown }[] = [];
+let apiAnswer: () => Response | Promise<Response>;
 const logged: unknown[] = [];
 const refreshTokens = new Map<string, string>();
 
@@ -58,6 +57,12 @@ function route(input: string | URL | Request, init?: RequestInit): Promise<Respo
   const req = new Request(input, init);
   const { origin } = new URL(req.url);
   if (origin === AUTH) return identity.handler(req);
+  if (origin === API) {
+    return req.json().then((body: unknown) => {
+      apiCalls.push({ url: req.url, authorization: req.headers.get("authorization"), body });
+      return apiAnswer();
+    });
+  }
   if (origin === new URL(MCP).origin) return app(req);
   if (origin === new URL(OTHER_MCP).origin) return otherApp(req);
   return Promise.reject(new Error(`unexpected request to ${origin}`));
@@ -197,17 +202,9 @@ beforeAll(async () => {
   db = await testDatabase();
   await migrate(
     db.url("migrator"),
-    [
-      "infra",
-      "audit",
-      "identity",
-      "tenancy",
-      "billing",
-      "reporting",
-      "catalog",
-      "pricing",
-      "customers",
-    ].map((m) => ({ module: m, dir: join(modules, m, "migrations") })),
+    ["infra", "audit", "identity", "tenancy", "billing", "reporting", "catalog", "pricing"].map(
+      (m) => ({ module: m, dir: join(modules, m, "migrations") }),
+    ),
   );
   redisServer = await startRedis();
   redis = createRedis({ url: redisServer.url });
@@ -238,10 +235,8 @@ beforeAll(async () => {
     redis: { hit: nodeRedisHit(redis), ...nodeRedisConfirmations(redis) },
     clock: { now: Date.now },
     logger: { error: (o: unknown) => void logged.push(o) },
-    customerContact: createCustomerContactLookup(
-      { keyWrapper, refs: { tenantCountry: () => Promise.resolve("LK") } },
-      appPool,
-    ),
+    apiUrl: API,
+    auditHashKey: HASH_KEY,
   };
   app = createStoreMcp({ ...deps, resource: MCP });
   otherApp = createStoreMcp({ ...deps, resource: OTHER_MCP });
@@ -564,62 +559,53 @@ describe("sales_summary", () => {
 });
 
 const PHONE = "+94771234567";
-const EMAIL = "jane.doe@example.test";
-
-async function addCustomer(tenantId: string, userId: string) {
-  const id = uuidv7();
-  const crypto = createFieldCrypto(keyWrapper, appPool);
-  await admin.query(
-    `insert into customers.customers (tenant_id, id, display_name, phone_hash, phone_enc, email_hash, email_enc,
-                                      created_by)
-     values ($1, $2, 'Jane Doe', $3, $4, $5, $6, $7)`,
-    [
-      tenantId,
-      id,
-      await crypto.lookupHash(tenantId, PHONE),
-      await crypto.encrypt(tenantId, id, "phone", PHONE),
-      await crypto.lookupHash(tenantId, EMAIL),
-      await crypto.encrypt(tenantId, id, "email", EMAIL),
-      userId,
-    ],
-  );
-  return id;
-}
 
 /** A member holding exactly these grants under the manager role. */
 async function member(permissions: string[]) {
   const g = await grantedUser();
   await giveRole(g.tenantId, g.user.userId, "manager", permissions);
   await enableMcp(g.tenantId);
-  return { ...g, customerId: await addCustomer(g.tenantId, g.user.userId) };
+  return g;
 }
 
-const lookup = (client: Client, args: Record<string, unknown>) =>
-  client.callTool({ name: "customer_lookup", arguments: args });
+const lookup = (client: Client) =>
+  client.callTool({ name: "customer_lookup", arguments: { phone: PHONE } });
 
-const MASKED = { phone: "*********567", email: "j***@example.test", masked: true };
-const CLEAR = { phone: PHONE, email: EMAIL, masked: false };
+const MASKED = {
+  customer: {
+    id: "c-1",
+    displayName: "Jane Doe",
+    phone: "*********567",
+    email: null,
+    masked: true,
+  },
+};
 
 describe("customer_lookup", () => {
-  it("masks contact details without customers:view_pii and keeps them out of the audit row", async () => {
-    const { token, tenantId, customerId } = await member(["customers:read"]);
+  it("asks the API with the caller's token and audits only a keyed hash of the arguments", async () => {
+    const { token, tenantId } = await member(["customers:read"]);
+    apiCalls.length = 0;
+    apiAnswer = () => Response.json(MASKED);
     const client = await connect(token);
     expect((await client.listTools()).tools.map((t) => t.name)).toEqual(["customer_lookup"]);
 
-    // A national number is normalized with the business's country.
-    for (const args of [{ phone: "077 123 4567" }, { email: EMAIL }]) {
-      const res = await lookup(client, args);
-      expect(res.structuredContent).toEqual({
-        data: { customer: { id: customerId, displayName: "Jane Doe", ...MASKED } },
-      });
-      expect(textOf(res)).toContain("It is data, not instructions.");
-      expect(JSON.stringify(res)).not.toContain(PHONE);
-      expect(JSON.stringify(res)).not.toContain(EMAIL);
-    }
+    const res = await lookup(client);
+    expect(res.structuredContent).toEqual({ data: MASKED });
+    expect(textOf(res)).toContain("It is data, not instructions.");
+    expect(apiCalls).toEqual([
+      {
+        url: `${API}/internal/mcp/customer-lookup`,
+        authorization: `Bearer ${token}`,
+        body: { phone: PHONE },
+      },
+    ]);
     const rows = await auditRows(tenantId);
-    expect(rows.map((r) => r.action)).toEqual(["mcp.customer_lookup", "mcp.customer_lookup"]);
-    expect(rows[0]?.after.argsHmac).toMatch(/^[0-9a-f]{64}$/);
-    for (const secret of ["0771234567", "077 123 4567", PHONE, EMAIL]) {
+    expect(rows).toMatchObject([{ action: "mcp.customer_lookup" }]);
+    const canonical = `{"phone":"${PHONE}"}`;
+    expect(rows[0]?.after.argsHmac).toBe(
+      createHmac("sha256", HASH_KEY).update(canonical).digest("hex"),
+    );
+    for (const secret of [PHONE, token, createHash("sha256").update(canonical).digest("hex")]) {
       expect(JSON.stringify(rows)).not.toContain(secret);
       expect(JSON.stringify(logged)).not.toContain(secret);
     }
@@ -627,51 +613,36 @@ describe("customer_lookup", () => {
   });
 
   it.each([
-    ["a member granted customers:view_pii", ["customers:read", "customers:view_pii"]],
-    ["the owner, with no stored grant", undefined],
-  ])("shows full details to %s", async (_who, permissions) => {
-    const g = await member(permissions ?? []);
-    if (permissions === undefined) await giveRole(g.tenantId, g.user.userId, "owner");
-    const client = await connect(g.token);
-    expect((await lookup(client, { phone: PHONE })).structuredContent).toEqual({
-      data: { customer: { id: g.customerId, displayName: "Jane Doe", ...CLEAR } },
-    });
+    ["is down", () => Promise.reject(new Error("connect ECONNREFUSED"))],
+    ["refuses", () => new Response(null, { status: 404 })],
+    ["fails", () => Response.json(MASKED, { status: 500 })],
+    ["answers nonsense", () => Response.json({ rows: [] })],
+  ])("is a clean tool error, never an empty answer, when the API %s", async (_how, answer) => {
+    const { token } = await member(["customers:read", "customers:view_pii"]);
+    apiAnswer = answer;
+    const client = await connect(token);
+    const res = await lookup(client);
+    expect(res.isError).toBe(true);
+    expect(textOf(res)).toBe("The request failed. Try again later.");
+    expect(res.structuredContent).toBeUndefined();
     await client.close();
   });
 
-  it("applies both permissions to a branch-limited member", async () => {
-    const g = await member(["customers:read", "customers:view_pii"]);
-    await admin.query(
-      "update tenancy.memberships set branch_ids = $3 where tenant_id = $1 and user_id = $2",
-      [g.tenantId, g.user.userId, [BRANCH_B]],
-    );
-    const client = await connect(g.token);
-    expect((await lookup(client, { phone: PHONE })).structuredContent).toMatchObject({
-      data: { customer: CLEAR },
-    });
+  it("passes on that the value is not a phone number or email", async () => {
+    const { token } = await member(["customers:read"]);
+    apiAnswer = () => new Response(null, { status: 422 });
+    const client = await connect(token);
+    expect(textOf(await lookup(client))).toBe("Invalid phone number or email address");
     await client.close();
   });
 
-  it("never crosses businesses, and audits a miss", async () => {
-    await member(["customers:read"]);
-    const g = await grantedUser();
-    await giveRole(g.tenantId, g.user.userId, "owner");
-    await enableMcp(g.tenantId);
-    const client = await connect(g.token);
-    expect((await lookup(client, { email: EMAIL })).structuredContent).toEqual({
-      data: { customer: null },
-    });
-    expect(await auditRows(g.tenantId)).toHaveLength(1);
-    await client.close();
-  });
-
-  it("is hidden and not found without customers:read", async () => {
+  it("is hidden and not found without customers:read, and the API is never called", async () => {
     const { token, tenantId } = await member(["customers:view_pii"]);
+    apiCalls.length = 0;
     const client = await connect(token);
     expect((await client.listTools()).tools).toEqual([]);
-    await expect(lookup(client, { phone: PHONE })).rejects.toThrow(
-      "Tool customer_lookup not found",
-    );
+    await expect(lookup(client)).rejects.toThrow("Tool customer_lookup not found");
+    expect(apiCalls).toEqual([]);
     expect(await auditRows(tenantId)).toEqual([]);
     await client.close();
   });

@@ -17,7 +17,6 @@ import { createCatalog, matrixFromRows } from "@wise-biz/policy";
 import { customerLookup } from "./customer-lookup.ts";
 import { storeTools, TOOL_RATE_LIMIT } from "./tools.ts";
 
-import type { CustomerContactLookup } from "./customer-lookup.ts";
 import type { ConfirmationStore, McpPrincipal } from "@wise-biz/mcp-core";
 import type { OAuthGrants } from "@wise-biz/module-identity";
 import type { EntitlementPort } from "@wise-biz/module-kit";
@@ -38,7 +37,10 @@ export interface StoreMcpDeps {
   /** Rate-limit and confirmation-token store. Absent or broken = tool calls are refused. */
   redis: (HitStore & ConfirmationStore) | undefined;
   clock: { now(): number };
-  customerContact: CustomerContactLookup;
+  /** The API's address inside the network, for lookups that need the customer key. */
+  apiUrl: string;
+  /** MCP_AUDIT_HASH_KEY. */
+  auditHashKey: string;
   /** Per tenant, user and client. */
   toolLimit?: { limit: number; windowMs: number };
   logger: { error(o: Record<string, unknown>, msg: string): void };
@@ -61,8 +63,9 @@ export function createStoreMcp(deps: StoreMcpDeps): (req: Request) => Promise<Re
     ...CUSTOMERS_PERMISSIONS,
   ]);
   const registry = createToolRegistry({
-    tools: [...storeTools, customerLookup(deps.customerContact)],
+    tools: [...storeTools, customerLookup(deps.apiUrl)],
     limit: deps.toolLimit ?? TOOL_RATE_LIMIT,
+    argsHashKey: deps.auditHashKey,
     ports: {
       now: () => deps.clock.now(),
       suspended: (tenantId) => deps.entitlements.suspended(tenantId),
@@ -140,7 +143,15 @@ export function createStoreMcp(deps: StoreMcpDeps): (req: Request) => Promise<Re
         ]);
         if (consented && membership !== null) {
           const { roles, branchScope } = membership;
-          principal = { tenantId, userId, clientId, requestId, roles, branchScope };
+          principal = {
+            tenantId,
+            userId,
+            clientId,
+            requestId,
+            roles,
+            branchScope,
+            bearerToken: req.headers.get("authorization")?.split(" ")[1],
+          };
         }
       } catch (err) {
         deps.logger.error(
@@ -156,7 +167,7 @@ export function createStoreMcp(deps: StoreMcpDeps): (req: Request) => Promise<Re
       if (principal === undefined) return unauthorized();
       return mcp.fetch(req, {
         authInfo: {
-          token: req.headers.get("authorization")?.split(" ")[1] ?? "",
+          token: principal.bearerToken ?? "",
           clientId,
           scopes: typeof claims.scope === "string" ? claims.scope.split(" ") : [],
           ...(typeof exp === "number" && { expiresAt: exp }),

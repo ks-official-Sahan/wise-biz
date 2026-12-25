@@ -53,6 +53,11 @@ export const authEnv = {
   AUTH_URL: z.url(),
 };
 
+/** Store MCP: keys the HMAC of tool arguments in the audit log, so a phone or email cannot be guessed from it. */
+export const mcpAuditEnv = {
+  MCP_AUDIT_HASH_KEY: z.string().min(32),
+};
+
 export const storageEnv = {
   STORAGE_ENDPOINT: z.url().optional(),
   STORAGE_REGION: z.string().min(1).default("us-east-1"),

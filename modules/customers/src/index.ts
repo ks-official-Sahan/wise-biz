@@ -1,5 +1,6 @@
 import { join } from "node:path";
 
+import { withTenantTx } from "@wise-biz/db";
 import { defineModule } from "@wise-biz/module-kit";
 import { definePermissions } from "@wise-biz/policy";
 
@@ -11,7 +12,7 @@ import {
 import { createFieldCrypto } from "./crypto/index.ts";
 import { CUSTOMERS_EVENTS } from "./events.ts";
 import { mountRoutes } from "./http.ts";
-import { LookupInput } from "./schemas.ts";
+import { ContactLookupResult, LookupInput } from "./schemas.ts";
 
 import type { ShopperCustomerContext, TerminalCustomerContext } from "./application/customers.ts";
 import type { FieldCrypto } from "./crypto/index.ts";
@@ -43,7 +44,7 @@ export { CampaignQueuedV1, CampaignSentV1 } from "./events.ts";
 
 export type { ShopperCustomerContext, TerminalCustomerContext } from "./application/customers.ts";
 
-export { LookupInput };
+export { ContactLookupResult, LookupInput };
 export const CUSTOMERS_PERMISSIONS = definePermissions("customers", [
   "read",
   "write",
@@ -54,17 +55,21 @@ export const CUSTOMERS_PERMISSIONS = definePermissions("customers", [
 ]);
 
 /**
- * Lookup for readers outside this module's routes (Store MCP). Keys load on `keyPool`, which must not be the pool
- * of the caller's transaction: a cold cache would otherwise wait on the connection the caller is holding.
+ * Lookup for the API's internal Store MCP route. Keys load before the transaction takes a connection (no pool
+ * deadlock).
  */
-export function createCustomerContactLookup(deps: CustomersDeps, keyPool: pg.Pool) {
-  const crypto = createFieldCrypto(deps.keyWrapper, keyPool);
-  return (
-    tx: TxHandle,
-    tenantId: string,
+export function createCustomerContactLookup(deps: CustomersDeps, pool: pg.Pool) {
+  const crypto = createFieldCrypto(deps.keyWrapper, pool);
+  return async (
+    tenant: { tenantId: string; requestId: string },
     query: z.output<typeof LookupInput>,
     revealPii: boolean,
-  ) => lookupContact(tx, tenantId, query, revealPii, deps, crypto);
+  ) => {
+    await crypto.warm(tenant.tenantId);
+    return withTenantTx(pool, tenant, (tx) =>
+      lookupContact(tx, tenant.tenantId, query, revealPii, deps, crypto),
+    );
+  };
 }
 
 /**
