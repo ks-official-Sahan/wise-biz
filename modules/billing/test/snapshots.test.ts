@@ -1,6 +1,7 @@
 import { copyFile, mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { gunzipSync, gzipSync } from "node:zlib";
 
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { createPool, migrate, withTenantTx } from "@wise-biz/db";
@@ -256,13 +257,103 @@ describe("restore", () => {
     const [row, n] = [await subscription(t), await counts(t)];
     const res = await restore(t, x.snapshotId);
     expect(res.status).toBe(409);
-    expect(await res.json()).toMatchObject({
-      code: "CONFLICT",
-      errors: [{ path: "subscription" }],
-    });
+    const problem = (await res.json()) as { code: string; errors: unknown };
+    expect(problem.code).toBe("CONFLICT");
+    // Keys and field names, never row values.
+    expect(problem.errors).toEqual([
+      { path: "subscription", message: "changed since the snapshot: trial_ends_at" },
+    ]);
+    expect(JSON.stringify(problem)).not.toMatch(/\d{4}-\d\d-\d\d/);
     expect(await subscription(t)).toEqual(row);
     expect(await counts(t)).toEqual(n);
   });
+
+  it("audits keys and field names only, and leaves the extend's dates in its own row", async () => {
+    const t = await tenant();
+    const x = await extend(t);
+    const back = await restored(t, x.snapshotId);
+    const rows = await admin.query<{ action: string; before: unknown; after: object }>(
+      "select action, before, after from audit.audit_log where tenant_id = $1 order by at",
+      [t],
+    );
+    const [extended, restore_] = rows.rows;
+    expect(extended?.before).toMatchObject({ trialEndsAt: expect.any(String) as unknown });
+    expect(extended?.after).toMatchObject({ trialEndsAt: x.trialEndsAt, days: 3 });
+    expect(restore_?.before).toBeNull();
+    expect(restore_?.after).toEqual({
+      rows: [{ key: "subscription", fields: ["trial_ends_at"] }],
+      restoredFrom: x.snapshotId,
+      snapshotId: back.snapshotId,
+      snapshotHash: expect.stringMatching(/^[0-9a-f]{64}$/) as unknown,
+    });
+  });
+
+  const refused = async (t: string, snapshotId: string, status: number) => {
+    const [row, n] = [await subscription(t), await counts(t)];
+    const res = await restore(t, snapshotId);
+    expect(res.status).toBe(status);
+    expect(await subscription(t)).toEqual(row);
+    expect(await counts(t)).toEqual(n);
+    return res.json() as Promise<{ code: string; detail: string }>;
+  };
+
+  it("refuses once the tenant is no longer on a trial", async () => {
+    const t = await tenant();
+    const x = await extend(t);
+    await admin.query("update billing.subscriptions set status = 'active' where tenant_id = $1", [
+      t,
+    ]);
+    const problem = await refused(t, x.snapshotId, 409);
+    expect(problem).toMatchObject({ code: "CONFLICT" });
+    expect(problem.detail).toContain("trial");
+  });
+
+  it("refuses a before-image beyond the trial cap", async () => {
+    const t = await tenant();
+    const x = await extend(t);
+    // The cap counts from created_at: moved back, the old trial end (day 14) is now past day 30.
+    await admin.query(
+      "update billing.subscriptions set created_at = created_at - interval '20 days' where tenant_id = $1",
+      [t],
+    );
+    expect(await refused(t, x.snapshotId, 409)).toMatchObject({ code: "CONFLICT" });
+  });
+
+  it.each([{}, { trial_ends_at: null }, { trial_ends_at: "soon" }])(
+    "writes nothing from a linked snapshot with the before-image %j",
+    async (before) => {
+      const t = await tenant();
+      const x = await extend(t);
+      const stored = await admin.query<{ payload: Buffer }>(
+        "select payload from audit.snapshots where id = $1",
+        [x.snapshotId],
+      );
+      const data = JSON.parse(
+        gunzipSync(stored.rows[0]?.payload ?? Buffer.alloc(0)).toString(),
+      ) as {
+        rows: { before: unknown }[];
+      };
+      for (const r of data.rows) r.before = before;
+      const payload = gzipSync(JSON.stringify(data));
+      const c = await admin.connect();
+      try {
+        await c.query("set session_replication_role = replica");
+        await c.query("update audit.snapshots set payload = $2 where id = $1", [
+          x.snapshotId,
+          payload,
+        ]);
+        await c.query(
+          `update audit.audit_log set after = jsonb_set(after, '{snapshotHash}', to_jsonb(encode(sha256($2), 'hex')))
+            where public_id = $1`,
+          [x.snapshotId, payload],
+        );
+        await c.query("set session_replication_role = origin");
+      } finally {
+        c.release();
+      }
+      await refused(t, x.snapshotId, 500);
+    },
+  );
 
   it("ignores an unrelated change that only bumps the version", async () => {
     const t = await tenant();

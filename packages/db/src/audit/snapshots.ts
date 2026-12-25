@@ -28,20 +28,24 @@ export interface Restorable {
   restore(tx: TxHandle, tenantId: string, rows: readonly CapturedRow[]): Promise<number>;
 }
 
+/** A hash per field, so a restore can name what changed without keeping the after-values. */
+type AfterHash = "absent" | Readonly<Record<string, string>>;
 export type Snapshot = Readonly<{
   kind: RestorableKind;
-  rows: readonly Readonly<{ key: string; before: RowImage; afterHash: string }>[];
+  rows: readonly Readonly<{ key: string; before: RowImage; afterHash: AfterHash }>[];
 }>;
+export type ChangedRow = Readonly<{ key: string; fields: readonly string[] }>;
 
 /** Uncompressed cap; the compressed one is the column's CHECK. Either fails the write. */
 const MAX_JSON = 1024 * 1024;
 const MAX_GZIP = 256 * 1024;
-const ABSENT = "absent";
 
 const sha256 = (data: string | Buffer): string => createHash("sha256").update(data).digest("hex");
 
-const imageHash = (v: RowImage): string =>
-  v === null ? ABSENT : sha256(JSON.stringify(v, Object.keys(v).sort()));
+const imageHash = (v: RowImage): AfterHash =>
+  v === null
+    ? "absent"
+    : Object.fromEntries(Object.entries(v).map(([k, x]) => [k, sha256(JSON.stringify(x))]));
 
 const isKind = (k: string): k is RestorableKind =>
   (RESTORABLE_KINDS as readonly string[]).includes(k);
@@ -89,9 +93,38 @@ export async function writeSnapshot(
   );
 }
 
+const isObject = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+const isRecordOf = (v: unknown, ok: (x: unknown) => boolean): boolean =>
+  isObject(v) && Object.values(v).every(ok);
+const isScalar = (x: unknown): boolean =>
+  x === null || ["string", "number", "boolean"].includes(typeof x);
+const isRow = (r: unknown): boolean =>
+  isObject(r) &&
+  typeof r.key === "string" &&
+  r.key !== "" &&
+  (r.before === null || isRecordOf(r.before, isScalar)) &&
+  (r.afterHash === "absent" || isRecordOf(r.afterHash, (x) => typeof x === "string"));
+
 /**
- * The snapshot of this transaction's tenant, or null when there is none, its kind is not on the allowlist, or the audit
- * row does not vouch for it (id and payload hash). Index: snapshots_pkey, then audit_log_pkey.
+ * Shape only: the owning module validates its own field names and values. null for anything else, including a payload
+ * over the uncompressed cap. The hashed payload names the kind too, so the column cannot be repointed.
+ */
+function decode(payload: Buffer, kind: RestorableKind): Snapshot | null {
+  let v: unknown;
+  try {
+    v = JSON.parse(gunzipSync(payload, { maxOutputLength: MAX_JSON }).toString("utf8"));
+  } catch {
+    return null;
+  }
+  if (!isObject(v) || v.kind !== kind || !Array.isArray(v.rows)) return null;
+  return v.rows.length > 0 && v.rows.every(isRow) ? (v as Snapshot) : null;
+}
+
+/**
+ * The snapshot of this transaction's tenant, or null when there is none, its kind is not on the allowlist, the audit
+ * row does not vouch for it (id and payload hash), or the payload is malformed. Index: snapshots_pkey, then
+ * audit_log_pkey.
  */
 export async function readSnapshot(tx: TxHandle, id: string): Promise<Snapshot | null> {
   const res = await tx.query<{ kind: string; payload: Buffer; linked: boolean }>(
@@ -101,19 +134,21 @@ export async function readSnapshot(tx: TxHandle, id: string): Promise<Snapshot |
   );
   const row = res.rows[0];
   if (row === undefined || !row.linked || !isKind(row.kind)) return null;
-  const stored = JSON.parse(
-    gunzipSync(row.payload, { maxOutputLength: MAX_JSON }).toString("utf8"),
-  ) as { kind: string; rows: Snapshot["rows"] };
-  // The hashed payload names the kind too, so the column cannot be repointed at another restorer.
-  return stored.kind === row.kind ? { kind: row.kind, rows: stored.rows } : null;
+  return decode(row.payload, row.kind);
 }
 
-/** Keys whose current image is not what the snapshot's write left behind. */
-export function changedRows(snapshot: Snapshot, current: readonly CapturedRow[]): string[] {
+/** Rows, and their fields, that are not as the snapshot's write left them. */
+export function changedRows(snapshot: Snapshot, current: readonly CapturedRow[]): ChangedRow[] {
   const now = new Map(current.map((r) => [r.key, r.values]));
-  return snapshot.rows
-    .filter((r) => imageHash(now.get(r.key) ?? null) !== r.afterHash)
-    .map((r) => r.key);
+  return snapshot.rows.flatMap(({ key, afterHash: was }) => {
+    const is = imageHash(now.get(key) ?? null);
+    const a = was === "absent" ? {} : was;
+    const b = is === "absent" ? {} : is;
+    const fields = [...new Set([...Object.keys(a), ...Object.keys(b)])].filter(
+      (f) => a[f] !== b[f],
+    );
+    return fields.length > 0 || (was === "absent") !== (is === "absent") ? [{ key, fields }] : [];
+  });
 }
 
 /**

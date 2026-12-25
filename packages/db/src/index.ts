@@ -41,6 +41,7 @@ export {
 } from "./audit/snapshots.ts";
 export type {
   CapturedRow,
+  ChangedRow,
   Restorable,
   RestorableKind,
   RowImage,

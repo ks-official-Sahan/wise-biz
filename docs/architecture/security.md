@@ -119,6 +119,7 @@ Overrides: when an operator lacks permission (edit qty after add, price override
 - Only `wb_platform` inserts and reads snapshots. No role updates one. `wb_worker` deletes them after 90 days.
 - `POST /v1/platform/billing/restore` (platform admin, `Idempotency-Key`, reason; anyone else gets 404) is a new compensating write by the owning module. It never overwrites newer data: a changed row gives a conflict and nothing is written.
 - Only kinds on the code allowlist restore. Audit rows, platform flags, platform admins and approvals never do.
+- A restore that shortens a trial is destructive by effect. It runs with one admin until P2-11c (#63), which must put it behind the two-person rule.
 
 ## Web security
 

@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { gzipSync } from "node:zlib";
 
 import { testDatabase } from "@wise-biz/testing/containers";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -101,9 +102,9 @@ describe("snapshot engine", () => {
     if (!snap) throw new Error("no snapshot");
     expect(changedRows(snap, [row("kept", "3"), row("inserted", "4")])).toEqual([]);
     expect(changedRows(snap, [row("kept", "9"), row("deleted", "2")])).toEqual([
-      "kept",
-      "deleted",
-      "inserted",
+      { key: "kept", fields: ["v"] },
+      { key: "deleted", fields: ["v"] },
+      { key: "inserted", fields: ["v"] },
     ]);
     const audit = await pools.admin.query<{ after: { snapshotId: string } }>(
       "select after from audit.audit_log where tenant_id = $1",
@@ -166,6 +167,56 @@ describe("snapshot engine", () => {
     );
     expect(await read(t, forged)).toBeNull();
     expect(await read(t, other)).not.toBeNull();
+  });
+
+  it("names only the fields that differ", async () => {
+    const t = uuid7();
+    const after = [{ key: "a", values: { same: "1", other: "2" } }];
+    const snap = await read(t, await write(t, { after }));
+    if (!snap) throw new Error("no snapshot");
+    expect(changedRows(snap, [{ key: "a", values: { same: "1", other: "3" } }])).toEqual([
+      { key: "a", fields: ["other"] },
+    ]);
+  });
+
+  /** A stored payload replaced by another, with the audit row's hash updated to match: the link stays valid. */
+  async function forge(id: string, json: string) {
+    const payload = gzipSync(json);
+    await asReplica("update audit.snapshots set payload = $2 where id = $1", [id, payload]);
+    await asReplica(
+      `update audit.audit_log set after = jsonb_set(after, '{snapshotHash}', to_jsonb(encode(sha256($2), 'hex')))
+        where public_id = $1`,
+      [id, payload],
+    );
+  }
+  const good = { key: "a", before: { v: "1" }, afterHash: "absent" };
+  const body = (rows: unknown) => JSON.stringify({ kind: KIND, rows });
+
+  it("accepts a well-formed forged payload, so the refusals below are about shape and size", async () => {
+    const t = uuid7();
+    const id = await write(t);
+    await forge(id, body([good]));
+    expect(await read(t, id)).not.toBeNull();
+  });
+
+  it.each([
+    ["not JSON", "{"],
+    ["not an object", "null"],
+    ["no rows", JSON.stringify({ kind: KIND })],
+    ["empty rows", body([])],
+    ["a row that is not an object", body([1])],
+    ["an empty key", body([{ ...good, key: "" }])],
+    ["no before-image", body([{ key: "a", afterHash: "absent" }])],
+    ["a nested value", body([{ ...good, before: { v: {} } }])],
+    ["no after hash", body([{ key: "a", before: null }])],
+    ["a row-level hash", body([{ ...good, afterHash: "abc" }])],
+    // Valid JSON of a valid shape, past the uncompressed cap.
+    ["over the read bound", body([good]) + " ".repeat(1_100_000)],
+  ])("refuses a linked payload with %s", async (_name, json) => {
+    const t = uuid7();
+    const id = await write(t);
+    await forge(id, json);
+    expect(await read(t, id)).toBeNull();
   });
 
   it("fails the whole write on an oversized payload", async () => {

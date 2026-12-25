@@ -126,6 +126,7 @@ The old Store MCP server keeps working after step 2: nothing is taken from `wb_a
 - Feature flags per tenant/branch/plan (`@wise-biz/entitlements` reads flags + plan). Kill switches for integrations and MCP writes.
 - Mobile: store releases for native changes; OTA (EAS Update) for JS within the same runtime version; minimum version gate via `426`.
 - Desktop: staged rollout (10% → 50% → 100%) through update channels.
+- Trial extension: one retried across the deploy that moves it to the platform role can apply twice (the 30-day cap still holds). Do not extend trials during that rollout.
 
 ## Observability
 

@@ -13,13 +13,13 @@ import {
 import { withPlatformTx } from "@wise-biz/db/platform";
 import { DomainError } from "@wise-biz/errors";
 import { DEFAULT_IDEMPOTENCY_TTL_MS, IDEMPOTENCY_HEADER, requestHash } from "@wise-biz/module-kit";
+import { z } from "zod";
 
 import { subscriptionEvents } from "./events.ts";
 
 import type { OutboxEvent, Restorable, RestorableKind, TxHandle } from "@wise-biz/db";
 import type { ModuleDeps } from "@wise-biz/module-kit";
 import type pg from "pg";
-import type { z } from "zod";
 
 /**
  * Platform commands that write snapshots (ADR 0054). The caller has already authorized a platform admin; each command
@@ -130,6 +130,14 @@ const events = (deps: PlatformDeps, cmd: PlatformCommand, tenantId: string, vers
     { from: null, to: null, cause: "platform", version },
   );
 
+/** The only image a trial extension can have written. Anything else is corrupt and must never reach the UPDATE. */
+const TrialRows = z.tuple([
+  z.strictObject({
+    key: z.literal("subscription"),
+    values: z.strictObject({ trial_ends_at: z.iso.datetime() }),
+  }),
+]);
+
 /** The trial end is the one business column a trial extension owns; version and updated_at are not captured. */
 const trialSnapshot: Restorable = {
   async capture(tx, tenantId) {
@@ -142,18 +150,23 @@ const trialSnapshot: Restorable = {
     return r.rows.map((values) => ({ key: "subscription", values }));
   },
   async restore(tx, tenantId, rows) {
-    const values = rows[0]?.values;
-    // An extension never inserts or deletes the subscription.
-    if (values === undefined || values === null)
-      throw new DomainError("INTERNAL", "trial snapshot has no before-image");
+    const parsed = TrialRows.safeParse(rows);
+    if (!parsed.success) throw new DomainError("INTERNAL", "invalid trial before-image");
+    // Same rule as extend: only on a trial, and never past the cap counted from created_at.
     const r = await tx.query<{ version: number }>(
       `update billing.subscriptions
           set trial_ends_at = $2::timestamptz, entitlements_version = entitlements_version + 1, updated_at = now()
-        where tenant_id = $1 returning entitlements_version as version`,
-      [tenantId, values.trial_ends_at],
+        where tenant_id = $1 and status = 'trialing' and trial_ends_at is not null
+          and $2::timestamptz <= created_at + make_interval(days => $3)
+        returning entitlements_version as version`,
+      [tenantId, parsed.data[0].values.trial_ends_at, MAX_TRIAL_DAYS],
     );
     const version = r.rows[0]?.version;
-    if (version === undefined) throw new DomainError("NOT_FOUND", "Tenant has no subscription");
+    if (version === undefined)
+      throw new DomainError(
+        "CONFLICT",
+        `Cannot restore: the tenant is not on a trial, or the old end exceeds ${String(MAX_TRIAL_DAYS)} days in total`,
+      );
     return version;
   },
 };
@@ -218,6 +231,7 @@ export function extendTrial(deps: PlatformDeps, cmd: PlatformCommand): Promise<P
 /**
  * Compensating command: write a snapshot's before-images back, unless a captured row changed since (CONFLICT with one
  * error per row, nothing written). It takes its own snapshot, so it can be restored in turn.
+ * A restore that shortens a trial is destructive by effect: one admin until P2-11c (#63) adds the two-person rule.
  */
 export function restoreSnapshot(deps: PlatformDeps, cmd: PlatformCommand): Promise<PlatformResult> {
   return platformCommand(deps, cmd, `${BASE}/restore`, RestoreSnapshotBody, async (tx, b) => {
@@ -230,9 +244,10 @@ export function restoreSnapshot(deps: PlatformDeps, cmd: PlatformCommand): Promi
     const changed = changedRows(snapshot, current);
     if (changed.length > 0)
       throw new DomainError("CONFLICT", "Changed since the snapshot; nothing was restored", {
-        fieldErrors: changed.map((key) => ({
+        // Keys and field names only: no row values leave in an error.
+        fieldErrors: changed.map(({ key, fields }) => ({
           path: key,
-          message: `changed since the snapshot; now ${JSON.stringify(current.find((r) => r.key === key)?.values ?? null)}`,
+          message: `changed since the snapshot: ${fields.join(", ")}`,
         })),
       });
     const version = await owner.restore(
@@ -254,8 +269,10 @@ export function restoreSnapshot(deps: PlatformDeps, cmd: PlatformCommand): Promi
         action: "billing.snapshot.restored",
         entity: "billing.subscription",
         entityId: b.tenantId,
-        before: { rows: current },
-        after: { rows: after, restoredFrom: b.snapshotId },
+        after: {
+          rows: snapshot.rows.map((r) => ({ key: r.key, fields: Object.keys(r.before ?? {}) })),
+          restoredFrom: b.snapshotId,
+        },
         reason: b.reason,
         requestId: cmd.requestId,
       },
