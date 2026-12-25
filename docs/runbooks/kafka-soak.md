@@ -36,15 +36,43 @@ The report exits 0 only when 1 and 2 hold. Exit 1 is a fail; exit 2 is a usage o
 | `DATABASE_WORKER_URL` | sampler report | `wb_worker` connection string |
 | `SOAK_BASE_URL` | k6 | the staging API origin, for example `https://api.staging.example` |
 | `SOAK_SIGN_URL` | k6 | the soak signer (see 2) |
+| `SENTRY_ENVIRONMENT` | seed, signer | `staging` |
 | device keys for the soak devices | the signer only | never given to k6 or to the sampler |
 
 Dev authentication must never be on in staging.
 
-## 2. The load signer (open item)
+## 2. The load tenant and signer
 
-k6 cannot sign Ed25519 requests, and a device's hash chain must stay sequential. So `infra/load/kafka-soak.js` calls a signer: `POST {SOAK_SIGN_URL}/sign` with `{"vu","iter"}`, answered with `{"headers","body"}`. The body is one `sync/commands` batch with one `complete_sale` command, built and hashed for the VU's device. The headers are the RFC 9421 signature headers (`@wise-biz/http-signatures`). The signer keeps one chain per VU.
+k6 cannot sign Ed25519 requests, and a device's hash chain must stay sequential. So `infra/load/kafka-soak.js` calls a signer: `POST {SOAK_SIGN_URL}/sign` with `{"vu","iter","acked"}`, answered with `{"headers","body"}`. The body is one `sync/commands` batch with one `complete_sale` command (2 units at LKR 5.00 plus 10% tax, cash) for the VU's device. The headers are the RFC 9421 signature headers. VU n uses device n. With `"acked": false` the signer signs the last command again, so a lost answer leaves no gap in the chain.
 
-**The signer is not built yet.** It is not in this change. Until it exists, the k6 script cannot run a sale. Building it needs: the device enrolment for the soak tenant, an open shift, a price list and stock for the soak variants, and the sale command builder (`packages/sync`, `contracts/sales`). Report it to the owner before the soak.
+**Staging guard.** Both tools exit unless `SENTRY_ENVIRONMENT=staging`. `NODE_ENV` cannot be used: it is `production` on staging too. Never set `SENTRY_ENVIRONMENT=staging` on a production host.
+
+Both run from a repository checkout with `pnpm i` done and Node 22.18 or later.
+
+### Seed (once per soak)
+
+```bash
+SENTRY_ENVIRONMENT=staging DATABASE_URL=<wb_app url> DATABASE_WORKER_URL=<wb_worker url> \
+pnpm load:soak-seed --out /var/lib/wb/soak/keys.json --devices 300
+```
+
+It creates a new tenant: one branch per 5 devices, the devices with an open shift each, a price list with 50 variants, and 100000000 units of each variant per branch (ledger movements). Options: `--devices-per-branch` (5), `--variants` (50). `--devices` must be at least `SOAK_DEVICES`.
+
+The keys file holds the device secret keys (mode 0600). Do not copy it to the k6 host, and delete it after the soak. The command refuses an existing file. A failed run leaves a partial tenant: run it again with a new path.
+
+The seed also writes outbox rows (stock receipts, shift opens). Let the relay drain them before the report window starts.
+
+### Signer
+
+```bash
+SENTRY_ENVIRONMENT=staging pnpm load:soak-signer --keys /var/lib/wb/soak/keys.json
+```
+
+It listens on `127.0.0.1:9099` (`--host`, `--port`). `/sign` has no authentication, so leave it on the loopback and reach it from the k6 host with a tunnel: `ssh -L 9099:127.0.0.1:9099 <signer host>`.
+
+The signer writes each device's chain head to `keys.json.state/` before it answers, so it can be restarted. Keep that directory with the keys file. Run only one signer per keys file. Keep the host clock in NTP sync: a signature older than 300 s is refused.
+
+The API limits `sync/commands` to 120 requests per minute per device: use at least 1 device per 2 sales/s of the peak rate.
 
 ## 3. Dual run (baseline on pg, then kafka)
 
@@ -68,7 +96,7 @@ It appends one row per group, topic and partition every 10 s: `ts,group,topic,pa
 Then the load, on a separate host (the k6 host):
 
 ```bash
-SOAK_BASE_URL=https://api.staging.example SOAK_SIGN_URL=http://<signer>:9099 \
+SOAK_BASE_URL=https://api.staging.example SOAK_SIGN_URL=http://127.0.0.1:9099 \
 SOAK_EVENTS_PER_SALE=<measured> k6 run infra/load/kafka-soak.js
 ```
 

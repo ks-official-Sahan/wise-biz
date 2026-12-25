@@ -35,6 +35,8 @@
     "db:migration": "pnpm -F @wise-biz/db migration",
     "db:rls-check": "pnpm -F @wise-biz/db rls-check",
     "load:template": "node scripts/load/template-create.mjs",
+    "load:soak-seed": "node scripts/load/soak-seed.mts",
+    "load:soak-signer": "node scripts/load/soak-signer.mts",
     "stack:env": "node scripts/stack-env.mts",
     "stack:build": "docker compose -f infra/docker/compose.stack.yaml --env-file .env.stack build",
     "stack:up": "docker compose -f infra/docker/compose.stack.yaml --env-file .env.stack up -d --build --wait --wait-timeout 900",

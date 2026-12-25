@@ -2,9 +2,10 @@
 //
 // Drives sales through the real sync path: POST /v1/sync/commands, signed as a POS terminal, so the API writes the
 // outbox in the sale transaction and the workers relay it to Kafka. The script never signs anything itself (k6 has no
-// Ed25519 and the device key must not reach the load host). A signer, run next to the staging API with the device keys
-// in its environment, answers POST {SOAK_SIGN_URL}/sign with the exact body and the signature headers for one command
-// batch of one VU's device, keeping that device's hash chain. See the runbook, part 2.
+// Ed25519 and the device key must not reach the load host). The signer (scripts/load/soak-signer.mts, run next to the
+// staging API) answers POST {SOAK_SIGN_URL}/sign with the exact body and the signature headers for one command batch of
+// one VU's device, keeping that device's hash chain. `acked: false` makes it sign the last command again, so a lost
+// answer never leaves a gap in the chain. See the runbook, part 2.
 //
 // Rates are given in events/s and converted to sales/s with SOAK_EVENTS_PER_SALE (measured on the pilot, not assumed).
 //
@@ -98,8 +99,13 @@ export const options = {
   summaryTrendStats: ["avg", "min", "med", "p(95)", "p(99)", "max"],
 };
 
+// Per VU. False until the API acknowledged the last command; also false on a fresh k6 run.
+let acked = false;
+
 export function sale() {
-  const signed = http.post(`${SIGN_URL}/sign`, JSON.stringify({ vu: __VU, iter: __ITER }), {
+  const payload = JSON.stringify({ vu: __VU, iter: __ITER, acked });
+  acked = false;
+  const signed = http.post(`${SIGN_URL}/sign`, payload, {
     headers: { "content-type": "application/json" },
     tags: { name: "sign" },
   });
@@ -110,8 +116,12 @@ export function sale() {
     headers: req.headers,
     tags: { name: "sync_commands" },
   });
+  // A rejected command is acknowledged too: it used its sequence number.
+  acked = res.status === 200 && Boolean(res.json("acks.0.status"));
   check(res, {
     "sync accepted": (r) => r.status === 200,
-    "command applied": (r) => r.status === 200 && r.json("acks.0.status") === "applied",
+    // "replayed" is a resent command the server had already applied.
+    "command applied": (r) =>
+      r.status === 200 && ["applied", "replayed"].includes(r.json("acks.0.status")),
   });
 }
