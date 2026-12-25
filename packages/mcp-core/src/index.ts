@@ -252,9 +252,8 @@ export function createToolRegistry<Tx>(opts: {
     const tool = byName.has(name) ? name : "unknown_tool";
     try {
       // These calls are refused before (or by) the call limit, so their rows have a budget of their own.
-      const over = await takeHits(ports.redis, [
-        { key: limitKey("mcp-audit", p), ...opts.limit },
-      ]).catch(() => 0); // No limiter: keep the row.
+      // No limiter: no row (the error is reported), or an outage would let refused calls write without bound.
+      const over = await takeHits(ports.redis, [{ key: limitKey("mcp-audit", p), ...opts.limit }]);
       if (over > 0) return;
       await ports.transaction(p, (tx) =>
         ports.audit(tx, {

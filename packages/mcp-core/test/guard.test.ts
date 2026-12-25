@@ -157,7 +157,8 @@ describe("tools/call", () => {
     await expect(s.registry.call(cashier, "read_it", {})).rejects.toThrow(ToolNotFoundError);
     await expect(s.registry.call(owner, "nope", {})).rejects.toThrow("Tool nope not found");
     // Only the audit limiter is touched: a refused call costs the caller none of their call budget.
-    expect(s.hits.every((key) => key.startsWith("rl:mcp-audit:"))).toBe(true);
+    const auditKey = `rl:mcp-audit:${TENANT}:${owner.userId}:client-1`;
+    expect(s.hits).toEqual([auditKey, auditKey]);
   });
 
   it("rate limits before validating", async () => {
@@ -258,6 +259,13 @@ describe("refused and failed calls", () => {
     const s = setup();
     for (let i = 0; i < 5; i++) await s.registry.call(owner, "nope", {}).catch(() => undefined);
     expect(s.audits).toHaveLength(2);
+  });
+
+  it("writes no row without the limiter that bounds them, and reports it", async () => {
+    const s = setup({ redis: undefined });
+    await expect(s.registry.call(owner, "nope", {})).rejects.toThrow(ToolNotFoundError);
+    expect(s.audits).toEqual([]);
+    expect(s.errors).toHaveLength(1);
   });
 
   it("keeps the answer when the audit row cannot be written", async () => {

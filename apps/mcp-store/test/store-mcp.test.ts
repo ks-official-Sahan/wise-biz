@@ -659,6 +659,17 @@ describe("sales_summary", () => {
     });
   });
 
+  it("limits tools/list on a budget of its own, and tells the client", async () => {
+    const { token } = await store();
+    await serving({ ...deps, toolLimit: { limit: 1, windowMs: 60_000 } }, token, async (client) => {
+      expect((await client.listTools()).tools).not.toEqual([]);
+      await expect(client.listTools()).rejects.toThrow(
+        /Too many requests\. Retry in \d+ seconds\./,
+      );
+      expect((await summary(client)).isError).toBeUndefined();
+    });
+  });
+
   it("is refused when the rate-limit store is missing", async () => {
     const { token } = await store();
     await serving({ ...deps, redis: undefined }, token, async (client) => {
