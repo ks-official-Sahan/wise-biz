@@ -4,8 +4,8 @@ import {
   assertProductionEnv,
   databaseEnv,
   defineEnv,
-  identityDbEnv,
   mcpAuditEnv,
+  mcpIdentityDbEnv,
   observabilityEnv,
   redisEnv,
   storeMcpEnv,
@@ -25,7 +25,7 @@ import { aiProviders } from "./tools/explain-metric.ts";
 // No auth secret here: tokens are verified with the authorization server's public JWKS.
 const ENV = {
   ...databaseEnv,
-  ...identityDbEnv,
+  ...mcpIdentityDbEnv,
   ...redisEnv,
   ...observabilityEnv,
   ...mcpAuditEnv,
@@ -42,7 +42,7 @@ const pool = createPool(env.DATABASE_URL, {
   max: env.DATABASE_POOL_MAX,
   applicationName: "wb-mcp",
 });
-const identityPool = createPool(env.DATABASE_IDENTITY_URL, {
+const identityPool = createPool(env.DATABASE_MCP_IDENTITY_URL, {
   max: Math.min(env.DATABASE_POOL_MAX, 10),
   applicationName: "wb-mcp-identity",
 });

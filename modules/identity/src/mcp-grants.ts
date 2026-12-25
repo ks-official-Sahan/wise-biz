@@ -19,6 +19,8 @@ export interface McpGrant {
   userId: string;
   userName: string;
   createdAt: Date;
+  /** Newest token issued under this grant; null when the client holds no refresh token. */
+  lastUsedAt: Date | null;
 }
 
 export type RevokedMcpGrant = Pick<McpGrant, "clientId" | "clientName" | "userId">;
@@ -30,9 +32,27 @@ export async function listMcpGrants(
 ): Promise<McpGrant[]> {
   const res = await tx.query<McpGrant>(
     `select grant_id as "grantId", client_id as "clientId", client_name as "clientName",
-            user_id as "userId", user_name as "userName", created_at as "createdAt"
+            user_id as "userId", user_name as "userName", created_at as "createdAt",
+            last_used_at as "lastUsedAt"
        from identity_api.list_mcp_grants($1, $2, $3)`,
     [q.ownerId, q.after ?? null, q.limit],
+  );
+  return res.rows;
+}
+
+/**
+ * Every business's grant of one user, for revoking them all. Needs the identity pool (oauth_consents_grant_idx):
+ * a password reset has no tenant.
+ */
+export async function listUserMcpGrants(
+  identity: McpGrantTx,
+  userId: string,
+): Promise<{ grantId: string; tenantId: string }[]> {
+  const res = await identity.query<{ grantId: string; tenantId: string }>(
+    `select id as "grantId", reference_id as "tenantId"
+       from identity.oauth_consents
+      where user_id = $1 and reference_id is not null`,
+    [userId],
   );
   return res.rows;
 }

@@ -88,7 +88,8 @@ services:
     image: wise-biz/mcp-store:${WB_VERSION:-local}
     environment:
       DATABASE_URL: ${DATABASE_URL:-}
-      DATABASE_IDENTITY_URL: ${DATABASE_IDENTITY_URL:-}
+      # Role wb_mcp: reads the OAuth grant only (ADR 0049).
+      DATABASE_MCP_IDENTITY_URL: ${DATABASE_MCP_IDENTITY_URL:-}
       AUTH_URL: ${AUTH_URL:-}
       STORE_MCP_URL: ${STORE_MCP_URL:-}
       STORE_MCP_PORT: "3003"

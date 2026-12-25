@@ -16,6 +16,7 @@ export {
   demoSeedEnv,
   httpEnv,
   identityDbEnv,
+  mcpIdentityDbEnv,
   inviteEnv,
   pinEnv,
   eventBusEnv,

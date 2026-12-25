@@ -1,10 +1,16 @@
 import { createHash, randomBytes } from "node:crypto";
 
-import { findGlobalSchemaLeaks, withTenantTx } from "@wise-biz/db";
+import { createPool, findGlobalSchemaLeaks, withTenantTx } from "@wise-biz/db";
 import { uuidv7 } from "@wise-biz/ids";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { createOAuthGrants, listMcpGrants, OAUTH_GRANT_SQL, revokeMcpGrant } from "../src/index.ts";
+import {
+  createOAuthGrants,
+  listMcpGrants,
+  listUserMcpGrants,
+  OAUTH_GRANT_SQL,
+  revokeMcpGrant,
+} from "../src/index.ts";
 
 import { call, ORIGIN, signedInJar, signUpVerified, startIdentity } from "./support/harness.ts";
 
@@ -241,6 +247,109 @@ describe("connected MCP clients", () => {
     expect(
       await h.appPool.query("select * from identity_api.list_mcp_grants(null, null, 5)"),
     ).toEqual(expect.objectContaining({ rows: [] }));
+  });
+
+  it("reports when the client last got a token, through an index", async () => {
+    const user = await signedIn();
+    const shop = uuidv7();
+    const g = await connect(user, shop);
+    expect((await list(shop, null))[0]?.lastUsedAt).toBeInstanceOf(Date);
+    // Token times are whole seconds: age the first one so the refresh is visibly newer.
+    await h.adminPool.query(
+      "update identity.oauth_refresh_tokens set created_at = created_at - interval '1 hour' where user_id = $1",
+      [user.userId],
+    );
+    const first = (await list(shop, null))[0]?.lastUsedAt;
+    await refresh(g);
+    const later = (await list(shop, null))[0]?.lastUsedAt;
+    expect(later?.getTime()).toBeGreaterThan(first?.getTime() ?? Infinity);
+
+    await h.adminPool.query("delete from identity.oauth_refresh_tokens where user_id = $1", [
+      user.userId,
+    ]);
+    expect((await list(shop, null))[0]?.lastUsedAt).toBeNull();
+
+    const client = await h.adminPool.connect();
+    try {
+      await client.query("set enable_seqscan = off");
+      const plan = await client.query<{ "QUERY PLAN": string }>(
+        `explain select max(created_at) from identity.oauth_refresh_tokens
+          where user_id = $1 and client_id = 'c' and reference_id = 'r'`,
+        [user.userId],
+      );
+      expect(plan.rows.map((r) => r["QUERY PLAN"]).join("\n")).toContain(
+        "oauth_refresh_tokens_grant_idx",
+      );
+    } finally {
+      await client.query("reset enable_seqscan");
+      client.release();
+    }
+  });
+
+  it("lists one person's grants across businesses", async () => {
+    const user = await signedIn();
+    const [shop, other] = [uuidv7(), uuidv7()];
+    await connect(user, shop);
+    await connect(user, other);
+    const refs = await listUserMcpGrants(h.identityPool, user.userId);
+    expect(refs.map((r) => r.tenantId).sort()).toEqual([shop, other].sort());
+  });
+
+  it("has no consent delete route of its own: revoking goes through the audited API", async () => {
+    const user = await signedIn();
+    const shop = uuidv7();
+    await connect(user, shop);
+    const res = await call(identity, "POST", "/oauth2/delete-consent", {
+      jar: user.jar,
+      body: { id: (await list(shop, null))[0]?.grantId },
+    });
+    expect(res.status).toBe(404);
+    expect(await list(shop, null)).toHaveLength(1);
+  });
+
+  it("tells the caller when a password was reset", async () => {
+    const reset: string[] = [];
+    const notified = h.build({
+      onPasswordReset: (userId) => {
+        reset.push(userId);
+        return Promise.resolve();
+      },
+    });
+    const user = await signedIn();
+    const token = randomBytes(24).toString("base64url");
+    await h.adminPool.query(
+      `insert into identity.verifications (identifier, value, expires_at)
+       values ($1, $2, now() + interval '5 minutes')`,
+      [`reset-password:${token}`, user.userId],
+    );
+    const res = await call(notified, "POST", "/reset-password", {
+      body: { token, newPassword: "Another-Horse-Battery-7" },
+    });
+    expect(res.status).toBe(200);
+    expect(reset).toEqual([user.userId]);
+  });
+
+  it("gives the Store MCP role the grant read and nothing else", async () => {
+    const mcp = createPool(h.db.url("mcp"), { max: 1 });
+    try {
+      expect(await createOAuthGrants(mcp).find(uuidv7(), "c", uuidv7())).toBeNull();
+      const denied = [
+        "select 1 from identity.users",
+        "select 1 from identity.sessions",
+        "select 1 from identity.accounts",
+        "select 1 from identity.jwks",
+        "select client_secret from identity.oauth_clients",
+        "insert into identity.users (name, email) values ('x', 'x@example.test')",
+        "update identity.users set name = 'x'",
+        "delete from identity.oauth_consents",
+        "update identity.oauth_clients set disabled = false",
+      ];
+      for (const sql of denied) {
+        await expect(mcp.query(sql), sql).rejects.toThrow(/permission denied/);
+      }
+    } finally {
+      await mcp.end();
+    }
   });
 
   it("lists a business's grants through the reference index", async () => {

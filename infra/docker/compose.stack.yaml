@@ -51,7 +51,7 @@ services:
     volumes:
       - ../neon/provision-roles.sql:/sql/provision-roles.sql:ro
     networks: [data]
-    # First run: create wise_biz and run the role script. Later runs (volume kept): only re-sync the five passwords to the
+    # First run: create wise_biz and run the role script. Later runs (volume kept): only re-sync the role passwords to the
     # current env file, so a regenerated .env.stack never leaves the apps with a stale password.
     command:
       - sh
@@ -63,24 +63,31 @@ services:
           psql -v ON_ERROR_STOP=1 -q -d postgres \
             -v migrator_pw="$$WB_MIGRATOR_PASSWORD" -v app_pw="$$WB_APP_PASSWORD" \
             -v worker_pw="$$WB_WORKER_PASSWORD" -v chainer_pw="$$WB_CHAINER_PASSWORD" \
-            -v identity_pw="$$WB_IDENTITY_PASSWORD" <<'SQL'
+            -v identity_pw="$$WB_IDENTITY_PASSWORD" -v mcp_pw="$$WB_MCP_PASSWORD" <<'SQL'
         ALTER ROLE wb_migrator WITH PASSWORD :'migrator_pw';
         ALTER ROLE wb_app WITH PASSWORD :'app_pw';
         ALTER ROLE wb_worker WITH PASSWORD :'worker_pw';
         ALTER ROLE wb_chainer WITH PASSWORD :'chainer_pw';
         ALTER ROLE wb_identity WITH PASSWORD :'identity_pw';
+        -- Volumes made before wb_mcp existed: create it here, before the migration that grants to it.
+        SELECT 'CREATE ROLE wb_mcp WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS CONNECTION LIMIT 20'
+         WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'wb_mcp') \gexec
+        ALTER ROLE wb_mcp WITH PASSWORD :'mcp_pw';
+        ALTER ROLE wb_mcp SET statement_timeout = '15s';
+        ALTER ROLE wb_mcp SET idle_in_transaction_session_timeout = '30s';
+        GRANT CONNECT ON DATABASE wise_biz TO wb_mcp;
         SQL
         else
           psql -v ON_ERROR_STOP=1 -q -d postgres -c "create database wise_biz owner postgres"
           psql -v ON_ERROR_STOP=1 -q -d wise_biz \
             -v migrator_pw="$$WB_MIGRATOR_PASSWORD" -v app_pw="$$WB_APP_PASSWORD" \
             -v worker_pw="$$WB_WORKER_PASSWORD" -v chainer_pw="$$WB_CHAINER_PASSWORD" \
-            -v identity_pw="$$WB_IDENTITY_PASSWORD" -v dbname=wise_biz \
+            -v identity_pw="$$WB_IDENTITY_PASSWORD" -v mcp_pw="$$WB_MCP_PASSWORD" -v dbname=wise_biz \
             -f /sql/provision-roles.sql
         fi
-        # Proof: all five roles exist and the database is owned by the migrator.
-        count="$$(psql -v ON_ERROR_STOP=1 -tAc "select count(*) from pg_roles where rolname in ('wb_migrator','wb_app','wb_worker','wb_chainer','wb_identity')" postgres)"
-        [ "$$count" = "5" ] || { echo "expected 5 roles, found $$count" >&2; exit 1; }
+        # Proof: all six roles exist and the database is owned by the migrator.
+        count="$$(psql -v ON_ERROR_STOP=1 -tAc "select count(*) from pg_roles where rolname in ('wb_migrator','wb_app','wb_worker','wb_chainer','wb_identity','wb_mcp')" postgres)"
+        [ "$$count" = "6" ] || { echo "expected 6 roles, found $$count" >&2; exit 1; }
         echo "db-roles ok"
     depends_on:
       postgres: { condition: service_healthy }
@@ -246,8 +253,8 @@ services:
       args: { APP: mcp-store, PORT: "3003" }
     image: wise-biz/mcp-store:${WB_VERSION:-local}
     environment:
-      DATABASE_URL: postgres://wb_app:${WB_APP_PASSWORD:?run pnpm stack:env first}@postgres:5432/wise_biz
-      DATABASE_IDENTITY_URL: postgres://wb_identity:${WB_IDENTITY_PASSWORD:?run pnpm stack:env first}@postgres:5432/wise_biz
+      DATABASE_URL: postgres://wb_app:${WB_APP_PASSWORD:-}@postgres:5432/wise_biz
+      DATABASE_MCP_IDENTITY_URL: postgres://wb_mcp:${WB_MCP_PASSWORD:-}@postgres:5432/wise_biz
       AUTH_URL: ${STACK_PUBLIC_ORIGIN:?run pnpm stack:env first}
       STORE_MCP_URL: ${STORE_MCP_URL:-http://localhost:8080/mcp}
       # STACK_PUBLIC_ORIGIN is the browser's address; inside the network the keys come from the API itself.

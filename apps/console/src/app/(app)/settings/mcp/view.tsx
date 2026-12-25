@@ -30,6 +30,8 @@ interface Grant {
   readonly userName: string;
   readonly mine: boolean;
   readonly createdAt: string;
+  /** When the client last got a token (it does so at least every 10 minutes while in use). */
+  readonly lastUsedAt: string | null;
 }
 
 interface GrantPage {
@@ -133,6 +135,16 @@ function Connected() {
                     <p className="muted">
                       {g.mine ? "Connected by you" : `Connected by ${g.userName}`} on{" "}
                       <time dateTime={g.createdAt}>{day.format(new Date(g.createdAt))}</time>
+                    </p>
+                    <p className="muted">
+                      {g.lastUsedAt === null ? (
+                        "Last use not recorded"
+                      ) : (
+                        <>
+                          Last used{" "}
+                          <time dateTime={g.lastUsedAt}>{day.format(new Date(g.lastUsedAt))}</time>
+                        </>
+                      )}
                     </p>
                   </div>
                   <Button

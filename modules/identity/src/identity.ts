@@ -50,6 +50,8 @@ export interface CreateIdentityOptions {
   rpOrigins: string[];
   /** Turns this instance into the OAuth 2.1 server for MCP clients (docs/adr/0049). Absent: no OAuth routes. */
   mcp?: McpAuthOptions;
+  /** Runs after a password reset: the composition root revokes the user's connected MCP clients. */
+  onPasswordReset?: (userId: string) => Promise<void>;
   /** Where a failed mail send is logged (the app's pino logger). Gets the mail kind and error class only. */
   logger: { error(obj: object, msg: string): void };
 }
@@ -213,6 +215,9 @@ export function createIdentity(opts: CreateIdentityOptions): IdentityPort {
       // generic duplicate response), and never auto-signs-in: the user must follow the emailed link first.
       requireEmailVerification: true,
       autoSignIn: false,
+      onPasswordReset: async ({ user }) => {
+        await opts.onPasswordReset?.(user.id);
+      },
     },
     emailVerification: {
       sendOnSignUp: true,
@@ -240,7 +245,11 @@ export function createIdentity(opts: CreateIdentityOptions): IdentityPort {
     rateLimit: { enabled: false },
     // The second factor is an emailed code only. The plugin's TOTP and backup-code routes have no UI, so they answer
     // 404 instead of offering a factor (or a bypass of the emailed code) nobody set up.
-    disabledPaths: [...DISABLED_TWO_FACTOR_PATHS, ...(opts.mcp ? ["/token"] : [])],
+    disabledPaths: [
+      ...DISABLED_TWO_FACTOR_PATHS,
+      // /oauth2/delete-consent would revoke without an audit row: revoking goes through /v1/mcp-grants/revoke.
+      ...(opts.mcp ? ["/token", "/oauth2/delete-consent"] : []),
+    ],
     // Pinned: Better Auth's info/debug lines include email addresses (PII never reaches logs).
     logger: { level: "warn" },
     advanced: {

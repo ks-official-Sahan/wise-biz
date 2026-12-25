@@ -74,6 +74,7 @@ const DEV_DB_PASSWORDS: Readonly<Record<string, string>> = {
   DATABASE_WORKER_URL: "wb_worker",
   DATABASE_CHAINER_URL: "wb_chainer",
   DATABASE_IDENTITY_URL: "wb_identity",
+  DATABASE_MCP_IDENTITY_URL: "wb_mcp",
 };
 
 function hasDevDbPassword(key: string, value: string): boolean {

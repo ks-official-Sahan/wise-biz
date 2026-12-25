@@ -3878,6 +3878,9 @@
           "id": {
             "type": "string"
           },
+          "lastUsedAt": {
+            "type": ["string", "null"]
+          },
           "mine": {
             "type": "boolean"
           },
@@ -3885,7 +3888,7 @@
             "type": "string"
           }
         },
-        "required": ["id", "clientName", "userName", "mine", "createdAt"],
+        "required": ["id", "clientName", "userName", "mine", "createdAt", "lastUsedAt"],
         "type": "object"
       },
       "McpGrantList": {

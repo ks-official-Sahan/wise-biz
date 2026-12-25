@@ -11,5 +11,5 @@ export type { PasswordCheck, PasswordContext } from "./password-policy.ts";
 export type { McpAuthOptions } from "./identity.ts";
 export { createOAuthGrants, OAUTH_GRANT_SQL } from "./oauth-grants.ts";
 export type { OAuthGrants } from "./oauth-grants.ts";
-export { listMcpGrants, revokeMcpGrant } from "./mcp-grants.ts";
+export { listMcpGrants, listUserMcpGrants, revokeMcpGrant } from "./mcp-grants.ts";
 export type { McpGrant, McpGrantTx, RevokedMcpGrant } from "./mcp-grants.ts";

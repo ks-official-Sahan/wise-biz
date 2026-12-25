@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { createApp } from "../src/app.ts";
 import { createLogger } from "../src/logger.ts";
+import { revokeAllMcpGrants } from "../src/mcp-grants.ts";
 import { docModules } from "../src/modules.ts";
 
 import { baseEnv, headerAuth, okRedis } from "./helpers.ts";
@@ -115,6 +116,7 @@ describe("connected MCP clients API", () => {
         userName: "Ann",
         mine: true,
         createdAt: expect.any(String) as string,
+        lastUsedAt: expect.any(String) as string,
       },
     ]);
     const all = await list(as(tenant, mine.userId, "owner"));
@@ -187,6 +189,47 @@ describe("connected MCP clients API", () => {
     const g = await connected(tenant);
     expect((await revoke(as(tenant, uuidv7(), "owner"), g.grantId)).status).toBe(200);
     expect(await consents(tenant)).toBe(0);
+  });
+
+  it("revokes every business's grant of a user on password reset, audited in each", async () => {
+    const [shop, other] = [uuidv7(), uuidv7()];
+    const g = await connected(shop);
+    const second = uuidv7();
+    await admin.query(
+      `insert into identity.oauth_consents (client_id, user_id, reference_id, scopes, created_at, updated_at)
+       values ($1, $2, $3, '{openid}', now(), now()) returning id`,
+      [g.clientId, g.userId, other],
+    );
+    await admin.query(
+      `insert into identity.oauth_refresh_tokens (token, client_id, user_id, reference_id, scopes, expires_at, created_at)
+       values ($1, $2, $3, $4, '{openid}', now() + interval '1 day', now())`,
+      [`hash-${second}`, g.clientId, g.userId, other],
+    );
+    const bystander = await connected(shop);
+    const identityPool = createPool(db.url("identity"), { max: 1 });
+    try {
+      await revokeAllMcpGrants({ pool, identityPool }, g.userId);
+    } finally {
+      await identityPool.end();
+    }
+
+    for (const table of ["oauth_consents", "oauth_refresh_tokens"]) {
+      expect(
+        await count(`select count(*) n from identity.${table} where user_id = $1`, [g.userId]),
+      ).toBe(0);
+    }
+    expect(await consents(shop)).toBe(1);
+    expect(bystander.userId).not.toBe(g.userId);
+    for (const tenant of [shop, other]) {
+      const audit = await admin.query(
+        "select actor_id, action from audit.audit_log where tenant_id = $1",
+        [tenant],
+      );
+      expect(audit.rows).toEqual([{ actor_id: g.userId, action: "identity.mcp_grant.revoked" }]);
+      expect(
+        await count("select count(*) n from infra.outbox where tenant_id = $1", [tenant]),
+      ).toBe(1);
+    }
   });
 
   it("answers 404 for another member, another business and no business, and changes nothing", async () => {

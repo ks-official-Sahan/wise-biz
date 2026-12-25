@@ -16,6 +16,7 @@ import { join } from "node:path";
 import pg from "pg";
 
 import {
+  LATER_ROLES,
   SERVICE_ROLES,
   WRONG_DATABASES,
   connectionUrls,
@@ -45,8 +46,18 @@ if (dbname === "" || (WRONG_DATABASES as readonly string[]).includes(dbname)) {
   process.exit(2);
 }
 
-function saveUrls(env: string, owner: string, db: string, pw: Passwords): string {
-  const urls = connectionUrls(owner, db, pw, process.env["READ_HOST"]);
+/** Only the roles just created: the passwords of the others are not known here, so their lines would be wrong. */
+function saveUrls(
+  env: string,
+  owner: string,
+  db: string,
+  pw: Passwords,
+  roles: readonly string[],
+): string {
+  const all = connectionUrls(owner, db, pw, process.env["READ_HOST"]);
+  const urls = Object.fromEntries(
+    Object.entries(all).filter(([, url]) => roles.includes(new URL(url).username)),
+  );
   // Never overwrite an earlier file: it may hold the only copy of passwords that are still in use.
   let path = join(homedir(), `wise-biz-${env}-database-urls.txt`);
   if (existsSync(path)) {
@@ -77,15 +88,18 @@ try {
     "SELECT rolname FROM pg_roles WHERE rolname = ANY($1)",
     [SERVICE_ROLES.map((r) => r.role)],
   );
-  if (existing.rows.length === 0) {
-    for (const sql of roleStatements(passwords, { literal: (s) => client.escapeLiteral(s) })) {
+  const have = new Set(existing.rows.map((r) => r.rolname));
+  const missing = SERVICE_ROLES.map((r) => r.role).filter((r) => !have.has(r));
+  if (have.size === 0 || (missing.length > 0 && missing.every((r) => LATER_ROLES.includes(r)))) {
+    const quote = { literal: (s: string) => client.escapeLiteral(s) };
+    for (const sql of roleStatements(passwords, quote, missing)) {
       await client.query(sql);
     }
     created = true;
     // Write the new passwords now: if the database setup below fails, a re-run finds the roles and keeps their
     // passwords, so without this file they would be lost.
-    urlsFile = saveUrls(environment, ownerUrl, dbname, passwords);
-  } else if (existing.rows.length !== SERVICE_ROLES.length) {
+    urlsFile = saveUrls(environment, ownerUrl, dbname, passwords, missing);
+  } else if (missing.length > 0) {
     console.error(
       `Only some roles exist (${existing.rows.map((r) => r.rolname).join(", ")}). Remove them or ask for help; nothing changed.`,
     );

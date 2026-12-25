@@ -10,7 +10,7 @@ const APP = join(import.meta.dirname, "..");
 const ENV = {
   NODE_ENV: "production",
   DATABASE_URL: "postgres://wb_app:boot-test-password@127.0.0.1:1/wise_biz",
-  DATABASE_IDENTITY_URL: "postgres://wb_identity:boot-test-password@127.0.0.1:1/wise_biz",
+  DATABASE_MCP_IDENTITY_URL: "postgres://wb_mcp:boot-test-password@127.0.0.1:1/wise_biz",
   AUTH_URL: "https://shop.example.test",
   AUTH_INTERNAL_URL: "http://127.0.0.1:1",
   STORE_MCP_URL: "https://shop.example.test/mcp",

@@ -16,6 +16,7 @@ const grant = (id: string, clientName: string, userName: string, mine: boolean) 
   userName,
   mine,
   createdAt: "2026-12-01T09:00:00Z",
+  lastUsedAt: id === "g1" ? "2026-12-20T09:00:00Z" : null,
 });
 
 async function mockApi(page: Page): Promise<Call[]> {
@@ -58,6 +59,8 @@ test("shows how to connect, and revokes a connected client", async ({ page }) =>
   for (const name of ["Claude Desktop", "Claude Code", "Cursor", "VS Code"])
     await expect(page.getByRole("button", { name: `Copy for ${name}` })).toBeVisible();
   await expect(page.getByText("Connected by Nimal Perera")).toBeVisible();
+  await expect(page.getByText("Last used")).toBeVisible();
+  await expect(page.getByText("Last use not recorded")).toBeVisible();
 
   const axe = () => new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag22aa"]).analyze();
   expect((await axe()).violations).toEqual([]);

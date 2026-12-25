@@ -48,6 +48,7 @@ import { redisIdempotencyCache } from "./idempotency-cache.ts";
 import { nodeRedisKernel, sessionResolver } from "./kernel/auth/index.ts";
 import { deviceNonces } from "./kernel/device/nonces.ts";
 import { createLogger } from "./logger.ts";
+import { revokeAllMcpGrants } from "./mcp-grants.ts";
 import { createModules, tenantCountry } from "./modules.ts";
 import { createSyncMetrics } from "./sync-metrics.ts";
 
@@ -205,6 +206,7 @@ export async function startServer(
       logger,
       rpId: env.AUTH_RP_ID,
       rpOrigins: origins,
+      onPasswordReset: (userId) => revokeAllMcpGrants({ pool, identityPool }, userId),
       ...(env.STORE_MCP_URL === undefined
         ? {}
         : { mcp: mcpOptions(env.STORE_MCP_URL, env.CONSOLE_URL) }),
