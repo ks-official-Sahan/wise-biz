@@ -39,6 +39,7 @@
     "@wise-biz/module-sales": "workspace:*",
     "@wise-biz/module-tenancy": "workspace:*",
     "@wise-biz/module-theming": "workspace:*",
+    "@wise-biz/observability": "workspace:*",
     "@wise-biz/policy": "workspace:*",
     "@wise-biz/rate-limit": "workspace:*",
     "pino": "10.4.0",

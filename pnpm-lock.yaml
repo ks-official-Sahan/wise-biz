@@ -617,6 +617,9 @@ importers:
       '@wise-biz/module-theming':
         specifier: workspace:*
         version: link:../../modules/theming
+      '@wise-biz/observability':
+        specifier: workspace:*
+        version: link:../../packages/observability
       '@wise-biz/policy':
         specifier: workspace:*
         version: link:../../packages/policy
