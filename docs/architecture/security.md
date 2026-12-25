@@ -18,7 +18,7 @@ PIN rules: per-tenant unique, hashed with Argon2id + pepper, 5 tries → lockout
 
 - Engine: `better-auth` behind `IdentityPort` (`modules/identity`), mounted at `/v1/auth/*`. Tenancy is our own module.
 - Identity tables (`identity.*`) are global, granted only to DB role `wb_identity`; `wb_app`, `wb_worker`, `wb_chainer`
-  have no privileges (enforced by `rls-check`). Every identity row id is UUIDv7.
+  have no privileges (enforced by `rls-check`). One exception: `wb_mcp` (the Store MCP server) may read the OAuth grant columns (ADR 0049). Every identity row id is UUIDv7.
 - Session cookie `__Host-wb_session`: `Secure`, `HttpOnly`, `SameSite=Strict`, `Path=/`, no `Domain`; 12 h, rolling
   every 1 h; no cookie cache, so revocation is immediate.
 - Tenant context: only `identity.sessions.active_tenant_id`, written by switch-tenant / create-business after an active

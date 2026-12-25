@@ -5,13 +5,13 @@ Status: accepted (2026-12-24). Extends 0010 and 0049.
 ## Context
 
 The console lists and revokes connected MCP clients. A revoke must commit together with its audit row and outbox event.
-The OAuth tables are readable by `wb_identity` only, and audit, outbox and idempotency rows are written by `wb_app`
+The OAuth tables are readable by `wb_identity` (and, for the grant columns, `wb_mcp`) only, and audit, outbox and idempotency rows are written by `wb_app`
 only, so neither role can do the whole transaction on its own tables.
 
 ## Decision
 
 `identity/0004_mcp_grants.sql` adds `identity_api.list_mcp_grants` and `identity_api.revoke_mcp_grant`, both `SECURITY DEFINER`
-with a pinned `search_path`. `wb_app` gets `USAGE` on `identity_api` and `EXECUTE` on these two functions. It still
+with a pinned `search_path`. `0006_mcp_last_use.sql` adds `last_used_at` to the list. `wb_app` gets `USAGE` on `identity_api` and `EXECUTE` on these two functions. It still
 holds nothing on the `identity` schema, which `findGlobalSchemaLeaks` enforces. Both take the business from `app.tenant_id`, never from an argument.
 
 Any member sees and revokes their own clients; `tenancy:manage` covers the whole business.
