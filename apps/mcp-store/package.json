@@ -13,13 +13,14 @@
     "lint": "eslint . --max-warnings 0",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --coverage",
-    "dev": "node --env-file-if-exists=../../.env --watch src/main.ts",
-    "start": "node src/main.ts"
+    "dev": "node --conditions=react-server --env-file-if-exists=../../.env --watch src/main.ts",
+    "start": "node --conditions=react-server src/main.ts"
   },
   "dependencies": {
     "@better-auth/mcp": "1.7.12",
     "@hono/node-server": "2.1.5",
     "@modelcontextprotocol/server": "2.6.0",
+    "@sahan-sac/ai-core": "0.7.0",
     "@wise-biz/db": "workspace:*",
     "@wise-biz/env": "workspace:*",
     "@wise-biz/errors": "workspace:*",
@@ -42,6 +43,7 @@
   },
   "devDependencies": {
     "@modelcontextprotocol/client": "2.6.0",
+    "@testcontainers/redis": "12.2.1",
     "@types/node": "24.19.2",
     "@types/pg": "8.23.1",
     "@wise-biz/config": "workspace:*",
@@ -50,7 +52,6 @@
     "eslint": "10.13.0",
     "pg": "8.23.1",
     "typescript": "6.0.3",
-    "vitest": "5.0.5",
-    "@testcontainers/redis": "12.2.1"
+    "vitest": "5.0.5"
   }
 }

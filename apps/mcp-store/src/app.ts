@@ -16,8 +16,10 @@ import { REPORTING_PERMISSIONS } from "@wise-biz/module-reporting";
 import { SALES_PERMISSIONS } from "@wise-biz/module-sales";
 import { createCatalog, matrixFromRows } from "@wise-biz/policy";
 
+import { explainMetricTools } from "./tools/explain-metric.ts";
 import { storeTools, TOOL_RATE_LIMIT } from "./tools.ts";
 
+import type { AiOptions } from "./tools/explain-metric.ts";
 import type { ConfirmationStore, McpPrincipal } from "@wise-biz/mcp-core";
 import type { OAuthGrants } from "@wise-biz/module-identity";
 import type { EntitlementPort } from "@wise-biz/module-kit";
@@ -38,6 +40,8 @@ export interface StoreMcpDeps {
   /** Rate-limit and confirmation-token store. Absent or broken = tool calls are refused. */
   redis: (HitStore & ConfirmationStore) | undefined;
   clock: { now(): number };
+  /** AI providers. None = the AI tools do not exist. */
+  ai?: AiOptions;
   /** Per tenant, user and client. */
   toolLimit?: { limit: number; windowMs: number };
   logger: { error(o: Record<string, unknown>, msg: string): void };
@@ -66,7 +70,7 @@ export function createStoreMcp(deps: StoreMcpDeps): (req: Request) => Promise<Re
     INVENTORY_PERMISSIONS,
   );
   const registry = createToolRegistry({
-    tools: storeTools,
+    tools: [...storeTools, ...explainMetricTools(deps.pool, deps.ai)],
     limit: deps.toolLimit ?? TOOL_RATE_LIMIT,
     ports: {
       now: () => deps.clock.now(),
