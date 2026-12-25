@@ -6,16 +6,14 @@ import type { TxHandle } from "@wise-biz/db";
 import type { CapStore } from "@wise-biz/rate-limit";
 
 /**
- * Kill switch, then write cap, for a new (not replayed) platform write. Call it inside the write transaction: a
- * refusal rolls back, so nothing is written. `cost` is the number of rows for a bulk call. No store or a failing one
- * refuses.
+ * Write cap, then kill switch (the threat model's guard order), for a new (not replayed) platform write. Call it inside
+ * the write transaction: a refusal rolls back, so nothing is written. `cost` is the number of rows for a bulk call. No
+ * store or a failing one refuses.
  */
 export async function guardPlatformWrite(
   tx: TxHandle,
   opts: { writeCap: CapStore | undefined; userId: string; cost?: number },
 ): Promise<void> {
-  if (!(await platformWritesEnabled(tx)))
-    throw new DomainError("CONFLICT", "Platform writes are switched off");
   let retryAfterMs: number;
   try {
     retryAfterMs = await takeCost(opts.writeCap, platformWriteBuckets(opts.userId), opts.cost ?? 1);
@@ -26,4 +24,6 @@ export async function guardPlatformWrite(
     throw new DomainError("RATE_LIMITED", "Too many platform writes", {
       details: { retryAfterMs },
     });
+  if (!(await platformWritesEnabled(tx)))
+    throw new DomainError("CONFLICT", "Platform writes are switched off");
 }

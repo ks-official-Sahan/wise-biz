@@ -5,6 +5,7 @@ import { createPool, migrate, platformWritesEnabled } from "@wise-biz/db";
 import { toProblem } from "@wise-biz/errors";
 import { defineConsumer } from "@wise-biz/events";
 import { uuidv7 } from "@wise-biz/ids";
+import { createAuditChainer } from "@wise-biz/module-audit";
 import { PLATFORM_ADMIN_ROLE } from "@wise-biz/policy";
 import { testDatabase } from "@wise-biz/testing/containers";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -15,7 +16,7 @@ import type { AppEnv } from "@wise-biz/module-kit";
 import type pg from "pg";
 
 const root = join(import.meta.dirname, "..", "..");
-const NIL = "00000000-0000-0000-0000-000000000000";
+const AUDIT_SCOPE = "00000000-0000-7000-8000-000000000000";
 let db: Awaited<ReturnType<typeof testDatabase>>;
 let admin: pg.Pool;
 let worker: pg.Pool;
@@ -98,7 +99,7 @@ const flagAudits = async () =>
     await admin.query<{ before: unknown; after: unknown; reason: string }>(
       `select before, after, reason from audit.audit_log
         where tenant_id = $1 and action = 'infra.platform_flag.set' order by at`,
-      [NIL],
+      [AUDIT_SCOPE],
     )
   ).rows;
 
@@ -144,8 +145,11 @@ function signal() {
 
 /** True once some session is blocked on a lock. */
 const someoneWaits = async () =>
-  (await admin.query("select 1 from pg_stat_activity where wait_event_type = 'Lock'")).rowCount !==
-  0;
+  (
+    await admin.query(
+      "select 1 from pg_stat_activity where wait_event_type = 'Lock' and datname = current_database()",
+    )
+  ).rowCount !== 0;
 
 describe("the flag row", () => {
   it.each(["app", "worker", "store_mcp"] as const)(
@@ -222,6 +226,22 @@ describe("flag route", () => {
         reason: "resolved",
       },
     ]);
+  });
+
+  it("leaves audit rows that the chainer seals", async () => {
+    await off();
+    const pool = createPool(db.url("chainer"));
+    try {
+      await createAuditChainer({ pool, logger }).tick();
+    } finally {
+      await pool.end();
+    }
+    const r = await admin.query(
+      "select 1 from audit.audit_log where hash is null and tenant_id = $1",
+      [AUDIT_SCOPE],
+    );
+    expect(r.rowCount).toBe(0);
+    expect((await flagAudits()).length).toBeGreaterThan(0);
   });
 
   it("replays by key without flipping again", async () => {

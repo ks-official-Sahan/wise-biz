@@ -25,7 +25,7 @@ import type pg from "pg";
 
 /**
  * Platform commands that write snapshots (ADR 0054). The caller has already authorized a platform admin; each command
- * validates, then runs ONE wb_platform transaction: idempotency, kill switch and write cap, write, audit, snapshot,
+ * validates, then runs ONE wb_platform transaction: idempotency, write cap and kill switch, write, audit, snapshot,
  * outbox.
  */
 

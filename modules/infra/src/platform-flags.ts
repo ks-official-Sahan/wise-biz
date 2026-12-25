@@ -21,6 +21,11 @@ import type pg from "pg";
 
 const PATH = "/v1/platform/flags/platform-writes";
 const FLAG = "platform_writes";
+/**
+ * Scope of the flip's audit row. Not the nil UUID that holds the flag and idempotency keys: the audit chainer only
+ * seals UUIDv7 scopes above nil. No tenant can have this id (a real UUIDv7 carries a non-zero time).
+ */
+export const PLATFORM_AUDIT_SCOPE = "00000000-0000-7000-8000-000000000000";
 const KEY_RE = /^[A-Za-z0-9_-]{8,255}$/;
 const Body = z.strictObject({
   enabled: z.boolean(),
@@ -134,7 +139,7 @@ export function mountPlatformFlagRoutes(
         // Turning on again also drops what was requested while off: nothing queued around an outage goes out.
         const cancelledReplays =
           enabled && was ? 0 : await cancelQueuedReplays(tx, { actorId, reason, requestId });
-        await scope(tx, PLATFORM_SCOPE);
+        await scope(tx, PLATFORM_AUDIT_SCOPE);
         await appendAudit(tx, [
           {
             actorType: "user",
@@ -148,6 +153,7 @@ export function mountPlatformFlagRoutes(
           },
         ]);
         const bodyText = JSON.stringify({ enabled, cancelledReplays });
+        await scope(tx, PLATFORM_SCOPE);
         await saveIdempotencyResponse(tx, {
           key,
           requestHash: hash,
