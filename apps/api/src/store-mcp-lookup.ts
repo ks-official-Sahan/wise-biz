@@ -74,6 +74,7 @@ export function mountStoreMcpLookup(
   );
   app.post(STORE_MCP_LOOKUP_PATH, async (c) => {
     const res = await guarded(c.req.raw);
-    return res.status === 401 ? notFound() : res;
+    // The token guard answers 400, 401 or 403 with challenge headers; here every refusal is 404.
+    return res.status === 200 || res.status === 422 ? res : notFound();
   });
 }
