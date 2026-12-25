@@ -24,7 +24,7 @@ function main(): void {
   });
   if (values.keys === undefined) throw new Error("--keys <file> is required");
   const keys = JSON.parse(readFileSync(values.keys, "utf8")) as SoakKeys;
-  const server = createSignerServer(createSigner(keys, `${values.keys}.state`));
+  const server = createSignerServer(process.env, createSigner(keys, `${values.keys}.state`));
   server.listen(Number(values.port), values.host, () => {
     process.stdout.write(
       `soak signer: ${String(keys.devices.length)} devices on ${values.host}:${values.port}\n`,

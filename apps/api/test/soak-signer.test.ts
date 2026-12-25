@@ -57,6 +57,11 @@ describe("staging guard", () => {
       assertStaging({ SENTRY_ENVIRONMENT: "staging" });
     }).not.toThrow();
   });
+  it("the signer refuses to serve", () => {
+    expect(() =>
+      createSignerServer({ SENTRY_ENVIRONMENT: "production" }, createSigner(keys(1))),
+    ).toThrow(/staging/);
+  });
   it("the seed refuses before it touches the database", async () => {
     await expect(
       seedSoak({
@@ -76,7 +81,7 @@ describe("signer chain", () => {
   });
 
   it("concurrent requests for one VU form one sequential chain", async () => {
-    server = createSignerServer(createSigner(keys(2)));
+    server = createSignerServer({ SENTRY_ENVIRONMENT: "staging" }, createSigner(keys(2)));
     await new Promise<void>((done) => server?.listen(0, "127.0.0.1", done));
     const url = `http://127.0.0.1:${String((server.address() as AddressInfo).port)}/sign`;
     const signed = await Promise.all(

@@ -181,7 +181,11 @@ export function createSigner(keys: SoakKeys, stateDir?: string): Signer {
 }
 
 /** `POST /sign {"vu","iter","acked"}` -> `{"headers","body"}`. No authentication: keep it on the loopback. */
-export function createSignerServer(signer: Signer): Server {
+export function createSignerServer(
+  env: Readonly<Record<string, string | undefined>>,
+  signer: Signer,
+): Server {
+  assertStaging(env);
   return createServer((req, res) => {
     const reply = (status: number, value: unknown): void => {
       res.writeHead(status, { "content-type": "application/json" });

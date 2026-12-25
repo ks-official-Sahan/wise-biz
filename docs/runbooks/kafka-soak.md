@@ -47,7 +47,7 @@ k6 cannot sign Ed25519 requests, and a device's hash chain must stay sequential.
 
 **Staging guard.** Both tools exit unless `SENTRY_ENVIRONMENT=staging`. `NODE_ENV` cannot be used: it is `production` on staging too. Never set `SENTRY_ENVIRONMENT=staging` on a production host.
 
-Both run from a repository checkout with `pnpm i` done and Node 22.18 or later.
+Both run from a repository checkout with `pnpm i` done and Node 24 or later.
 
 ### Seed (once per soak)
 
@@ -72,7 +72,7 @@ It listens on `127.0.0.1:9099` (`--host`, `--port`). `/sign` has no authenticati
 
 The signer writes each device's chain head to `keys.json.state/` before it answers, so it can be restarted. Keep that directory with the keys file. Run only one signer per keys file. Keep the host clock in NTP sync: a signature older than 300 s is refused.
 
-The API limits `sync/commands` to 120 requests per minute per device: use at least 1 device per 2 sales/s of the peak rate.
+The API limits `sync/commands` to 120 requests per minute per device: check the smoke run for 429 answers on `sync_commands`, and seed more devices if there are any.
 
 ## 3. Dual run (baseline on pg, then kafka)
 
@@ -146,4 +146,4 @@ Blocked until P1-16 passes. Follow `kafka-cutover.md` part 4 exactly. This soak 
 - **Counts assume each group reads every event on its topics.** The check compares consumed events with all published events on the topics the group read (from the CSV). A consumer that filters by event type inside a topic will show a `FAIL count` line. Review it by hand before deciding; do not change the threshold.
 - **Tenant scope.** The sampler's queries run as `wb_worker` across tenants, by design: the bus is shared. Counts are grouped by `tenant_id` in SQL and summed per consumer only for the report.
 - **Unit test.** `packages/events/test/kafka-lag-sampler.test.ts` covers the p95, lag and compare logic. Run it from the repository root: `packages/events/node_modules/.bin/vitest run packages/events/test/kafka-lag-sampler.test.ts`. The events package's vitest setup starts Testcontainers, so `pnpm -F @wise-biz/events test` needs Docker.
-- **Not verified without staging.** The k6 schedule (96 stages for 24 h, checked with stubs), the sampler against a live cluster, the consumer group names and the processed-events counts on a real run.
+- **Not verified without staging.** The k6 schedule (96 stages for 24 h, checked with stubs), the sampler against a live cluster, the consumer group names and the processed-events counts on a real run. Also not run: the k6 script with the signer, the success path of the seed and signer commands against staging, and the workers on the seeded tenant (its variants have no catalog rows, and its devices were not enrolled; watch dead letters and device status in the smoke).
