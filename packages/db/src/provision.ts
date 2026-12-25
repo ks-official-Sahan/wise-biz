@@ -6,6 +6,7 @@ export const SERVICE_ROLES = [
   { role: "wb_chainer", variable: "DATABASE_CHAINER_URL", pooled: false, limit: 20 },
   { role: "wb_identity", variable: "DATABASE_IDENTITY_URL", pooled: true, limit: 50 },
   { role: "wb_mcp", variable: "DATABASE_MCP_IDENTITY_URL", pooled: true, limit: 20 },
+  { role: "wb_platform", variable: "DATABASE_PLATFORM_URL", pooled: true, limit: 20 },
 ] as const;
 
 export type DbVariable = (typeof SERVICE_ROLES)[number]["variable"] | "DATABASE_READ_URL";
@@ -19,10 +20,11 @@ const TIMEOUTS: Readonly<Record<string, readonly [string, string]>> = {
   wb_chainer: ["30s", "60s"],
   wb_identity: ["15s", "30s"],
   wb_mcp: ["15s", "30s"],
+  wb_platform: ["15s", "30s"],
 };
 
 /** Roles added after databases were first provisioned: a re-run creates these when they are the only ones missing. */
-export const LATER_ROLES: readonly ServiceRole[] = ["wb_mcp"];
+export const LATER_ROLES: readonly ServiceRole[] = ["wb_mcp", "wb_platform"];
 
 /** Extensions the migrations rely on (infra/docker/postgres/init/002-extensions.sql). Created by the owner: the migrator is not a superuser. */
 export const EXTENSIONS = ["pgcrypto", "pg_trgm", "vector", "pg_stat_statements"] as const;
@@ -31,7 +33,7 @@ export const EXTENSIONS = ["pgcrypto", "pg_trgm", "vector", "pg_stat_statements"
 export const WRONG_DATABASES = ["neondb", "postgres", "template1"] as const;
 
 /**
- * Step 1, once per Neon branch: the six roles and their per-role timeouts (the role part of
+ * Step 1, once per Neon branch: the seven roles and their per-role timeouts (the role part of
  * infra/neon/provision-roles.sql). Passwords are escaped by the caller's `literal` (`pg` gives `escapeLiteral`), because
  * CREATE ROLE cannot take bind parameters.
  */

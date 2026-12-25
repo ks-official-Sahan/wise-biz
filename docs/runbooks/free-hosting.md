@@ -39,7 +39,7 @@ Both must pass before you deploy a new version. (They already did for staging.)
 2. Render asks for every value marked `sync: false`. Fill them from your `.env` and your Neon URLs file:
    - `AUTH_SECRET`, `INVITE_SECRET`, `PIN_PEPPER`: random strings, 48 characters or more. Make each with `openssl rand -base64 48` (Git Bash) and paste. Never reuse the dev ones.
    - `CUSTOMER_KEK`: exactly 32 random bytes as base64url (43 characters). Make it with `openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n'` and paste. Keep a copy offline: losing it makes customer contact data unreadable.
-   - `DATABASE_URL`, `DATABASE_IDENTITY_URL`, `DATABASE_WORKER_URL`, `DATABASE_CHAINER_URL`: the lines of the Neon URLs file (not the migrator one).
+   - `DATABASE_URL`, `DATABASE_IDENTITY_URL`, `DATABASE_PLATFORM_URL`, `DATABASE_WORKER_URL`, `DATABASE_CHAINER_URL`: the lines of the Neon URLs file (not the migrator one).
    - `REDIS_URL`, the `STORAGE_*` values, the mail values (`MAIL_FROM`, `EMAIL_PROVIDER`, the provider keys): from your `.env`.
    - `CONSOLE_URL`, `AUTH_URL`, `CORS_ORIGINS`: your console address from step 3. You do not have it yet: type `https://placeholder.invalid` now and fix it after step 3 (Render, the service, **Environment**).
    - `AUTH_RP_ID`: the console host name only, for example `wise-biz-console.vercel.app` (no `https://`). Changing it later invalidates every passkey.

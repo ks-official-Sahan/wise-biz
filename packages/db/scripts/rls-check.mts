@@ -4,6 +4,7 @@ import pg from "pg";
 
 import {
   findGlobalSchemaLeaks,
+  findPlatformPolicyRoleLeaks,
   findTablesWithoutRls,
   loadGlobalSchemas,
   loadRegistry,
@@ -35,7 +36,12 @@ try {
     console.error(`Global schema privileges leaked to runtime roles:\n${leaks.join("\n")}`);
     process.exitCode = 1;
   }
-  if (bad.length === 0 && leaks.length === 0) console.log("rls-check ok");
+  const platform = await findPlatformPolicyRoleLeaks(client);
+  if (platform.length > 0) {
+    console.error(`Platform policies not restricted to wb_platform:\n${platform.join("\n")}`);
+    process.exitCode = 1;
+  }
+  if (process.exitCode === undefined) console.log("rls-check ok");
 } finally {
   await client.end();
 }

@@ -4,7 +4,13 @@ import { join } from "node:path";
 
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { EntitlementsChangedV1 } from "@wise-biz/contracts";
-import { createPool, findTablesWithoutRls, migrate, withTenantTx } from "@wise-biz/db";
+import {
+  createPool,
+  findPlatformPolicyRoleLeaks,
+  findTablesWithoutRls,
+  migrate,
+  withTenantTx,
+} from "@wise-biz/db";
 import { toProblem } from "@wise-biz/errors";
 import { uuidv7 } from "@wise-biz/ids";
 import { PLATFORM_ADMIN_ROLE } from "@wise-biz/policy";
@@ -25,6 +31,7 @@ let db: Awaited<ReturnType<typeof testDatabase>>;
 let app: pg.Pool;
 let admin: pg.Pool;
 let worker: pg.Pool;
+let platform: pg.Pool;
 let tmp: string;
 let now = Date.now();
 const clock = { now: () => now };
@@ -47,10 +54,11 @@ beforeAll(async () => {
   app = createPool(db.url("app"));
   admin = createPool(db.url("admin"));
   worker = createPool(db.url("worker"));
+  platform = createPool(db.url("platform"));
 }, 120_000);
 
 afterAll(async () => {
-  await Promise.all([app.end(), admin.end(), worker.end()]);
+  await Promise.all([app.end(), admin.end(), worker.end(), platform.end()]);
   await db.drop();
   await rm(tmp, { recursive: true, force: true });
 });
@@ -75,7 +83,12 @@ async function tenant(opts: { status?: string; trialDays?: number; plan?: string
   return id;
 }
 
-const billing = createBillingModule();
+// A getter: the pool only exists after beforeAll.
+const billing = createBillingModule({
+  get platformPool() {
+    return platform;
+  },
+});
 function appFor(roles: string[], ents = store()) {
   const a = new OpenAPIHono<AppEnv>();
   const userId = uuidv7();
@@ -221,10 +234,8 @@ describe("plan edits", () => {
     await expect(
       withTenantTx(app, { tenantId: t, requestId: "t" }, (tx) =>
         tx.query("delete from billing.plan_features where plan_id = $1", [STARTER]),
-      ).then((r) => {
-        if (r.rowCount !== 0) throw new Error("deleted platform rows");
-      }),
-    ).resolves.toBeUndefined();
+      ),
+    ).rejects.toThrow(/permission denied/);
   });
 });
 
@@ -569,5 +580,172 @@ describe("platform settings", () => {
     expect(await value("grace_days")).toBe(21);
     expect(await audit(t)).toContain("billing.settings.updated");
     await put(staff(), { vat_rate_bps: 1800, grace_days: 14, reason: "restore" });
+  });
+});
+
+describe("platform database role", () => {
+  /** A transaction with the platform flag, rolled back: what the policies alone let a role do. */
+  async function flagged<T>(
+    pool: pg.Pool,
+    fn: (c: pg.PoolClient) => Promise<T>,
+    tenantId = "",
+  ): Promise<T> {
+    const c = await pool.connect();
+    try {
+      await c.query("begin");
+      await c.query(
+        "select set_config('app.platform', 'on', true), set_config('app.tenant_id', $1, true)",
+        [tenantId],
+      );
+      return await fn(c);
+    } finally {
+      await c.query("rollback");
+      c.release();
+    }
+  }
+
+  it("wb_app with the platform flag reads no platform-only rows and writes nothing", async () => {
+    await tenant({ plan: STARTER, status: "active" });
+    for (const table of ["plan_features", "plan_prices", "plan_unit_prices", "subscriptions"]) {
+      const r = await flagged(app, (c) => c.query(`select 1 from billing.${table}`));
+      expect(r.rowCount, table).toBe(0);
+    }
+    for (const sql of [
+      "insert into billing.plan_features (plan_id, key, enabled, unlimited) select id, 'sso', true, false from billing.plans where code = 'starter'",
+      "update billing.plan_features set enabled = false",
+      "delete from billing.plan_features",
+      "insert into billing.plan_prices (plan_id, currency, amount_minor) select id, 'LKR', 1 from billing.plans where code = 'starter'",
+      "update billing.plan_prices set amount_minor = 0",
+      "delete from billing.plan_prices",
+      "insert into billing.plan_unit_prices (plan_id, currency, key, amount_minor) select id, 'LKR', 'x', 1 from billing.plans where code = 'payg'",
+      "update billing.plan_unit_prices set amount_minor = 0",
+      "delete from billing.plan_unit_prices",
+      "insert into billing.settings (key, value) values ('x', 1)",
+      "update billing.settings set value = 0",
+      "delete from billing.settings",
+    ])
+      await expect(
+        flagged(app, (c) => c.query(sql)),
+        sql,
+      ).rejects.toThrow(/permission denied/);
+    const moved = await flagged(app, (c) =>
+      c.query("update billing.subscriptions set updated_at = now()"),
+    );
+    expect(moved.rowCount).toBe(0);
+  });
+
+  it("tenants still read plans, their features and prices, and platform settings", async () => {
+    const t = await tenant();
+    await withTenantTx(app, { tenantId: t, requestId: "t" }, async (tx) => {
+      for (const table of ["plans", "plan_features", "settings"])
+        expect((await tx.query(`select 1 from billing.${table}`)).rowCount, table).toBeGreaterThan(
+          0,
+        );
+      await tx.query("select 1 from billing.plan_prices");
+      await tx.query("select 1 from billing.plan_unit_prices");
+    });
+  });
+
+  it("wb_platform holds exactly these privileges", async () => {
+    const tables = await admin.query<{ grant: string }>(
+      `select n.nspname || '.' || c.relname || ' ' || p.priv as grant
+         from pg_class c join pg_namespace n on n.oid = c.relnamespace,
+              unnest(array['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER']) as p(priv)
+        where c.relkind in ('r','p','v','m','f') and n.nspname not in ('pg_catalog','information_schema','public')
+          and has_schema_privilege('wb_platform', n.oid, 'USAGE') and has_table_privilege('wb_platform', c.oid, p.priv)
+        order by 1`,
+    );
+    expect(tables.rows.map((r) => r.grant).sort()).toEqual([
+      "billing.plan_features DELETE",
+      "billing.plan_features INSERT",
+      "billing.plan_features SELECT",
+      "billing.plan_prices DELETE",
+      "billing.plan_prices INSERT",
+      "billing.plan_prices SELECT",
+      "billing.plan_unit_prices INSERT",
+      "billing.plan_unit_prices SELECT",
+      "billing.plans SELECT",
+      "billing.settings SELECT",
+      "infra.dead_letters SELECT",
+      "infra.idempotency_keys INSERT",
+      "infra.idempotency_keys SELECT",
+    ]);
+    const columns = await admin.query<{ grant: string }>(
+      `select table_schema || '.' || table_name || ' ' || privilege_type || ' ' ||
+              string_agg(column_name::text, ',' order by column_name) as grant
+         from information_schema.column_privileges c
+        where grantee = 'wb_platform'
+          and not has_table_privilege('wb_platform', format('%I.%I', table_schema, table_name), privilege_type)
+        group by table_schema, table_name, privilege_type order by 1`,
+    );
+    expect(columns.rows.map((r) => r.grant).sort()).toEqual([
+      "audit.audit_log INSERT action,actor_id,actor_type,after,before,device_id,entity,entity_id,ip,reason,request_id,tenant_id",
+      "billing.plan_unit_prices UPDATE amount_minor",
+      "billing.settings UPDATE value",
+      "billing.subscriptions SELECT entitlements_version,plan_id,tenant_id",
+      "billing.subscriptions UPDATE entitlements_version,updated_at",
+      "infra.dead_letters UPDATE discard_reason,replay_reason,replay_requested_at,replay_requested_by,resolved_at,resolved_by,status",
+      "infra.idempotency_keys UPDATE created_at,expires_at,request_hash,response_body,response_headers,response_status,status",
+      "infra.outbox INSERT headers,id,key,payload,tenant_id,topic,type,version",
+    ]);
+  });
+
+  it("wb_platform can execute no function in the schemas it uses", async () => {
+    const r = await admin.query(
+      `select n.nspname || '.' || p.proname as name from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+        where n.nspname in ('audit','billing','infra') and p.prorettype <> 'trigger'::regtype
+          and has_function_privilege('wb_platform', p.oid, 'EXECUTE')`,
+    );
+    expect(r.rows).toEqual([]);
+  });
+
+  it("wb_platform cannot read tenant tables it was not granted", async () => {
+    const t = await tenant();
+    for (const sql of [
+      "select 1 from tenancy.tenants",
+      "select 1 from billing.entitlement_grants",
+      "select 1 from billing.invoices",
+      "select status from billing.subscriptions",
+      "select 1 from audit.audit_log",
+      "select 1 from infra.outbox",
+    ])
+      await expect(
+        flagged(platform, (c) => c.query(sql), t),
+        sql,
+      ).rejects.toThrow(/permission denied/);
+  });
+
+  it("the platform plan list carries features (read through the platform pool)", async () => {
+    const res = await send(staff(), "GET", "/plans");
+    const body = (await res.json()) as { items: { code: string; features: unknown[] }[] };
+    expect(body.items.find((p) => p.code === "trial")?.features.length).toBeGreaterThan(0);
+  });
+
+  it("without a platform pool the platform routes fail closed", async () => {
+    const bare = createBillingModule();
+    const a = new OpenAPIHono<AppEnv>();
+    a.use("*", async (c, next) => {
+      c.set("requestId", "r");
+      c.set("auth", {
+        kind: "user",
+        userId: uuidv7(),
+        sessionId: uuidv7(),
+        tenantId: null,
+        roles: [PLATFORM_ADMIN_ROLE],
+        branchScope: [],
+        permissionsVersion: 0,
+      });
+      await next();
+    });
+    bare.routes(a, { pool: app, clock, ids: { uuidv7 }, entitlements: store() });
+    a.onError((err, c) => {
+      const p = toProblem(err, "r");
+      return c.json(p, p.status as 500);
+    });
+    expect((await a.request("/v1/platform/billing/plans")).status).toBe(500);
+  });
+
+  it("no platform policy applies to another role", async () => {
+    expect(await findPlatformPolicyRoleLeaks(admin)).toEqual([]);
   });
 });

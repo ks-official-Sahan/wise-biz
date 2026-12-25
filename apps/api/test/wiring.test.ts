@@ -29,7 +29,7 @@ beforeAll(async () => {
   [redis, db] = await Promise.all([startRedis(), testDatabase()]);
   await migrate(
     db.url("migrator"),
-    ["infra", "audit", "identity", "tenancy", "shortlinks"].map((module) => ({
+    ["infra", "audit", "identity", "tenancy", "shortlinks", "billing"].map((module) => ({
       module,
       dir: join(modulesDir, module, "migrations"),
     })),
@@ -41,6 +41,7 @@ beforeAll(async () => {
       LOG_LEVEL: "fatal",
       DATABASE_URL: db.url("app"),
       DATABASE_IDENTITY_URL: db.url("identity"),
+      DATABASE_PLATFORM_URL: db.url("platform"),
       AUTH_SECRET: "wiring-test-secret-".padEnd(40, "x"),
       AUTH_URL: "http://localhost:3001",
       MAIL_FROM: "no-reply@wise-biz.local",
@@ -65,6 +66,13 @@ afterAll(async () => {
   await identityPool.end();
   await Promise.all([redis.stop(), db.drop()]);
 });
+
+const userIdOf = async (email: string): Promise<string | undefined> =>
+  (
+    await identityPool.query<{ id: string }>("select id from identity.users where email = $1", [
+      email,
+    ])
+  ).rows[0]?.id;
 
 describe("production wiring", () => {
   it("sign-up -> create business -> /me/tenants -> switch, with the real cookie and guards", async () => {
@@ -132,6 +140,24 @@ describe("production wiring", () => {
       body: JSON.stringify({ tenantId }),
     });
     expect(ok.status).toBe(204);
+
+    // Platform staff: the routes answer through the wb_platform pool (features are invisible to any other role here).
+    const staffDb = createPool(db.url("migrator"), { max: 1 });
+    try {
+      await staffDb.query(
+        `insert into tenancy.platform_admins (user_id, reason, granted_by)
+         select $1, 'wiring test', 'test'`,
+        [await userIdOf(email)],
+      );
+    } finally {
+      await staffDb.end();
+    }
+    const plans = await fetch(`${base}/v1/platform/billing/plans`, { headers: { cookie } });
+    expect(plans.status).toBe(200);
+    const listed = (await plans.json()) as { items: { code: string; features: unknown[] }[] };
+    expect(listed.items.find((p) => p.code === "trial")?.features.length).toBeGreaterThan(0);
+    const dead = await fetch(`${base}/v1/platform/dead-letters`, { headers: { cookie } });
+    expect(dead.status).toBe(200);
 
     const anon = await fetch(`${base}/v1/tenancy/me/tenants`);
     expect(anon.status).toBe(401);

@@ -10,14 +10,16 @@ export { runDeadLetterReplays } from "./replay.ts";
 export type { ReplayDeps } from "./replay.ts";
 
 /** Cross-cutting delivery tables (outbox, dedupe, dead letters) and the platform staff dead-letter triage routes. */
-export function createInfraModule(): WbModule {
+export function createInfraModule(
+  opts: Parameters<typeof mountDeadLetterRoutes>[1] = {},
+): WbModule {
   return defineModule({
     name: "infra",
     migrationsDir: join(import.meta.dirname, "..", "migrations"),
     permissions: [],
     events: [],
-    routes: (app, deps) => {
-      mountDeadLetterRoutes(app, deps);
+    routes: (app) => {
+      mountDeadLetterRoutes(app, opts);
     },
   });
 }

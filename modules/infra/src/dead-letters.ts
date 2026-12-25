@@ -15,8 +15,9 @@ import { z } from "zod";
 
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import type { TxHandle } from "@wise-biz/db";
-import type { AppEnv, ModuleDeps } from "@wise-biz/module-kit";
+import type { AppEnv } from "@wise-biz/module-kit";
 import type { Context, MiddlewareHandler } from "hono";
+import type pg from "pg";
 
 const BASE = "/v1/platform/dead-letters";
 /** Rows one filtered replay/discard may touch. A bigger match answers `more: true` and staff repeat. */
@@ -162,10 +163,21 @@ async function auditPerTenant(
 }
 
 /** Platform staff dead-letter triage: list, detail, replay request, discard. */
-export function mountDeadLetterRoutes(app: OpenAPIHono<AppEnv>, deps: ModuleDeps): void {
+export function mountDeadLetterRoutes(
+  app: OpenAPIHono<AppEnv>,
+  opts: {
+    /** wb_platform pool: the only role the platform-mode policies apply to (ADR 0051). */
+    readonly platformPool?: pg.Pool | undefined;
+  },
+): void {
   app.use(`${BASE}/*`, staffOnly);
   app.use(BASE, staffOnly);
   const actor = (c: Context<AppEnv>) => requireUser(c).userId;
+  // Fails closed: these transactions never fall back to the wb_app pool.
+  const platformPool = () => {
+    if (opts.platformPool === undefined) throw new DomainError("INTERNAL", "no platform database");
+    return opts.platformPool;
+  };
 
   app.get(BASE, async (c) => {
     const q = ListQuery.safeParse(c.req.query());
@@ -183,7 +195,7 @@ export function mountDeadLetterRoutes(app: OpenAPIHono<AppEnv>, deps: ModuleDeps
     params.push(limit + 1);
     // Keyset on (failed_at, id). Indexes: dead_letters_tenant_status_idx / dead_letters_status_idx / dead_letters_failed_idx.
     const rows = await withPlatformTx(
-      deps.pool,
+      platformPool(),
       { reason: "list dead letters", requestId: c.get("requestId"), actorId: actor(c) },
       (tx) =>
         tx.query<ListRow>(
@@ -209,7 +221,7 @@ export function mountDeadLetterRoutes(app: OpenAPIHono<AppEnv>, deps: ModuleDeps
     const userId = actor(c);
     const requestId = c.get("requestId");
     const row = await withPlatformTx(
-      deps.pool,
+      platformPool(),
       { reason: "view dead letter", requestId, actorId: userId },
       async (tx) => {
         const r = await tx.query<
@@ -249,7 +261,7 @@ export function mountDeadLetterRoutes(app: OpenAPIHono<AppEnv>, deps: ModuleDeps
     const key = `dl:${createHash("sha256").update(`${userId}:${header}`).digest("hex")}`;
     const hash = requestHash("POST", path, body.data);
     const stored = await withPlatformTx(
-      deps.pool,
+      platformPool(),
       { reason: b.reason, requestId, actorId: userId },
       async (tx) => {
         await tx.query("select set_config('app.tenant_id', $1, true)", [PLATFORM_SCOPE]);

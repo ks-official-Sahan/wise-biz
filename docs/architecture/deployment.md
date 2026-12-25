@@ -25,7 +25,7 @@ pnpm db:psql              # psql as wb_app (RLS applies; NOBYPASSRLS)
 
 | Service | Host port | Notes |
 |---|---|---|
-| Postgres 18 + pgvector | 5432 | DB `wise_biz`; roles `wb_migrator` (owns schemas, runs migrations), `wb_app` (runtime, `NOSUPERUSER NOBYPASSRLS`); extensions `pgcrypto`, `pg_trgm`, `vector`, `pg_stat_statements` |
+| Postgres 18 + pgvector | 5432 | DB `wise_biz`; roles `wb_migrator` (owns schemas, runs migrations), `wb_app` (runtime, `NOSUPERUSER NOBYPASSRLS`) and the other runtime roles (`001-roles-db.sql`); extensions `pgcrypto`, `pg_trgm`, `vector`, `pg_stat_statements` |
 | Redis 8 | 6379 | |
 | Redpanda | 19092 (Kafka) | Profile `kafka`; Console on 8080 |
 | RustFS (S3-compatible) | 9000 (S3), 9001 (console) | Bucket `wise-biz` created by one-shot `storage-init` (aws-cli). MinIO images are no longer published; any S3 API works |
@@ -82,6 +82,18 @@ Workflows pin every third-party action to a commit SHA (Renovate `helpers:pinGit
 - Backups: provider PITR (≥ 7 days) + nightly `pg_dump` per schema to R2 (encrypted, 35-day retention, monthly kept 1 year) + per-tenant export on demand (ZIP of NDJSON/CSV + media manifest).
 - Restore drill quarterly into staging; document RTO achieved.
 - Tenant-level restore: from per-tenant export or from platform MCP snapshots for small scopes.
+
+### Release that adds `wb_platform` (ADR 0051)
+
+Order, per database:
+
+1. **Before the migrations**, create the role and save its URL as `DATABASE_PLATFORM_URL` (pooled host). The migrations grant to the role and fail without it. Neon: run `provision-neon` again (`docs/runbooks/neon.md`). Compose stack: add `WB_PLATFORM_PASSWORD` to `.env.stack.db-roles` and `DATABASE_PLATFORM_URL` to `.env.stack.api` by hand (`stack:env --force` would also replace the keys that protect stored data). Self-hosted: add the variable to `.env.prod` and run `split-env-prod.mts`.
+2. Run the migrations (billing 0012, infra 0006, audit 0005).
+3. Deploy the new API at once.
+
+Between 2 and 3 the old API still runs as `wb_app`. Platform-staff routes break: the plan list shows no features or prices, and plan edits, pay-as-you-go prices, platform settings and every dead-letter route fail with 500. Nothing is changed by those attempts. Tenant routes, the workers and the other platform routes (grants, trials, invoices, suspend) keep working.
+
+Rollback: the old API image can run on the migrated database, with the same platform routes broken. There is no down migration. To get them back on the old image, ship a new forward migration that restores the `wb_app` grants and policy roles; prefer fixing and redeploying the new API.
 
 ## Releases and flags
 

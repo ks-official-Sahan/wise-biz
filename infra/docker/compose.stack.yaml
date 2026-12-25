@@ -4,7 +4,7 @@ name: wise-biz-stack
 # Local testing: pnpm stack:env && pnpm stack:up && pnpm stack:smoke (docs/runbooks/docker.md, part A).
 # The same images on a VPS: add compose.vps.yaml (docs/runbooks/docker.md, part B).
 #
-# Order: postgres -> db-roles (creates the five roles) -> migrate (runs to completion) -> api, workers, realtime, console
+# Order: postgres -> db-roles (creates the database roles) -> migrate (runs to completion) -> api, workers, realtime, console
 # -> nginx. Every value comes from the env files that scripts/stack-env.mts writes (.env.stack and .env.stack.<service>).
 #
 # Networks: `data` is internal (no route out, no published ports): Postgres, Redis and object storage live there only.
@@ -63,7 +63,8 @@ services:
           psql -v ON_ERROR_STOP=1 -q -d postgres \
             -v migrator_pw="$$WB_MIGRATOR_PASSWORD" -v app_pw="$$WB_APP_PASSWORD" \
             -v worker_pw="$$WB_WORKER_PASSWORD" -v chainer_pw="$$WB_CHAINER_PASSWORD" \
-            -v identity_pw="$$WB_IDENTITY_PASSWORD" -v mcp_pw="$$WB_MCP_PASSWORD" <<'SQL'
+            -v identity_pw="$$WB_IDENTITY_PASSWORD" -v mcp_pw="$$WB_MCP_PASSWORD" \
+            -v platform_pw="$$WB_PLATFORM_PASSWORD" <<'SQL'
         ALTER ROLE wb_migrator WITH PASSWORD :'migrator_pw';
         ALTER ROLE wb_app WITH PASSWORD :'app_pw';
         ALTER ROLE wb_worker WITH PASSWORD :'worker_pw';
@@ -76,18 +77,26 @@ services:
         ALTER ROLE wb_mcp SET statement_timeout = '15s';
         ALTER ROLE wb_mcp SET idle_in_transaction_session_timeout = '30s';
         GRANT CONNECT ON DATABASE wise_biz TO wb_mcp;
+        -- Same for volumes made before wb_platform existed.
+        SELECT 'CREATE ROLE wb_platform WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS CONNECTION LIMIT 20'
+         WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'wb_platform') \gexec
+        ALTER ROLE wb_platform WITH PASSWORD :'platform_pw';
+        ALTER ROLE wb_platform SET statement_timeout = '15s';
+        ALTER ROLE wb_platform SET idle_in_transaction_session_timeout = '30s';
+        GRANT CONNECT ON DATABASE wise_biz TO wb_platform;
         SQL
         else
           psql -v ON_ERROR_STOP=1 -q -d postgres -c "create database wise_biz owner postgres"
           psql -v ON_ERROR_STOP=1 -q -d wise_biz \
             -v migrator_pw="$$WB_MIGRATOR_PASSWORD" -v app_pw="$$WB_APP_PASSWORD" \
             -v worker_pw="$$WB_WORKER_PASSWORD" -v chainer_pw="$$WB_CHAINER_PASSWORD" \
-            -v identity_pw="$$WB_IDENTITY_PASSWORD" -v mcp_pw="$$WB_MCP_PASSWORD" -v dbname=wise_biz \
+            -v identity_pw="$$WB_IDENTITY_PASSWORD" -v mcp_pw="$$WB_MCP_PASSWORD" \
+            -v platform_pw="$$WB_PLATFORM_PASSWORD" -v dbname=wise_biz \
             -f /sql/provision-roles.sql
         fi
-        # Proof: all six roles exist and the database is owned by the migrator.
-        count="$$(psql -v ON_ERROR_STOP=1 -tAc "select count(*) from pg_roles where rolname in ('wb_migrator','wb_app','wb_worker','wb_chainer','wb_identity','wb_mcp')" postgres)"
-        [ "$$count" = "6" ] || { echo "expected 6 roles, found $$count" >&2; exit 1; }
+        # Proof: all seven roles exist and the database is owned by the migrator.
+        count="$$(psql -v ON_ERROR_STOP=1 -tAc "select count(*) from pg_roles where rolname in ('wb_migrator','wb_app','wb_worker','wb_chainer','wb_identity','wb_mcp','wb_platform')" postgres)"
+        [ "$$count" = "7" ] || { echo "expected 7 roles, found $$count" >&2; exit 1; }
         echo "db-roles ok"
     depends_on:
       postgres: { condition: service_healthy }

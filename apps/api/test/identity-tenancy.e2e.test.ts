@@ -270,6 +270,7 @@ async function bootStack(): Promise<Stack> {
         LOG_LEVEL: "fatal",
         DATABASE_URL: db.url("app"),
         DATABASE_IDENTITY_URL: db.url("identity"),
+        DATABASE_PLATFORM_URL: db.url("platform"),
         AUTH_SECRET: "e2e-identity-tenancy-secret".padEnd(40, "x"),
         AUTH_URL,
         AUTH_RP_ID: RP_ID,

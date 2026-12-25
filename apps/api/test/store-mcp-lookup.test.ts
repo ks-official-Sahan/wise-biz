@@ -44,6 +44,7 @@ const boot = (resource: string) =>
       LOG_LEVEL: "fatal",
       DATABASE_URL: db.url("app"),
       DATABASE_IDENTITY_URL: db.url("identity"),
+      DATABASE_PLATFORM_URL: db.url("platform"),
       AUTH_SECRET: "oauth-test-secret-".padEnd(40, "x"),
       AUTH_URL: CONSOLE,
       AUTH_RP_ID: "localhost",

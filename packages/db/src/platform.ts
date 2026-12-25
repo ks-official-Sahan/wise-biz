@@ -16,7 +16,8 @@ const PRINTABLE = /^[^\p{Cc}\p{Cf}]+$/u;
  * tenant-facing code must never import this subpath.
  *
  * Does NOT set app.tenant_id, so tenant tables return zero rows. Platform tables use a separate policy keyed
- * on `current_setting('app.platform', true) = 'on'`. `reason` (1..200 printable chars) and `actorId` (UUIDv7)
+ * on `current_setting('app.platform', true) = 'on'` and apply TO wb_platform only, so
+ * `pool` must connect as that role (ADR 0051). `reason` (1..200 printable chars) and `actorId` (UUIDv7)
  * are exposed as app.platform_reason / app.actor_id for the audit row the caller must write in the same
  * transaction. `requestId` is 1..128 chars.
  */

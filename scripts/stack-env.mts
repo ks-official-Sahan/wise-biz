@@ -41,6 +41,7 @@ const pw = {
   chainer: secret(),
   identity: secret(),
   mcp: secret(),
+  platform: secret(),
 };
 const storageKey = secret(10);
 const storageSecret = secret(20);
@@ -91,6 +92,7 @@ const files: Record<string, Record<string, string>> = {
     WB_CHAINER_PASSWORD: pw.chainer,
     WB_IDENTITY_PASSWORD: pw.identity,
     WB_MCP_PASSWORD: pw.mcp,
+    WB_PLATFORM_PASSWORD: pw.platform,
   },
   ".env.stack.migrate": {
     DATABASE_MIGRATOR_URL: `postgres://wb_migrator:${pw.migrator}@${PG}`,
@@ -113,6 +115,7 @@ const files: Record<string, Record<string, string>> = {
     TRUST_PROXY_HOPS: "1",
     DATABASE_URL: `postgres://wb_app:${pw.app}@${PG}`,
     DATABASE_IDENTITY_URL: `postgres://wb_identity:${pw.identity}@${PG}`,
+    DATABASE_PLATFORM_URL: `postgres://wb_platform:${pw.platform}@${PG}`,
     REDIS_URL,
     ...STORAGE,
     ...RUNTIME_MAIL,

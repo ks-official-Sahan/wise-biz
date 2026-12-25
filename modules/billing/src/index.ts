@@ -10,6 +10,7 @@ import { mountPlatformRoutes, staffOnly } from "./platform.ts";
 
 import type { EntitlementStore } from "./entitlement-store.ts";
 import type { InvoiceGateway } from "./invoices.ts";
+import type { PlatformOptions } from "./platform.ts";
 import type { WbModule } from "@wise-biz/module-kit";
 
 export type { InvoiceGateway } from "./invoices.ts";
@@ -36,7 +37,9 @@ export type { EntitlementInputs, EntitlementStore } from "./entitlement-store.ts
  * Plans, subscriptions, grants (HTTP under /v1/billing). The API builds one `createEntitlementStore` and hands it to
  * every module as `deps.entitlements`, so the Billing page and the 402 check read one cache.
  */
-export function createBillingModule(opts: { gateway?: InvoiceGateway } = {}): WbModule {
+export function createBillingModule(
+  opts: PlatformOptions & { gateway?: InvoiceGateway } = {},
+): WbModule {
   return defineModule({
     name: "billing",
     migrationsDir: join(import.meta.dirname, "..", "migrations"),
@@ -48,7 +51,7 @@ export function createBillingModule(opts: { gateway?: InvoiceGateway } = {}): Wb
         throw new Error("billing needs deps.entitlements built by createEntitlementStore");
       }
       mountRoutes(app, store as EntitlementStore);
-      mountPlatformRoutes(app, deps, store as EntitlementStore);
+      mountPlatformRoutes(app, deps, store as EntitlementStore, opts);
       const invalidate = (t: string) => {
         (store as EntitlementStore).invalidate(t);
       };

@@ -15,7 +15,7 @@ What runs (`infra/docker/compose.stack.yaml`):
 | `redis` | Cache and live-update channel | no |
 | `storage` | Object storage (RustFS, S3 compatible) for imports, exports and images | console http://localhost:19001 |
 | `mailpit` | A mail sink: every mail the product sends lands here, nothing leaves your PC | http://localhost:18025 |
-| `db-roles`, `migrate`, `storage-init` | One-time jobs: create the five database roles, apply the migrations, create the bucket | no |
+| `db-roles`, `migrate`, `storage-init` | One-time jobs: create the database roles, apply the migrations, create the bucket | no |
 
 The database, Redis and storage sit on an internal Docker network with no route to the internet and no published port (the two loopback ports for storage and Mailpit are for you to look at things, and the VPS file closes them).
 

@@ -76,6 +76,22 @@ export async function findTablesWithoutRls(
   return res.rows.map((r) => r.name);
 }
 
+/**
+ * Platform-mode policies (they test `app.platform`) must apply to wb_platform only (ADR 0051).
+ * Returns "schema.table: policy" for the others.
+ */
+export async function findPlatformPolicyRoleLeaks(
+  client: Pick<pg.ClientBase, "query">,
+): Promise<string[]> {
+  const res = await client.query<{ name: string }>(
+    `select schemaname || '.' || tablename || ': ' || policyname as name from pg_policies
+      where coalesce(qual, '') || coalesce(with_check, '') like '%app.platform%'
+        and roles <> array['wb_platform']::name[]
+      order by schemaname, tablename, policyname`,
+  );
+  return res.rows.map((r) => r.name);
+}
+
 // Runtime roles that must have NOTHING on a global schema (identity). has_*_privilege with a list is "any of".
 const GLOBAL_LEAK_SQL = `
 select name from (
@@ -104,14 +120,14 @@ order by 1`;
 
 /**
  * GLOBAL schemas (no tenant column, no RLS, e.g. identity) are protected by privilege separation instead:
- * wb_app, wb_worker and wb_chainer must hold NO privilege on the schema or on any table, view, sequence or
+ * wb_app, wb_worker, wb_chainer and wb_platform must hold NO privilege on the schema or on any table, view, sequence or
  * column in it, and may not EXECUTE any function in it
  * (including privileges inherited from PUBLIC). Returns "schema[.relation] -> role" offenders.
  */
 export async function findGlobalSchemaLeaks(
   client: Pick<pg.ClientBase, "query">,
   schemas: string[],
-  roles: readonly string[] = ["wb_app", "wb_worker", "wb_chainer"],
+  roles: readonly string[] = ["wb_app", "wb_worker", "wb_chainer", "wb_platform"],
 ): Promise<string[]> {
   if (schemas.length === 0) return [];
   const res = await client.query<{ name: string }>(GLOBAL_LEAK_SQL, [schemas, [...roles]]);

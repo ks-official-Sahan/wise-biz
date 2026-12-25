@@ -36,6 +36,14 @@ CREATE ROLE wb_mcp WITH LOGIN PASSWORD 'wb_mcp' NOSUPERUSER NOCREATEDB NOCREATER
 ALTER ROLE wb_mcp SET statement_timeout = '15s';
 ALTER ROLE wb_mcp SET idle_in_transaction_session_timeout = '30s';
 
+-- wb_platform: the API's platform-staff transactions (withPlatformTx). The only role the platform-mode RLS policies
+-- apply to; every grant is explicit in the owning migration (ADR 0051).
+-- Dev URL: postgres://wb_platform:wb_platform@localhost:5432/wise_biz  (DATABASE_PLATFORM_URL)
+-- Existing dev volumes: run `pnpm infra:reset` to create this role.
+CREATE ROLE wb_platform WITH LOGIN PASSWORD 'wb_platform' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS CONNECTION LIMIT 20;
+ALTER ROLE wb_platform SET statement_timeout = '15s';
+ALTER ROLE wb_platform SET idle_in_transaction_session_timeout = '30s';
+
 -- Runtime guard rails, applied at login for every wb_app session (pools may override per connection).
 -- search_path is deliberately NOT set to '': drizzle/pg queries are schema-qualified, but extension
 -- functions (uuidv7 helpers, pgcrypto, pg_trgm, vector) live in public and must stay resolvable.
@@ -49,3 +57,4 @@ GRANT CONNECT ON DATABASE wise_biz TO wb_worker;
 GRANT CONNECT ON DATABASE wise_biz TO wb_chainer;
 GRANT CONNECT ON DATABASE wise_biz TO wb_identity;
 GRANT CONNECT ON DATABASE wise_biz TO wb_mcp;
+GRANT CONNECT ON DATABASE wise_biz TO wb_platform;

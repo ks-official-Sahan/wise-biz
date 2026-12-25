@@ -1,7 +1,7 @@
 import { join } from "node:path";
 
 import { OpenAPIHono } from "@hono/zod-openapi";
-import { createPool, migrate, withTenantTx } from "@wise-biz/db";
+import { createPool, findPlatformPolicyRoleLeaks, migrate, withTenantTx } from "@wise-biz/db";
 import { toProblem } from "@wise-biz/errors";
 import { defineConsumer } from "@wise-biz/events";
 import { uuidv7 } from "@wise-biz/ids";
@@ -19,6 +19,7 @@ let db: Awaited<ReturnType<typeof testDatabase>>;
 let app: pg.Pool;
 let admin: pg.Pool;
 let worker: pg.Pool;
+let platform: pg.Pool;
 
 beforeAll(async () => {
   db = await testDatabase();
@@ -29,14 +30,20 @@ beforeAll(async () => {
   app = createPool(db.url("app"));
   admin = createPool(db.url("admin"));
   worker = createPool(db.url("worker"));
+  platform = createPool(db.url("platform"));
 }, 120_000);
 
 afterAll(async () => {
-  await Promise.all([app.end(), admin.end(), worker.end()]);
+  await Promise.all([app.end(), admin.end(), worker.end(), platform.end()]);
   await db.drop();
 });
 
-const mod = createInfraModule();
+// A getter: the pool only exists after beforeAll.
+const mod = createInfraModule({
+  get platformPool() {
+    return platform;
+  },
+});
 function appFor(roles: string[]) {
   const userId = uuidv7(); // stable per app: idempotency keys are scoped to the actor
   const a = new OpenAPIHono<AppEnv>();
@@ -141,10 +148,11 @@ describe("access", () => {
   it("wb_app outside a platform tx reads nothing", async () => {
     const t = uuidv7();
     await park(t, "c1");
-    const none = await withTenantTx(app, { tenantId: t, requestId: "x" }, (tx) =>
-      tx.query("select 1 from infra.dead_letters"),
-    );
-    expect(none.rowCount).toBe(0);
+    await expect(
+      withTenantTx(app, { tenantId: t, requestId: "x" }, (tx) =>
+        tx.query("select 1 from infra.dead_letters"),
+      ),
+    ).rejects.toThrow(/permission denied/);
   });
 });
 
@@ -396,5 +404,56 @@ describe("replay and discard", () => {
     await call(staff, "POST", "/replay", { reason: "try", ids: [{ tenantId: t, id: dl.id }] });
     await runDeadLetterReplays({ pool: worker, consumers: [], logger });
     expect(await row(t, dl.id)).toMatchObject({ status: "open", replay_requested_at: null });
+  });
+});
+
+describe("platform database role", () => {
+  it("wb_app cannot read or triage dead letters, with or without the flag and a tenant", async () => {
+    const t = uuidv7();
+    await park(t, "c1");
+    for (const tenantId of ["", t]) {
+      for (const sql of [
+        "select 1 from infra.dead_letters",
+        "update infra.dead_letters set status = 'replayed'",
+        "delete from infra.dead_letters",
+      ]) {
+        const c = await app.connect();
+        try {
+          await c.query("begin");
+          await c.query(
+            "select set_config('app.platform', 'on', true), set_config('app.tenant_id', $1, true)",
+            [tenantId],
+          );
+          await expect(c.query(sql), sql).rejects.toThrow(/permission denied/);
+        } finally {
+          await c.query("rollback");
+          c.release();
+        }
+      }
+    }
+  });
+
+  it("wb_platform reaches no tenant's idempotency rows", async () => {
+    const t = uuidv7();
+    await admin.query(
+      `insert into infra.idempotency_keys (tenant_id, key, request_hash, status, response_status, response_body, response_headers, expires_at)
+       values ($1, 'tenant-key-1', 'h', 'completed', 200, '{}', '{}', now() + interval '1 hour')`,
+      [t],
+    );
+    const c = await platform.connect();
+    try {
+      await c.query("begin");
+      await c.query("select set_config('app.tenant_id', $1, true)", [t]);
+      expect((await c.query("select 1 from infra.idempotency_keys")).rowCount).toBe(0);
+    } finally {
+      await c.query("rollback");
+      c.release();
+    }
+  });
+
+  it("wb_platform sees dead letters only with the platform flag, and no platform policy applies elsewhere", async () => {
+    await park(uuidv7(), "c2");
+    expect((await platform.query("select 1 from infra.dead_letters")).rowCount).toBe(0);
+    expect(await findPlatformPolicyRoleLeaks(admin)).toEqual([]);
   });
 });

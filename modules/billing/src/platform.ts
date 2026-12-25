@@ -28,6 +28,7 @@ import type { OutboxEvent, TxHandle } from "@wise-biz/db";
 import type { SubscriptionStatus } from "@wise-biz/entitlements";
 import type { AppEnv, CommandContext, ModuleDeps } from "@wise-biz/module-kit";
 import type { Context, MiddlewareHandler } from "hono";
+import type pg from "pg";
 
 interface FeatureRow {
   key: string;
@@ -84,18 +85,29 @@ async function versionOf(tx: TxHandle, tenantId: string): Promise<number> {
   return r.rows[0]?.v ?? 1;
 }
 
+export interface PlatformOptions {
+  /** wb_platform pool: the only role the platform-mode policies apply to (ADR 0051). */
+  readonly platformPool?: pg.Pool | undefined;
+}
+
 /** Plan edits, grants and trial extension for platform staff. Cache invalidation happens after each commit. */
 export function mountPlatformRoutes(
   app: OpenAPIHono<AppEnv>,
   deps: ModuleDeps,
   store: EntitlementStore,
+  opts: PlatformOptions,
 ): void {
   app.use(`${BASE}/*`, staffOnly);
   const actor = (c: Context<AppEnv>) => requireUser(c).userId;
+  // Fails closed: these transactions never fall back to the wb_app pool.
+  const platformPool = () => {
+    if (opts.platformPool === undefined) throw new DomainError("INTERNAL", "no platform database");
+    return opts.platformPool;
+  };
 
   app.get(`${BASE}/plans`, async (c) => {
     const rows = await withPlatformTx(
-      deps.pool,
+      platformPool(),
       { reason: "list plans", requestId: c.get("requestId"), actorId: actor(c) },
       async (tx) => {
         const plans = await tx.query<{
@@ -158,7 +170,7 @@ export function mountPlatformRoutes(
     const requestId = c.get("requestId");
 
     const affected = await withPlatformTx(
-      deps.pool,
+      platformPool(),
       { reason: body.reason, requestId, actorId: userId },
       async (tx) => {
         const plan = await tx.query<{ id: string }>(
@@ -477,7 +489,7 @@ export function mountPlatformRoutes(
     const requestId = c.get("requestId");
     const rows = PAYG_PRICE_KEYS.map((k) => [k, body.prices[k]] as const);
     const affected = await withPlatformTx(
-      deps.pool,
+      platformPool(),
       { reason: body.reason, requestId, actorId: userId },
       async (tx) => {
         const plan = await tx.query<{ id: string }>(
@@ -699,7 +711,7 @@ export function mountPlatformRoutes(
     const changes = Object.entries(rest).filter((e): e is [string, number] => e[1] !== undefined);
     const userId = actor(c);
     const requestId = c.get("requestId");
-    await withPlatformTx(deps.pool, { reason, requestId, actorId: userId }, async (tx) => {
+    await withPlatformTx(platformPool(), { reason, requestId, actorId: userId }, async (tx) => {
       const before = await readSettings(tx);
       const cur = { ...before, ...Object.fromEntries(changes.map(([k, v]) => [camel(k), v])) };
       if (cur.suspensionNoticeDays > cur.graceDays)

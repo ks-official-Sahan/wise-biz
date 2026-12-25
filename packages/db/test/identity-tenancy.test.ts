@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   createPool,
   findGlobalSchemaLeaks,
+  findPlatformPolicyRoleLeaks,
   findTablesWithoutRls,
   loadGlobalSchemas,
   loadRegistry,
@@ -127,6 +128,10 @@ describe("registry + migrations", () => {
     const nonGlobal = allSchemas.filter((s) => !globals.includes(s));
     expect(await findTablesWithoutRls(admin, ["tenancy"])).toEqual([]);
     expect(await findTablesWithoutRls(admin, nonGlobal)).toEqual([]);
+  });
+
+  it("every platform-mode policy of every module applies to wb_platform only", async () => {
+    expect(await findPlatformPolicyRoleLeaks(admin)).toEqual([]);
   });
 });
 
@@ -643,6 +648,30 @@ describe("rls lint: policy shape", () => {
       expect(await findTablesWithoutRls(c, ["lint"])).toEqual([
         "lint.open_select",
         "lint.user_write",
+      ]);
+    } finally {
+      await c.end();
+      await db.drop();
+    }
+  });
+});
+
+describe("platform policy check", () => {
+  it("flags a platform-mode policy that applies to any role but wb_platform", async () => {
+    const db = await migratedDb([fixture("good")]);
+    const c = createPool(db.url("admin"));
+    try {
+      const on = "current_setting('app.platform', true) = 'on'";
+      await c.query(`
+        create schema lint; create table lint.t (id int);
+        create policy ok on lint.t to wb_platform using (${on});
+        create policy to_public on lint.t using (${on});
+        create policy to_app on lint.t for insert to wb_app with check (${on});
+        create policy to_both on lint.t for select to wb_platform, wb_app using (${on})`);
+      expect(await findPlatformPolicyRoleLeaks(c)).toEqual([
+        "lint.t: to_app",
+        "lint.t: to_both",
+        "lint.t: to_public",
       ]);
     } finally {
       await c.end();

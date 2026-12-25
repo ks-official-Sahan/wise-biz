@@ -47,7 +47,7 @@ What you need to hold in the end:
 
 ## 1. Neon (database)
 
-Follow `docs/runbooks/neon.md` in full. It covers the project, the roles (one command: `pnpm -F @wise-biz/db provision-neon <env>`), which connection string goes in which variable (pooled or direct host) and the read replica. Keep the four connection strings; they become the Secret Manager entries `DATABASE_URL`, `DATABASE_IDENTITY_URL`, `DATABASE_WORKER_URL`, `DATABASE_CHAINER_URL` and `DATABASE_MIGRATOR_URL` in part 4. Check the role of each URL against the table in `neon.md` before you save it.
+Follow `docs/runbooks/neon.md` in full. It covers the project, the roles (one command: `pnpm -F @wise-biz/db provision-neon <env>`), which connection string goes in which variable (pooled or direct host) and the read replica. Keep the connection strings; they become the Secret Manager entries `DATABASE_URL`, `DATABASE_IDENTITY_URL`, `DATABASE_PLATFORM_URL`, `DATABASE_WORKER_URL`, `DATABASE_CHAINER_URL` and `DATABASE_MIGRATOR_URL` in part 4. Check the role of each URL against the table in `neon.md` before you save it.
 
 Check: from your machine, with the migrator URL in `DATABASE_MIGRATOR_URL`: `pnpm db:migrate`, then `pnpm db:rls-check`. Both must pass. Then confirm `select rolbypassrls from pg_roles where rolname in ('wb_app','wb_worker')` is false for both. Do this against the staging database first.
 
@@ -261,6 +261,7 @@ put CLOUDFLARE_ANALYTICS_TOKEN "<usage token from part 2a>"
 put R2_PERIOD_ANCHOR_DAY "6"
 put DATABASE_URL            "<wb_app pooled URL>"
 put DATABASE_IDENTITY_URL   "<identity URL from neon.md>"
+put DATABASE_PLATFORM_URL   "<wb_platform URL from neon.md>"
 put DATABASE_WORKER_URL     "<wb_worker direct URL>"
 put DATABASE_CHAINER_URL    "<chainer URL from neon.md>"
 put DATABASE_MIGRATOR_URL   "<wb_migrator direct URL>"
@@ -269,7 +270,7 @@ put TRUST_PROXY_HOPS        "1"
 ```
 
 Required per service (from the code; run `node scripts/service-env.mts <api|workers|realtime> --required` to see the current list):
-- **api**: `AUTH_SECRET AUTH_URL CONSOLE_URL CUSTOMER_KEK DATABASE_IDENTITY_URL DATABASE_URL INVITE_SECRET MAIL_FROM PIN_PEPPER REDIS_URL STORAGE_ACCESS_KEY_ID STORAGE_BUCKET STORAGE_SECRET_ACCESS_KEY`
+- **api**: `AUTH_SECRET AUTH_URL CONSOLE_URL CUSTOMER_KEK DATABASE_IDENTITY_URL DATABASE_PLATFORM_URL DATABASE_URL INVITE_SECRET MAIL_FROM PIN_PEPPER REDIS_URL STORAGE_ACCESS_KEY_ID STORAGE_BUCKET STORAGE_SECRET_ACCESS_KEY`
 - **workers**: `CONSOLE_URL DATABASE_CHAINER_URL DATABASE_WORKER_URL INVITE_SECRET MAIL_FROM STORAGE_ACCESS_KEY_ID STORAGE_BUCKET STORAGE_SECRET_ACCESS_KEY`
 - **realtime**: `REDIS_URL`
 - **migrate job**: `DATABASE_MIGRATOR_URL`

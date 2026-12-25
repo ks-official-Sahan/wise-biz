@@ -23,6 +23,7 @@ let db: Awaited<ReturnType<typeof testDatabase>>;
 let app: pg.Pool;
 let admin: pg.Pool;
 let worker: pg.Pool;
+let platform: pg.Pool;
 let tmp: string;
 let now = Date.now();
 const clock = { now: () => now };
@@ -45,10 +46,11 @@ beforeAll(async () => {
   app = createPool(db.url("app"));
   admin = createPool(db.url("admin"));
   worker = createPool(db.url("worker"));
+  platform = createPool(db.url("platform"));
 }, 120_000);
 
 afterAll(async () => {
-  await Promise.all([app.end(), admin.end(), worker.end()]);
+  await Promise.all([app.end(), admin.end(), worker.end(), platform.end()]);
   await db.drop();
   await rm(tmp, { recursive: true, force: true });
 });
@@ -75,7 +77,12 @@ async function usage(t: string, rows: Record<string, number>) {
     );
 }
 
-const billing = createBillingModule();
+// A getter: the pool only exists after beforeAll.
+const billing = createBillingModule({
+  get platformPool() {
+    return platform;
+  },
+});
 function staff() {
   const a = new OpenAPIHono<AppEnv>();
   a.use("*", async (c, next) => {

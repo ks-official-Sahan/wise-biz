@@ -16,6 +16,7 @@ import {
   mailEnv,
   observabilityEnv,
   paymentsEnv,
+  platformDbEnv,
   redisEnv,
   storageEnv,
   storefrontEnv,
@@ -61,6 +62,7 @@ const CLOSE_GRACE_MS = 5000;
 export const API_ENV = {
   ...databaseEnv,
   ...identityDbEnv,
+  ...platformDbEnv,
   ...authEnv,
   ...redisEnv,
   ...observabilityEnv,
@@ -127,6 +129,15 @@ export async function startServer(
       logger.warn({ err }, "idle identity postgres client error");
     },
   });
+  // Platform-staff transactions only (ADR 0051). Small: the role's connection limit (20) is shared by all replicas.
+  const platformPool = createPool(env.DATABASE_PLATFORM_URL, {
+    max: Math.min(env.DATABASE_POOL_MAX, 3),
+    applicationName: "wb-api-platform",
+    onError: (err) => {
+      logger.warn({ err }, "idle platform postgres client error");
+    },
+  });
+  if (env.NODE_ENV !== "production") instrumentPool(platformPool);
   // Fail fast instead of retrying forever silently: readiness reports Redis, the API still serves.
   const REDIS_BOOT_WAIT_MS = 500;
   const redis = createClient({
@@ -156,6 +167,11 @@ export async function startServer(
     }
     try {
       await identityPool.end();
+    } catch {
+      // already ended or never connected
+    }
+    try {
+      await platformPool.end();
     } catch {
       // already ended or never connected
     }
@@ -244,6 +260,7 @@ export async function startServer(
         },
         entitlementTokens(env, pool),
         billingGateway(env.BILLING_GATEWAY_SECRET, env.BILLING_GATEWAY_API_URL),
+        platformPool,
       ),
       pool,
       ...(readPool && { readPool }),

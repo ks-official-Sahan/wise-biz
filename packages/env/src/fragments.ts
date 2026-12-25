@@ -311,6 +311,11 @@ export const identityDbEnv = {
   DATABASE_IDENTITY_URL: pgUrl,
 };
 
+/** apps/api platform-staff transactions: the only role the platform-mode RLS policies apply to (ADR 0051). */
+export const platformDbEnv = {
+  DATABASE_PLATFORM_URL: pgUrl,
+};
+
 /** apps/mcp-store: the role that can read the OAuth grant and nothing else in the identity schema (ADR 0049). */
 export const mcpIdentityDbEnv = {
   DATABASE_MCP_IDENTITY_URL: pgUrl,

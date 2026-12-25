@@ -1,4 +1,4 @@
-// Sets up a Neon (or any managed Postgres) database for wise-biz: the five service roles, the extensions and the
+// Sets up a Neon (or any managed Postgres) database for wise-biz: the service roles, the extensions and the
 // privileges, and writes the roles' connection strings to a private file outside the repository. Replaces running
 // infra/neon/provision-roles.sql by hand with psql.
 //

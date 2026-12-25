@@ -47,6 +47,7 @@ import type { PaymentsDeps } from "@wise-biz/module-payments";
 import type { OnSyncMetric, RealtimeOptions } from "@wise-biz/module-sync";
 import type { ActiveTenantSetter, TenancyModuleOptions } from "@wise-biz/module-tenancy";
 import type { ObjectStore } from "@wise-biz/storage";
+import type pg from "pg";
 
 /**
  * Mounted modules, in registry order (modules/registry.json; identity is global and mounted by the kernel at
@@ -89,6 +90,8 @@ export function createModules(
   entitlementTokens?: TokenIssuer,
   /** wise-biz's own merchant gateway for platform invoice pay links (ADR 0039); absent: bank transfer only. */
   billingGateway?: InvoiceGateway,
+  /** wb_platform pool for billing's and infra's platform-staff routes (ADR 0051); absent: those routes fail. */
+  platformPool?: pg.Pool,
 ): readonly WbModule[] {
   // Customers is built first: its terminal quick-create (a sync command) shares the module's key cache.
   // Orders is built before sync: its terminal commands (advance, complete, redeem) go through sync push.
@@ -111,9 +114,12 @@ export function createModules(
   });
   return [
     createAuditModule(sessions),
-    createInfraModule(),
+    createInfraModule({ platformPool }),
     createTenancyModule(sessions, tenancy),
-    createBillingModule(billingGateway === undefined ? {} : { gateway: billingGateway }),
+    createBillingModule({
+      platformPool,
+      ...(billingGateway !== undefined && { gateway: billingGateway }),
+    }),
     createDevicesModule({
       branchExists,
       nonces: devices.nonces,
