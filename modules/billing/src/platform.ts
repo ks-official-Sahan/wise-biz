@@ -2,8 +2,6 @@ import {
   CreateGrantBody,
   EditPlanBody,
   EndGrantBody,
-  ExtendTrialBody,
-  MAX_TRIAL_DAYS,
   MoveToPaygBody,
   PAYG_PRICE_KEYS,
   ScheduleDowngradeBody,
@@ -16,11 +14,12 @@ import { appendAudit, appendOutbox, withTenantTx } from "@wise-biz/db";
 import { withPlatformTx } from "@wise-biz/db/platform";
 import { FEATURE_KEYS } from "@wise-biz/entitlements";
 import { DomainError } from "@wise-biz/errors";
-import { requireUser, runCommand } from "@wise-biz/module-kit";
+import { IDEMPOTENCY_HEADER, REPLAYED_HEADER, requireUser, runCommand } from "@wise-biz/module-kit";
 import { PLATFORM_ADMIN_ROLE } from "@wise-biz/policy";
 
 import { subscriptionEvents } from "./events.ts";
 import { applyTransition, readSettings } from "./lifecycle.ts";
+import { extendTrial, restoreSnapshot } from "./trial.ts";
 
 import type { EntitlementStore } from "./entitlement-store.ts";
 import type { OpenAPIHono } from "@hono/zod-openapi";
@@ -385,57 +384,29 @@ export function mountPlatformRoutes(
     return afterCommit(c, res);
   });
 
-  app.post(`${BASE}/trial/extend`, async (c) => {
-    const res = await runCommand(c, deps, {
-      bootstrapTenantId: (i) => i.tenantId,
-      allowSuspended: true,
-      input: ExtendTrialBody,
-      handler: async (tx, b, ctx) => {
-        await subscriptionOf(tx, b.tenantId);
-        // One conditional UPDATE enforces the cap: total trial = created_at (the trial start) to the new end, <= 30 days.
-        // Index: subscriptions_tenant_uq. The trigger does not bump on trial_ends_at, so the version is bumped here.
-        const r = await tx.query<{ before: Date | null; after: Date; version: number }>(
-          `update billing.subscriptions s
-             set trial_ends_at = s.trial_ends_at + make_interval(days => $2),
-                 entitlements_version = s.entitlements_version + 1, updated_at = now()
-           from (select trial_ends_at as before from billing.subscriptions where tenant_id = $1) o
-           where s.tenant_id = $1 and s.status = 'trialing' and s.trial_ends_at is not null
-             and s.trial_ends_at + make_interval(days => $2) <= s.created_at + make_interval(days => $3)
-           returning o.before, s.trial_ends_at as after, s.entitlements_version as version`,
-          [b.tenantId, b.days, MAX_TRIAL_DAYS],
-        );
-        const row = r.rows[0];
-        if (row === undefined) {
-          const cur = await tx.query<{ status: string; trial_ends_at: Date | null }>(
-            "select status, trial_ends_at from billing.subscriptions where tenant_id = $1",
-            [b.tenantId],
-          );
-          if (cur.rows[0]?.status !== "trialing" || cur.rows[0].trial_ends_at === null)
-            throw new DomainError("CONFLICT", "Tenant is not on a trial");
-          throw new DomainError(
-            "VALIDATION_FAILED",
-            `A trial cannot exceed ${String(MAX_TRIAL_DAYS)} days in total`,
-          );
-        }
-        return {
-          status: 200,
-          body: { trialEndsAt: row.after.toISOString(), version: row.version },
-          audit: [
-            {
-              action: "billing.trial.extended",
-              entity: "billing.subscription",
-              entityId: b.tenantId,
-              before: { trialEndsAt: row.before },
-              after: { trialEndsAt: row.after, days: b.days },
-              reason: b.reason,
-            },
-          ],
-          events: changed(ctx, b.tenantId, row.version),
-        };
-      },
+  /** Snapshotted writes (trial.ts): wb_platform, one transaction, then drop the tenant's cached entitlements. */
+  const snapshotted = (command: typeof extendTrial) => async (c: Context<AppEnv>) => {
+    const userId = actor(c);
+    const input: unknown = await c.req.json().catch(() => {
+      throw new DomainError("VALIDATION_FAILED", "Request body must be valid JSON");
     });
-    return afterCommit(c, res);
-  });
+    const r = await command(
+      { ...deps, pool: platformPool() },
+      {
+        userId,
+        requestId: c.get("requestId"),
+        idempotencyKey: c.req.header(IDEMPOTENCY_HEADER),
+        input,
+      },
+    );
+    store.invalidate(r.tenantId);
+    return c.body(r.bodyText, 200, {
+      "content-type": "application/json; charset=UTF-8",
+      ...(r.replayed ? { [REPLAYED_HEADER]: "true" } : {}),
+    });
+  };
+  app.post(`${BASE}/trial/extend`, snapshotted(extendTrial));
+  app.post(`${BASE}/restore`, snapshotted(restoreSnapshot));
 
   // Pay-as-you-go (ADR 0038). Eligibility is a platform-set flag; the move is refused unless it is set.
   app.post(`${BASE}/payg/eligibility`, async (c) => {

@@ -124,6 +124,15 @@ At sale: if the variant tracks batches, pick the earliest `expires_on` with posi
 6. `EXPLAIN (ANALYZE, BUFFERS)` on every new query in review; reject sequential scans on large tables.
 7. Unique constraints carry business rules (barcode unique per tenant, invoice_no unique per branch).
 
+## Platform-write snapshots
+
+`audit.snapshots(tenant_id, id, kind, actor_id, request_id, restored_from, audit_at, audit_public_id, payload, created_at)`, PK `(tenant_id, id)`, append-only, RLS forced (ADR 0054).
+
+- `tenant_id` is the nil UUID for a global (platform-scope) edit.
+- `payload`: gzip JSON with `kind` and, per captured row, the before-image and a hash of the after-image (`absent` for a row that did not exist). Caps: 1 MiB plain, 256 KiB compressed; over either, the write fails.
+- `(tenant_id, audit_at, audit_public_id)` names the audit row. No foreign key (the log is partitioned); the link and payload hash are checked on read.
+- Index `snapshots_created_idx (created_at)` serves the daily prune.
+
 ## Multi-currency
 
 - Tenant base currency; branch currency; sale currency = branch currency.
@@ -137,5 +146,6 @@ At sale: if the variant tracks batches, pick the earliest `expires_on` with posi
 | Sales, invoices | 7 years (country rule configurable) | Parquet in object storage after 2 years |
 | Stock movements | 2 years | Parquet |
 | Audit log | 7 years | WORM bucket (object lock) |
+| Platform-write snapshots | 90 days | dropped |
 | Device heartbeats | 90 days | dropped |
 | Analytics events | 13 months raw | rollups kept |

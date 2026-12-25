@@ -185,3 +185,11 @@ export const SetSettingsBody = z
     },
   );
 export type SetSettingsBody = z.infer<typeof SetSettingsBody>;
+
+/** Undo one restorable platform write from its snapshot (ADR 0054). */
+export const RestoreSnapshotBody = z.strictObject({
+  tenantId: UUID,
+  snapshotId: z.uuid(),
+  reason: REASON,
+});
+export type RestoreSnapshotBody = z.infer<typeof RestoreSnapshotBody>;

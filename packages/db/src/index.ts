@@ -32,6 +32,20 @@ export {
 } from "./infra/dead-letters.ts";
 export type { OutboxKey, OutboxRow } from "./infra/relay.ts";
 export { appendAudit } from "./audit/append.ts";
+export {
+  RESTORABLE_KINDS,
+  changedRows,
+  pruneSnapshots,
+  readSnapshot,
+  writeSnapshot,
+} from "./audit/snapshots.ts";
+export type {
+  CapturedRow,
+  Restorable,
+  RestorableKind,
+  RowImage,
+  Snapshot,
+} from "./audit/snapshots.ts";
 export type { AuditActorType, AuditEntry } from "./audit/append.ts";
 export { chainTenant, listTenantsWithUnchained } from "./audit/chainer.ts";
 export { buildDailyAnchor, loadChain, verifyTenantChain } from "./audit/verify.ts";

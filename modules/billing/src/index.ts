@@ -18,6 +18,8 @@ export { settleInvoice, priceInvoice, prorateUpgrade } from "./invoices.ts";
 export { createTokenIssuer } from "./token-issuer.ts";
 export type { TokenIssuer } from "./token-issuer.ts";
 export { runDowngrades } from "./downgrade.ts";
+export { extendTrial, restoreSnapshot } from "./trial.ts";
+export type { PlatformCommand, PlatformDeps, PlatformResult } from "./trial.ts";
 export { runUsageInvoices, previousPeriod } from "./usage-invoice.ts";
 export type { UsageInvoiceDeps } from "./usage-invoice.ts";
 export type { DowngradeDeps } from "./downgrade.ts";

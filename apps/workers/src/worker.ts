@@ -5,6 +5,7 @@ import {
   openDeadLettersByConsumer,
   oldestUnpublishedAgeMs,
   pruneIdempotencyKeys,
+  pruneSnapshots,
 } from "@wise-biz/db";
 import {
   assertProductionEnv,
@@ -313,6 +314,8 @@ export function startWorker(
     ),
     // Heartbeats older than 90 days are deleted (P1-01a follow-up); the age is fixed in the SQL function.
     inventoryJob("devices-heartbeat-prune", 24 * HOUR_MS, () => pruneHeartbeats(pool)),
+    // Platform-write snapshots are kept 90 days (ADR 0054); a row-level policy enforces the age too.
+    inventoryJob("audit-snapshot-prune", 24 * HOUR_MS, () => pruneSnapshots(pool)),
     inventoryJob("devices-missed-heartbeats", 5 * 60_000, () =>
       runMissedHeartbeats(inventoryDeps, env.DEVICE_SILENT_MINUTES),
     ),

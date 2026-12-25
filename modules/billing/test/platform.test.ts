@@ -668,6 +668,7 @@ describe("platform database role", () => {
         order by 1`,
     );
     expect(tables.rows.map((r) => r.grant).sort()).toEqual([
+      "audit.snapshots SELECT",
       "billing.plan_features DELETE",
       "billing.plan_features INSERT",
       "billing.plan_features SELECT",
@@ -691,24 +692,25 @@ describe("platform database role", () => {
         group by table_schema, table_name, privilege_type order by 1`,
     );
     expect(columns.rows.map((r) => r.grant).sort()).toEqual([
-      "audit.audit_log INSERT action,actor_id,actor_type,after,before,device_id,entity,entity_id,ip,reason,request_id,tenant_id",
+      "audit.audit_log INSERT action,actor_id,actor_type,after,before,device_id,entity,entity_id,ip,public_id,reason,request_id,tenant_id",
+      "audit.snapshots INSERT actor_id,audit_public_id,id,kind,payload,request_id,restored_from,tenant_id",
       "billing.plan_unit_prices UPDATE amount_minor",
       "billing.settings UPDATE value",
-      "billing.subscriptions SELECT entitlements_version,plan_id,tenant_id",
-      "billing.subscriptions UPDATE entitlements_version,updated_at",
+      "billing.subscriptions SELECT created_at,entitlements_version,plan_id,status,tenant_id,trial_ends_at",
+      "billing.subscriptions UPDATE entitlements_version,trial_ends_at,updated_at",
       "infra.dead_letters UPDATE discard_reason,replay_reason,replay_requested_at,replay_requested_by,resolved_at,resolved_by,status",
       "infra.idempotency_keys UPDATE created_at,expires_at,request_hash,response_body,response_headers,response_status,status",
       "infra.outbox INSERT headers,id,key,payload,tenant_id,topic,type,version",
     ]);
   });
 
-  it("wb_platform can execute no function in the schemas it uses", async () => {
+  it("wb_platform can execute only the snapshot link check in the schemas it uses", async () => {
     const r = await admin.query(
       `select n.nspname || '.' || p.proname as name from pg_proc p join pg_namespace n on n.oid = p.pronamespace
         where n.nspname in ('audit','billing','infra') and p.prorettype <> 'trigger'::regtype
           and has_function_privilege('wb_platform', p.oid, 'EXECUTE')`,
     );
-    expect(r.rows).toEqual([]);
+    expect(r.rows).toEqual([{ name: "audit.snapshot_linked" }]);
   });
 
   it("wb_platform cannot read tenant tables it was not granted", async () => {
@@ -717,7 +719,7 @@ describe("platform database role", () => {
       "select 1 from tenancy.tenants",
       "select 1 from billing.entitlement_grants",
       "select 1 from billing.invoices",
-      "select status from billing.subscriptions",
+      "select current_period_end from billing.subscriptions",
       "select 1 from audit.audit_log",
       "select 1 from infra.outbox",
     ])

@@ -14,11 +14,12 @@ export type AuditEntry = Readonly<{
   ip?: string;
   deviceId?: string;
   requestId: string;
+  /** Client-chosen audit_log.public_id, for a role that must reference the row without SELECT. Needs that column grant. */
+  publicId?: string;
 }>;
 
 const ACTORS: ReadonlySet<string> = new Set(["user", "device", "system", "mcp"]);
 const CHUNK = 500;
-const COLS = 11;
 const MAX_JSON = 64 * 1024;
 const MAX_TEXT = 200;
 const MAX_REASON = 1000;
@@ -65,6 +66,8 @@ export async function appendAudit(
   entries: readonly AuditEntry[],
 ): Promise<void> {
   if (entries.length === 0) return;
+  // Named only when asked for: most roles hold no INSERT grant on public_id.
+  const withPublicId = entries.some((e) => e.publicId !== undefined);
   const rows = entries.map((e) => {
     if (!ACTORS.has(e.actorType))
       throw new TypeError(`appendAudit: invalid actorType ${e.actorType}`);
@@ -80,19 +83,20 @@ export async function appendAudit(
       e.ip ?? null,
       e.deviceId ?? null,
       text(e.requestId, "requestId", MAX_TEXT, true),
+      ...(withPublicId ? [e.publicId ?? null] : []),
     ];
   });
   for (let i = 0; i < rows.length; i += CHUNK) {
     const chunk = rows.slice(i, i + CHUNK);
     const values = chunk
       .map((_, r) => {
-        const b = r * COLS;
+        const b = r * (withPublicId ? 12 : 11);
         const p = (n: number): string => `$${String(b + n)}`;
-        return `(nullif(current_setting('app.tenant_id', true), '')::uuid, ${p(1)}, ${p(2)}, ${p(3)}, ${p(4)}, ${p(5)}, ${p(6)}::jsonb, ${p(7)}::jsonb, ${p(8)}, ${p(9)}::inet, ${p(10)}::uuid, ${p(11)})`;
+        return `(nullif(current_setting('app.tenant_id', true), '')::uuid, ${p(1)}, ${p(2)}, ${p(3)}, ${p(4)}, ${p(5)}, ${p(6)}::jsonb, ${p(7)}::jsonb, ${p(8)}, ${p(9)}::inet, ${p(10)}::uuid, ${p(11)}${withPublicId ? `, coalesce(${p(12)}::uuid, uuidv7())` : ""})`;
       })
       .join(", ");
     await tx.query(
-      `insert into audit.audit_log (tenant_id, actor_type, actor_id, action, entity, entity_id, before, after, reason, ip, device_id, request_id) values ${values}`,
+      `insert into audit.audit_log (tenant_id, actor_type, actor_id, action, entity, entity_id, before, after, reason, ip, device_id, request_id${withPublicId ? ", public_id" : ""}) values ${values}`,
       chunk.flat(),
     );
   }

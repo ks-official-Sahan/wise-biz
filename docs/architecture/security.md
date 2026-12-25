@@ -113,6 +113,13 @@ Overrides: when an operator lacks permission (edit qty after add, price override
 - Read in console with filters; export signed CSV.
 - Every operation is logged: views of sensitive data (customer PII export, reports export) included.
 
+## Platform-write snapshots and restore (ADR 0054)
+
+- A restorable platform write commits its snapshot, audit row and outbox event in one transaction. The audit row carries the snapshot id and payload hash.
+- Only `wb_platform` inserts and reads snapshots. No role updates one. `wb_worker` deletes them after 90 days.
+- `POST /v1/platform/billing/restore` (platform admin, `Idempotency-Key`, reason; anyone else gets 404) is a new compensating write by the owning module. It never overwrites newer data: a changed row gives a conflict and nothing is written.
+- Only kinds on the code allowlist restore. Audit rows, platform flags, platform admins and approvals never do.
+
 ## Web security
 
 | Control | Rule |
