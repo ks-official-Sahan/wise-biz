@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { scopeLines, signInHref } from "./oauth.ts";
+import { accessWarning, redirectDestination, scopeLines, signInHref } from "./oauth.ts";
 import { safeNext } from "./safe-next.ts";
 
 describe("signInHref", () => {
@@ -11,6 +11,32 @@ describe("signInHref", () => {
     const next = new URL(href, "https://console.invalid").searchParams.get("next");
     expect(href.startsWith("/sign-in?next=")).toBe(true);
     expect(safeNext(next)).toBe(`/connect/business${search}`);
+  });
+});
+
+describe("accessWarning", () => {
+  it("names the business, says data can be changed as the member, and to trust the client", () => {
+    const { access, trust } = accessWarning("Kandy Grocer");
+    expect(access).toContain("read and change Kandy Grocer's data as you");
+    expect(access).toContain("your permissions");
+    expect(trust).toContain("trust");
+  });
+});
+
+describe("redirectDestination", () => {
+  it.each([
+    ["http://127.0.0.1:8976/callback", "127.0.0.1:8976"],
+    ["https://client.example/cb?x=1", "client.example"],
+    ["com.example.app:/callback", "com.example.app:/callback"],
+    ["file:///tmp/cb", "file:///tmp/cb"],
+    ["not a uri", "not a uri"],
+  ])("shows where %s sends the answer", (uri, shown) => {
+    expect(redirectDestination(uri)).toBe(shown);
+  });
+
+  it("shows nothing without a redirect URI", () => {
+    expect(redirectDestination(null)).toBeNull();
+    expect(redirectDestination("")).toBeNull();
   });
 });
 

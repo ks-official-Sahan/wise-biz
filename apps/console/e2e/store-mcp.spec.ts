@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { expect, test } from "@playwright/test";
+import { uuidv7 } from "@wise-biz/ids";
 
 import type { OAuthClientProvider } from "@modelcontextprotocol/client";
 import type { APIRequestContext, Page } from "@playwright/test";
@@ -27,11 +28,6 @@ const owner = {
 };
 const FIRST = `Kandy Grocer ${run}`;
 const SECOND = `Galle Bakery ${run}`;
-
-const uuidv7 = (): string => {
-  const hex = Date.now().toString(16).padStart(12, "0") + randomBytes(10).toString("hex");
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-7${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
-};
 
 /** Signs up, verifies the email and creates two businesses, all through the public API. */
 async function seedOwner(request: APIRequestContext, origin: string): Promise<{ second: string }> {
@@ -182,10 +178,12 @@ test("an owner connects an AI client to one business, and deny connects nothing"
   await page.getByRole("radio", { name: SECOND }).check();
   await page.getByRole("button", { name: "Continue" }).click();
 
-  // Consent names the business, the client and the scopes. Deny first.
+  // Consent names the business, the client and what it can really do. Deny first.
   await expect(page.getByRole("heading", { name: "Allow this connection?" })).toBeVisible();
   await expect(page.getByText(SECOND, { exact: true })).toBeVisible();
   await expect(page.getByText("Shop Helper", { exact: true })).toBeVisible();
+  await expect(page.getByText(`read and change ${SECOND}'s data as you`)).toBeVisible();
+  await expect(page.getByText("Only allow a client you trust")).toBeVisible();
   await expect(page.getByText("Confirm who you are")).toBeVisible();
   await check(page, "consent");
   const denied = await answer(page, "Deny");

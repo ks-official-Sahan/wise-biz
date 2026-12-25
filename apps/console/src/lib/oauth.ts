@@ -14,6 +14,23 @@ export function scopeLines(scope: string | null): { scope: string; label: string
     .map((name) => ({ scope: name, label: SCOPE_LABELS[name] ?? name }));
 }
 
+/** What consent really grants: the member's whole role, not the OIDC scopes (ADR 0049: scopes are not enforced). */
+export function accessWarning(business: string): { access: string; trust: string } {
+  return {
+    access:
+      `This client will be able to read and change ${business}'s data as you, with all of your permissions. ` +
+      "That can include staff roles, prices, stock and devices.",
+    trust: "Only allow a client you trust. If you did not start this connection, choose Deny.",
+  };
+}
+
+/** Where the answer is sent: the host, or the whole URI (scheme included) when there is no host. */
+export function redirectDestination(uri: string | null): string | null {
+  if (uri === null || uri === "") return null;
+  const host = URL.parse(uri)?.host ?? "";
+  return host === "" ? uri : host;
+}
+
 export function signInHref(path: `/connect/${string}`, search: string): `/sign-in?next=${string}` {
   return `/sign-in?next=${encodeURIComponent(`${path}${search}`)}`;
 }

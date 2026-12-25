@@ -5,7 +5,7 @@ import { Suspense, useState } from "react";
 
 import { Alert, Button, Card, SkeletonRows, Stack } from "@/components/ui.tsx";
 import { api } from "@/lib/api.ts";
-import { scopeLines } from "@/lib/oauth.ts";
+import { accessWarning, redirectDestination, scopeLines } from "@/lib/oauth.ts";
 
 import c from "../connect.module.css";
 import { useConnect } from "../use-connect.ts";
@@ -51,8 +51,8 @@ function Consent() {
     );
 
   const clientName = client.data.client_name ?? "An unnamed client";
-  const redirect = params.get("redirect_uri");
-  const destination = redirect === null ? null : (URL.parse(redirect)?.host ?? null);
+  const destination = redirectDestination(params.get("redirect_uri"));
+  const warning = accessWarning(business.name);
 
   async function answer(accept: boolean): Promise<void> {
     if (busy !== null) return;
@@ -86,14 +86,17 @@ function Consent() {
           <dd>{clientName}</dd>
           <dt>Business</dt>
           <dd>{business.name}</dd>
-          {destination === null || destination === "" ? null : (
+          {destination === null ? null : (
             <>
               <dt>Your answer is sent to</dt>
               <dd>{destination}</dd>
             </>
           )}
         </dl>
-        <h2>It will be able to</h2>
+        <h2>What it can do</h2>
+        <p>{warning.access}</p>
+        <Alert tone="info">{warning.trust}</Alert>
+        <h2>It also asks to</h2>
         <ul>
           {scopeLines(params.get("scope")).map((line) => (
             <li key={line.scope}>{line.label}</li>
