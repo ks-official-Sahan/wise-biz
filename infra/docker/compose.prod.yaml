@@ -76,6 +76,38 @@ services:
     depends_on: { redis: { condition: service_healthy } }
     deploy: { resources: { limits: { cpus: "1", memory: 512m } } }
 
+  # Store MCP (ADR 0049). Off unless `--profile mcp`. Set STORE_MCP_URL in .env.prod, which also turns on the
+  # API's OAuth routes. Its variables are passed one by one: it holds no auth secret.
+  mcp-store:
+    <<: *service
+    profiles: [mcp]
+    build:
+      context: ../..
+      dockerfile: infra/docker/service.Dockerfile
+      args: { APP: mcp-store, PORT: "3003" }
+    image: wise-biz/mcp-store:${WB_VERSION:-local}
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-}
+      DATABASE_IDENTITY_URL: ${DATABASE_IDENTITY_URL:-}
+      AUTH_URL: ${AUTH_URL:-}
+      STORE_MCP_URL: ${STORE_MCP_URL:-}
+      STORE_MCP_PORT: "3003"
+      AUTH_INTERNAL_URL: http://api:3001
+      # The same value the api service gets from .env.prod. Tool calls are refused without it.
+      REDIS_URL: ${REDIS_URL:-}
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3003/.well-known/oauth-protected-resource/mcp').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
+    depends_on:
+      {
+        migrate: { condition: service_completed_successfully },
+        redis: { condition: service_healthy },
+      }
+    deploy: { resources: { limits: { cpus: "0.5", memory: 384m } } }
+
   console:
     <<: *service
     build: { context: ../.., dockerfile: infra/docker/console.Dockerfile }

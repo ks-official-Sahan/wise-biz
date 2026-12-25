@@ -9,6 +9,7 @@ import {
 import { appendAudit, withTenantTx } from "@wise-biz/db";
 import { isUuidv7, uuidv7 } from "@wise-biz/ids";
 import { createToolRegistry, ToolNotFoundError } from "@wise-biz/mcp-core";
+import { AUTH_BASE_PATH } from "@wise-biz/module-identity";
 import { PRICING_PERMISSIONS } from "@wise-biz/module-pricing";
 import { REPORTING_PERMISSIONS } from "@wise-biz/module-reporting";
 import { createCatalog, matrixFromRows } from "@wise-biz/policy";
@@ -41,6 +42,12 @@ export interface StoreMcpDeps {
 }
 
 const METADATA_PATH = "/.well-known/oauth-protected-resource";
+
+/** The issuer is the public URL tokens name. Only the key download may use an address inside the network. */
+export function authEndpoints(publicUrl: string, internalUrl = publicUrl) {
+  const base = (url: string) => `${url.replace(/\/+$/, "")}${AUTH_BASE_PATH}`;
+  return { issuer: base(publicUrl), jwksUrl: `${base(internalUrl)}/jwks` };
+}
 
 /** The Store MCP server: an OAuth resource server in front of stateless Streamable HTTP. */
 export function createStoreMcp(deps: StoreMcpDeps): (req: Request) => Promise<Response> {

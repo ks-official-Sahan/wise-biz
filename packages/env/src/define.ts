@@ -86,10 +86,16 @@ function hasDevDbPassword(key: string, value: string): boolean {
   }
 }
 
-/** Production-only guardrails. Pure: the secret source is a parameter. */
-export function assertProductionEnv(source: EnvSource = process.env): void {
+/**
+ * Production-only guardrails. Pure: the secret source is a parameter. `required` names the secrets the service must
+ * have; pass only what it declares (a resource server holds no auth secret). Every check of a value still applies.
+ */
+export function assertProductionEnv(
+  source: EnvSource = process.env,
+  required: readonly string[] = ["AUTH_SECRET"],
+): void {
   const env = clean(source);
-  const { NODE_ENV, AUTH_SECRET, EMAIL_PROVIDER } = env;
+  const { NODE_ENV, EMAIL_PROVIDER } = env;
   if (NODE_ENV === "development" || NODE_ENV === "test") return;
 
   const problems = new Map<string, string>();
@@ -99,7 +105,9 @@ export function assertProductionEnv(source: EnvSource = process.env): void {
       new Map([["NODE_ENV", NODE_ENV === undefined ? "required" : "invalid value"]]),
     );
   }
-  if (AUTH_SECRET === undefined) problems.set("AUTH_SECRET", "required");
+  for (const key of required) {
+    if (env[key] === undefined) problems.set(key, "required");
+  }
   for (const [key, value] of Object.entries(env)) {
     // PIN_PEPPER keys every operator PIN hash: as sensitive as a secret, though its name does not say so.
     const isPepper = key === "PIN_PEPPER";

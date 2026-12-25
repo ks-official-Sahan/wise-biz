@@ -13,7 +13,7 @@ import { startRedis, testDatabase } from "@wise-biz/testing/containers";
 import { createClient as createRedis } from "redis";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { createStoreMcp } from "../src/app.ts";
+import { authEndpoints, createStoreMcp } from "../src/app.ts";
 import { runMcpCommand } from "../src/command.ts";
 import { nodeRedisConfirmations } from "../src/redis.ts";
 import { capRows, MAX_TOOL_ROWS } from "../src/tools.ts";
@@ -337,6 +337,42 @@ describe("a granted token", () => {
     try {
       expect((await post(token({ tenant_id: tenantId }))).status).toBe(200);
       expect((await post(token({}))).status).toBe(401);
+    } finally {
+      vi.stubGlobal("fetch", route);
+    }
+  });
+
+  it("may read the keys over an internal address while the issuer stays public", async () => {
+    const { token } = await grantedUser();
+    const internal = "http://api.internal:3001";
+    const fetched: string[] = [];
+    vi.stubGlobal("fetch", (input: string | URL | Request, init?: RequestInit) => {
+      const req = new Request(input, init);
+      fetched.push(req.url);
+      return route(req.url.replace(internal, AUTH), init);
+    });
+    const post = (server: typeof app) =>
+      server(
+        new Request(MCP, {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${token}`,
+            "content-type": "application/json",
+            accept: "application/json, text/event-stream",
+          },
+          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+        }),
+      );
+    const endpoints = authEndpoints(`${AUTH}/`, internal);
+    expect(endpoints).toEqual({ issuer: ISSUER, jwksUrl: `${internal}/v1/auth/jwks` });
+    try {
+      expect((await post(createStoreMcp({ ...deps, ...endpoints, resource: MCP }))).status).toBe(
+        200,
+      );
+      expect(fetched).toContain(`${internal}/v1/auth/jwks`);
+      // The token's issuer is the public URL: a server that expected the internal one would refuse it.
+      const wrong = { ...endpoints, issuer: `${internal}/v1/auth` };
+      expect((await post(createStoreMcp({ ...deps, ...wrong, resource: MCP }))).status).toBe(401);
     } finally {
       vi.stubGlobal("fetch", route);
     }
