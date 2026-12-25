@@ -123,16 +123,17 @@ async function grant(at: string, resource: string): Promise<{ token: string; cli
 
 /** Replaces the member's role with the manager role holding exactly these grants; none = owner. */
 async function setGrants(permissions: string[] | "owner") {
-  await admin.query("delete from tenancy.membership_roles where tenant_id = $1", [tenantId]);
-  await admin.query("delete from tenancy.role_permissions where tenant_id = $1", [tenantId]);
-  await admin.query("delete from tenancy.roles where tenant_id = $1", [tenantId]);
   const roleId = uuidv7();
-  await admin.query("insert into tenancy.roles (id, tenant_id, name) values ($1, $2, $3)", [
-    roleId,
-    tenantId,
-    permissions === "owner" ? "owner" : "manager",
-  ]);
+  // The tenancy triggers require the tenant context for every grant change.
   await withTenantTx(admin, { tenantId, requestId: "seed" }, async (tx) => {
+    for (const table of ["membership_roles", "role_permissions", "roles"]) {
+      await tx.query(`delete from tenancy.${table} where tenant_id = $1`, [tenantId]);
+    }
+    await tx.query("insert into tenancy.roles (id, tenant_id, name) values ($1, $2, $3)", [
+      roleId,
+      tenantId,
+      permissions === "owner" ? "owner" : "manager",
+    ]);
     for (const p of permissions === "owner" ? [] : permissions) {
       await tx.query(
         "insert into tenancy.role_permissions (tenant_id, role_id, permission) values ($1, $2, $3)",
@@ -190,7 +191,7 @@ beforeAll(async () => {
     .getSetCookie()
     .map((c) => c.split(";")[0])
     .join("; ");
-  expect((await send(base, "/v1/tenancy/switch", { tenantId }, { cookie })).status).toBe(200);
+  expect((await send(base, "/v1/tenancy/switch", { tenantId }, { cookie })).status).toBe(204);
   await setGrants("owner");
   const created = await send(
     base,
@@ -266,6 +267,8 @@ describe("POST /internal/mcp/customer-lookup", () => {
 
   it("is 404 without a token, for a junk token and for another audience's token", async () => {
     await setGrants("owner");
+    // A real JWT, so the refusal is about its audience and not a failed grant.
+    expect(foreignToken).toMatch(/^ey/);
     for (const bearer of [null, "not-a-jwt", foreignToken]) {
       expect((await lookup({ phone: PHONE }, bearer)).status).toBe(404);
     }

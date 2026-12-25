@@ -236,7 +236,7 @@ const isActiveMember: IsActiveMember = async (tx, tenantId, userId) => {
 };
 
 /** Phone numbers default to the tenant's country calling code (tenancy owns the tenant row; same bridge as above). */
-const tenantCountry: CustomersDeps["refs"]["tenantCountry"] = async (tx, tenantId) => {
+export const tenantCountry: CustomersDeps["refs"]["tenantCountry"] = async (tx, tenantId) => {
   const r = await tx.query<{ country: string | null }>(
     "select country from tenancy.tenants where tenant_id = $1",
     [tenantId],

@@ -77,6 +77,7 @@ const files: Record<string, Record<string, string>> = {
     REDIS_PASSWORD: pw.redis,
     STORAGE_ACCESS_KEY_ID: storageKey,
     STORAGE_SECRET_ACCESS_KEY: storageSecret,
+    MCP_AUDIT_HASH_KEY: secret(),
   },
   ".env.stack.db-roles": {
     PGPASSWORD: pw.postgres,

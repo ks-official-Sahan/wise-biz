@@ -10,15 +10,16 @@ import {
   redisEnv,
 } from "@wise-biz/env";
 import { createEntitlementStore } from "@wise-biz/module-billing";
-import { AUTH_BASE_PATH, createOAuthGrants } from "@wise-biz/module-identity";
+import { createOAuthGrants } from "@wise-biz/module-identity";
 import { createTenancyPorts } from "@wise-biz/module-tenancy";
 import { nodeRedisHit } from "@wise-biz/rate-limit";
-import pino from "pino";
 import { createClient } from "redis";
 import { z } from "zod";
 
-import { createStoreMcp } from "./app.ts";
+import { authEndpoints, createStoreMcp } from "./app.ts";
+import { createLogger } from "./logger.ts";
 import { nodeRedisConfirmations } from "./redis.ts";
+import { aiProviders } from "./tools/explain-metric.ts";
 
 // No auth secret here: tokens are verified with the authorization server's public JWKS.
 const ENV = {
@@ -29,13 +30,14 @@ const ENV = {
   ...mcpAuditEnv,
   AUTH_URL: z.url(),
   STORE_MCP_URL: z.url(),
+  // Where this service reaches the API inside the network: JWKS and the internal customer lookup (default AUTH_URL).
   AUTH_INTERNAL_URL: z.url().optional(),
   STORE_MCP_PORT: z.coerce.number().int().min(1).max(65535).default(3003),
 };
 
-assertProductionEnv();
+assertProductionEnv(process.env, []);
 const env = defineEnv(ENV);
-const logger = pino({ level: env.LOG_LEVEL });
+const logger = createLogger(env.LOG_LEVEL);
 const pool = createPool(env.DATABASE_URL, {
   max: env.DATABASE_POOL_MAX,
   applicationName: "wb-mcp",
@@ -51,22 +53,20 @@ redis.on("error", (err: unknown) => {
 });
 void redis.connect().catch(() => undefined);
 const clock = { now: () => Date.now() };
-const issuer = `${env.AUTH_URL.replace(/\/+$/, "")}${AUTH_BASE_PATH}`;
 
 const server = serve(
   {
     fetch: createStoreMcp({
       resource: env.STORE_MCP_URL,
-      issuer,
-      jwksUrl: `${issuer}/jwks`,
+      ...authEndpoints(env.AUTH_URL, env.AUTH_INTERNAL_URL),
       grants: createOAuthGrants(identityPool),
       memberships: createTenancyPorts(pool),
       entitlements: createEntitlementStore({ pool, clock }),
       pool,
       redis: { hit: nodeRedisHit(redis), ...nodeRedisConfirmations(redis) },
       clock,
+      ai: { providers: aiProviders() },
       logger,
-      // Without an internal address (local dev outside compose) there is no default the API answers on.
       apiUrl: env.AUTH_INTERNAL_URL ?? env.AUTH_URL,
       auditHashKey: env.MCP_AUDIT_HASH_KEY,
     }),

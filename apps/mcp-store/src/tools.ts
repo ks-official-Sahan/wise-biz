@@ -2,7 +2,22 @@ import { DomainError } from "@wise-biz/errors";
 import { defineTool } from "@wise-biz/mcp-core";
 import { salesReport, SalesQuerySchema } from "@wise-biz/module-reporting";
 
+import { capRows, MAX_TOOL_ROWS } from "./caps.ts";
 import { adjustPrice } from "./tools/adjust-price.ts";
+import { adjustStock } from "./tools/adjust-stock.ts";
+import { changeStaffRole } from "./tools/change-staff-role.ts";
+import { createPromotion } from "./tools/create-promotion.ts";
+import { draftPo } from "./tools/draft-po.ts";
+import { expiringBatches } from "./tools/expiring-batches.ts";
+import { findSale } from "./tools/find-sale.ts";
+import { lowStock } from "./tools/low-stock.ts";
+import { pausePromotion } from "./tools/pause-promotion.ts";
+import { publishTheme } from "./tools/publish-theme.ts";
+import { staffPerformance } from "./tools/staff-performance.ts";
+import { stockGapReport } from "./tools/stock-gap-report.ts";
+import { stockLevel } from "./tools/stock-level.ts";
+import { suspendDevice } from "./tools/suspend-device.ts";
+import { topProducts } from "./tools/top-products.ts";
 
 import type { TxHandle } from "@wise-biz/db";
 import type { ToolContext } from "@wise-biz/mcp-core";
@@ -10,14 +25,7 @@ import type { ToolContext } from "@wise-biz/mcp-core";
 /** Per token holder (tenant + user + client), one fixed window. */
 export const TOOL_RATE_LIMIT = { limit: 60, windowMs: 60_000 };
 
-/** Result rows per call; a report grouped by terminal over a year can be far larger than a model should read. */
-export const MAX_TOOL_ROWS = 500;
-
-export const capRows = <T extends { rows: readonly unknown[] }>(report: T) => ({
-  ...report,
-  rows: report.rows.slice(0, MAX_TOOL_ROWS),
-  truncated: report.rows.length > MAX_TOOL_ROWS,
-});
+export { capRows, MAX_TOOL_ROWS };
 
 export const storeTools = [
   defineTool({
@@ -38,4 +46,18 @@ export const storeTools = [
       ),
   }),
   adjustPrice,
+  topProducts,
+  staffPerformance,
+  findSale,
+  stockLevel,
+  lowStock,
+  expiringBatches,
+  stockGapReport,
+  createPromotion,
+  pausePromotion,
+  adjustStock,
+  draftPo,
+  changeStaffRole,
+  suspendDevice,
+  publishTheme,
 ];

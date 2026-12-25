@@ -386,6 +386,21 @@ export async function adjustCommand(
   };
 }
 
+/** On-hand per balance row for these variants at one location, in one query. Index: stock_balances_pkey. */
+export async function onHand(
+  tx: TxHandle,
+  tenantId: string,
+  locationId: string,
+  variantIds: readonly string[],
+): Promise<{ variantId: string; batchId: string; qty: string }[]> {
+  const r = await tx.query<{ variant_id: string; batch_id: string; qty: string }>(
+    `select variant_id, batch_id, qty::text as qty from inventory.stock_balances
+     where tenant_id = $1 and location_id = $2 and variant_id = any($3::uuid[])`,
+    [tenantId, locationId, [...new Set(variantIds)]],
+  );
+  return r.rows.map((x) => ({ variantId: x.variant_id, batchId: x.batch_id, qty: x.qty }));
+}
+
 // --- Batches ---
 
 interface BatchRow {

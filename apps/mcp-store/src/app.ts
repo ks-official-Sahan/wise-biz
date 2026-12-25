@@ -10,13 +10,22 @@ import { appendAudit, withTenantTx } from "@wise-biz/db";
 import { isUuidv7, uuidv7 } from "@wise-biz/ids";
 import { createToolRegistry, ToolNotFoundError } from "@wise-biz/mcp-core";
 import { CUSTOMERS_PERMISSIONS } from "@wise-biz/module-customers";
+import { DEVICE_PERMISSIONS } from "@wise-biz/module-devices";
+import { AUTH_BASE_PATH } from "@wise-biz/module-identity";
+import { INVENTORY_PERMISSIONS } from "@wise-biz/module-inventory";
 import { PRICING_PERMISSIONS } from "@wise-biz/module-pricing";
+import { PROCUREMENT_PERMISSIONS } from "@wise-biz/module-procurement";
 import { REPORTING_PERMISSIONS } from "@wise-biz/module-reporting";
+import { SALES_PERMISSIONS } from "@wise-biz/module-sales";
+import { TENANCY_PERMISSIONS } from "@wise-biz/module-tenancy";
+import { THEMING_PERMISSIONS } from "@wise-biz/module-theming";
 import { createCatalog, matrixFromRows } from "@wise-biz/policy";
 
-import { customerLookup } from "./customer-lookup.ts";
+import { customerLookup } from "./tools/customer-lookup.ts";
+import { explainMetricTools } from "./tools/explain-metric.ts";
 import { storeTools, TOOL_RATE_LIMIT } from "./tools.ts";
 
+import type { AiOptions } from "./tools/explain-metric.ts";
 import type { ConfirmationStore, McpPrincipal } from "@wise-biz/mcp-core";
 import type { OAuthGrants } from "@wise-biz/module-identity";
 import type { EntitlementPort } from "@wise-biz/module-kit";
@@ -41,12 +50,20 @@ export interface StoreMcpDeps {
   apiUrl: string;
   /** MCP_AUDIT_HASH_KEY. */
   auditHashKey: string;
+  /** AI providers. None = the AI tools do not exist. */
+  ai?: AiOptions;
   /** Per tenant, user and client. */
   toolLimit?: { limit: number; windowMs: number };
   logger: { error(o: Record<string, unknown>, msg: string): void };
 }
 
 const METADATA_PATH = "/.well-known/oauth-protected-resource";
+
+/** The issuer is the public URL tokens name. Only the key download may use an address inside the network. */
+export function authEndpoints(publicUrl: string, internalUrl = publicUrl) {
+  const base = (url: string) => `${url.replace(/\/+$/, "")}${AUTH_BASE_PATH}`;
+  return { issuer: base(publicUrl), jwksUrl: `${base(internalUrl)}/jwks` };
+}
 
 /** The Store MCP server: an OAuth resource server in front of stateless Streamable HTTP. */
 export function createStoreMcp(deps: StoreMcpDeps): (req: Request) => Promise<Response> {
@@ -57,13 +74,18 @@ export function createStoreMcp(deps: StoreMcpDeps): (req: Request) => Promise<Re
     authorization_servers: [deps.issuer],
     bearer_methods_supported: ["header"],
   };
-  const catalog = createCatalog([
-    ...REPORTING_PERMISSIONS,
-    ...PRICING_PERMISSIONS,
-    ...CUSTOMERS_PERMISSIONS,
-  ]);
+  const catalog = createCatalog(
+    [...REPORTING_PERMISSIONS, ...PRICING_PERMISSIONS],
+    CUSTOMERS_PERMISSIONS,
+    SALES_PERMISSIONS,
+    INVENTORY_PERMISSIONS,
+    PROCUREMENT_PERMISSIONS,
+    TENANCY_PERMISSIONS,
+    DEVICE_PERMISSIONS,
+    THEMING_PERMISSIONS,
+  );
   const registry = createToolRegistry({
-    tools: [...storeTools, customerLookup(deps.apiUrl)],
+    tools: [...storeTools, customerLookup(deps.apiUrl), ...explainMetricTools(deps.pool, deps.ai)],
     limit: deps.toolLimit ?? TOOL_RATE_LIMIT,
     argsHashKey: deps.auditHashKey,
     ports: {

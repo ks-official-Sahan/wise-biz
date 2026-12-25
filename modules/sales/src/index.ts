@@ -59,23 +59,28 @@ export type {
   TerminalContext,
 } from "./ports.ts";
 
+export { listSales, getSale } from "./application/queries.ts";
+export type { BranchScope } from "./application/queries.ts";
+
 /** Sales documents from terminals: sales, returns, voids, shifts, drawers, cash movements, overrides, invoices. */
+export const SALES_PERMISSIONS = definePermissions("sales", [
+  "read",
+  "sell",
+  "shift",
+  "return",
+  "return_no_receipt",
+  "void",
+  "void_late",
+  "price_override",
+  "open_drawer",
+  "cash",
+]);
+
 export function createSalesModule(): WbModule {
   return defineModule({
     name: "sales",
     migrationsDir: join(import.meta.dirname, "..", "migrations"),
-    permissions: definePermissions("sales", [
-      "read",
-      "sell",
-      "shift",
-      "return",
-      "return_no_receipt",
-      "void",
-      "void_late",
-      "price_override",
-      "open_drawer",
-      "cash",
-    ]),
+    permissions: SALES_PERMISSIONS,
     events: [...SALES_EVENTS],
     // Reads only: commands arrive through sync (P1-06), which applies them with the handlers above.
     routes: (app, deps) => {

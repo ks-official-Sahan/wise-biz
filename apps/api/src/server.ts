@@ -23,7 +23,13 @@ import {
   webauthnEnv,
 } from "@wise-biz/env";
 import { createMailer, mailerLogHooks } from "@wise-biz/mailer";
-import { SESSION_COOKIE_NAME, createIdentity } from "@wise-biz/module-identity";
+import { createCustomerContactLookup, envKeyWrapper } from "@wise-biz/module-customers";
+import {
+  SESSION_COOKIE_NAME,
+  createIdentity,
+  AUTH_BASE_PATH,
+  createOAuthGrants,
+} from "@wise-biz/module-identity";
 import { createTenancyPorts } from "@wise-biz/module-tenancy";
 import { captureQuotaBlocked } from "@wise-biz/observability";
 import {
@@ -33,6 +39,7 @@ import {
 } from "@wise-biz/payments-adapters/simulator";
 import { guardFromEnv, storeFromEnv } from "@wise-biz/storage";
 import { createClient } from "redis";
+import { z } from "zod";
 
 import { tenantAnalytics, upstashPipelineAdapter } from "./analytics-redis.ts";
 import { createApp } from "./app.ts";
@@ -41,7 +48,7 @@ import { redisIdempotencyCache } from "./idempotency-cache.ts";
 import { nodeRedisKernel, sessionResolver } from "./kernel/auth/index.ts";
 import { deviceNonces } from "./kernel/device/nonces.ts";
 import { createLogger } from "./logger.ts";
-import { createModules } from "./modules.ts";
+import { createModules, tenantCountry } from "./modules.ts";
 import { createSyncMetrics } from "./sync-metrics.ts";
 
 import type { CacheOnMetric } from "./idempotency-cache.ts";
@@ -69,6 +76,8 @@ export const API_ENV = {
   ...shopperEnv,
   ...paymentsEnv,
   ...entitlementEnv,
+  // Public URL of apps/mcp-store (the same value it runs with). Set: the API is its OAuth server (ADR 0049).
+  STORE_MCP_URL: z.url().optional(),
 };
 
 export interface RunningServer {
@@ -196,6 +205,9 @@ export async function startServer(
       logger,
       rpId: env.AUTH_RP_ID,
       rpOrigins: origins,
+      ...(env.STORE_MCP_URL === undefined
+        ? {}
+        : { mcp: mcpOptions(env.STORE_MCP_URL, env.CONSOLE_URL) }),
     });
     const tenancy = createTenancyPorts(pool);
     const kernelRedis = nodeRedisKernel(redis);
@@ -245,6 +257,23 @@ export async function startServer(
       policyRows: (tenantId, requestId) => tenancy.loadPolicyRows(tenantId, requestId),
       kernelRedis,
       identity,
+      ...(env.STORE_MCP_URL !== undefined && {
+        storeMcp: {
+          resource: env.STORE_MCP_URL,
+          issuer: `${env.AUTH_URL.replace(/\/+$/, "")}${AUTH_BASE_PATH}`,
+          // This process serves the keys itself; AUTH_URL may not be reachable from inside.
+          jwksUrl: `http://127.0.0.1:${String(env.PORT)}${AUTH_BASE_PATH}/jwks`,
+          grants: createOAuthGrants(identityPool),
+          memberships: tenancy,
+          lookup: createCustomerContactLookup(
+            {
+              keyWrapper: envKeyWrapper(Buffer.from(env.CUSTOMER_KEK, "base64url")),
+              refs: { tenantCountry },
+            },
+            pool,
+          ),
+        },
+      }),
       idempotencyCache: redisIdempotencyCache(redis, logger, {
         onMetric: hooks.onMetric,
         macKey: env.AUTH_SECRET,
@@ -286,6 +315,18 @@ export async function startServer(
     await teardown();
     throw err;
   }
+}
+
+/** The console pages of the OAuth flow. Sign-in is reached through the picker, which survives it. */
+function mcpOptions(resource: string, consoleUrl: string) {
+  const base = consoleUrl.replace(/\/+$/, "");
+  const picker = `${base}/connect/business`;
+  return {
+    resource,
+    loginPage: picker,
+    tenantPage: picker,
+    consentPage: `${base}/connect/consent`,
+  };
 }
 
 /**

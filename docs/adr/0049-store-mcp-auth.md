@@ -13,6 +13,8 @@ The Store MCP server (`apps/mcp-store`, `docs/architecture/mcp.md`) lets an owne
 - **Revocation:** a valid signature is not enough. Every request reads the consent (and that the client is not disabled) and the membership, in parallel, one query each. Deleting the consent, disabling the client, or suspending the membership or tenant fails the next call with 401. A failed read answers 503, never a pass. The consent read uses `oauth_consents_grant_idx (user_id, client_id, reference_id)`.
 - **Open dynamic client registration** (owner decision 2026-12-24). Any client may register without a session. It gains nothing until a signed-in user consents. A registration that omits `application_type` and uses a loopback redirect counts as native.
 - **Storage:** the plugin tables are in the global `identity` schema (`0003_oauth_provider.sql`), readable by `wb_identity` only. Like the other identity tables they carry no `tenant_id` column and no RLS: the adapter cannot set the tenant GUC. A grant's tenant is `reference_id`.
+- **Customer contact lookup goes through the API** (owner decision 2026-12-25). `apps/mcp-store` never holds `CUSTOMER_KEK`. Finding a customer by phone or email and masking the result both need that key, so every `customer_lookup`, masked or not, is sent to `POST /internal/mcp/customer-lookup` in `apps/api` with the caller's own access token. The API verifies the token as the MCP server does (JWKS, issuer, audience `STORE_MCP_URL`, `tenant_id`), reads consent, membership, the `mcp.store` entitlement and `customers:read` again, and masks unless the caller holds `customers:view_pii`. Every refusal is 404. The path is outside `/v1`, and both nginx configurations deny `/internal/`.
+- **Audit arguments are keyed** (owner decision 2026-12-25). The audit row stores HMAC-SHA256 of the canonical tool arguments under `MCP_AUDIT_HASH_KEY`, for all tools. A plain hash of a phone number or email can be recovered by guessing.
 
 ## Packages
 | Package | Version | Licence | Unpacked size |
@@ -28,4 +30,7 @@ All are server side; none reaches the POS bundle. `oauth-provider` is pinned in 
 - Each MCP request costs two indexed reads.
 - `apps/mcp-store` connects as `wb_identity` for the consent read, so it can read the other identity tables too. A narrower role with `SELECT` on `oauth_consents` and `oauth_clients` would close this.
 - A client whose grant is deleted may keep a refresh token that can still mint access tokens. The resource server refuses them. The revoke action must delete refresh tokens with the consent.
+- `customer_lookup` depends on the API being up; a failed or refused call is a tool error, never an empty or partial answer. `apps/mcp-store` reaches it at `AUTH_INTERNAL_URL`.
+- The internal route forwards the MCP access token, so it accepts a token made for the MCP server. A holder of that token who can reach the API inside the network can call the route directly, which skips the MCP rate limit and audit row.
+- Changing `MCP_AUDIT_HASH_KEY` means older rows can no longer be matched to arguments.
 - Before this is exposed: mount the OAuth routes in `apps/api` (including `/.well-known/oauth-authorization-server/v1/auth`), build the login, business picker and consent pages, and rate-limit `/v1/auth/oauth2/register`.
