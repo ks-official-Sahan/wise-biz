@@ -1754,9 +1754,6 @@ describe("write permission matrix", () => {
 const call = (client: Client, name: string, args: Record<string, unknown> = {}) =>
   client.callTool({ name, arguments: args });
 
-const dataOf = (r: unknown) =>
-  (r as { structuredContent: { data: Record<string, unknown> } }).structuredContent.data;
-
 /** Preview, then the same call with the token it returned. */
 async function confirm(client: Client, name: string, args: Record<string, unknown> = {}) {
   const { confirmationToken } = dataOf(await call(client, name, args));
