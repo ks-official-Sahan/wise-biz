@@ -12,7 +12,7 @@ The backup role needs `BYPASSRLS` (all tables use `FORCE ROW LEVEL SECURITY`; `p
 Schedule (cron or a platform job): `0 2 * * * infra/backup/backup.sh`. Alert if no new `<stamp>/` prefix appears in 26 hours.
 
 ## Restore into a fresh database
-1. Provision an empty Postgres 18 with `pgvector`. Create the roles (`wb_migrator`, `wb_app`, `wb_worker`, `wb_chainer`, `wb_identity`) with real passwords and the same attributes as `infra/docker/postgres/init/001-roles-db.sql` (`NOBYPASSRLS`, connection limits, timeouts). Never run the dev init file against production: it uses placeholder passwords.
+1. Provision an empty Postgres 18 with `pgvector`. Create the roles (`wb_migrator`, `wb_app`, `wb_worker`, `wb_chainer`, `wb_identity`, `wb_mcp`) with real passwords and the same attributes as `infra/docker/postgres/init/001-roles-db.sql` (`NOBYPASSRLS`, connection limits, timeouts). Never run the dev init file against production: it uses placeholder passwords.
 2. `BACKUP_BUCKET=... BACKUP_AGE_IDENTITY=/secure/age.key infra/backup/restore.sh <stamp> <admin-database-url>`
 3. The script refuses a non-empty target, recreates extensions, restores every schema, then prints table and forced-RLS counts. Compare the RLS count with production (`select count(*) from pg_class where relforcerowsecurity`).
 4. Run `pnpm db:migrate` against the restored database: it must report nothing to apply for the same release.

@@ -1,4 +1,4 @@
-# One image recipe for the Node services (api, workers, realtime).
+# One image recipe for the Node services (api, workers, realtime, mcp-store).
 #   docker build -f infra/docker/service.Dockerfile --build-arg APP=api -t wise-biz/api .
 # Node 24 runs the TypeScript sources directly, so there is no compile step. Workspace packages stay symlinked (not
 # copied by `pnpm deploy`): Node refuses to strip types from files under node_modules.

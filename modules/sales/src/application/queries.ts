@@ -296,12 +296,14 @@ export async function listSales(
   tx: TxHandle,
   tenantId: string,
   scope: BranchScope,
-  q: z.output<typeof SalesQuerySchema>,
+  q: z.output<typeof SalesQuerySchema> & { invoiceNo?: string | undefined },
   include: ReadonlySet<string>,
 ) {
   const limit = q.limit ?? 50;
   const w = where(tenantId, scope);
   if (q.branchId !== undefined) w.add("branch_id = ?", q.branchId);
+  // Invoice numbers are unique per branch: callers filter by branch too, so sales_branch_invoice_key serves it.
+  if (q.invoiceNo !== undefined) w.add("invoice_no = ?", q.invoiceNo);
   if (q.shiftId !== undefined) w.add("shift_id = ?", q.shiftId);
   if (q.customerId !== undefined) w.add("customer_id = ?", q.customerId);
   if (q.status !== undefined) w.add("status = ?", q.status);

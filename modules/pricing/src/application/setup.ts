@@ -412,6 +412,21 @@ export async function updatePriceListCommand(
   };
 }
 
+/** Current price by variant id; a variant with no price on the list is left out. Index: prices_pkey. */
+export async function pricesByVariant(
+  tx: TxHandle,
+  tenantId: string,
+  listId: string,
+  variantIds: readonly string[],
+): Promise<ReadonlyMap<string, number>> {
+  const r = await tx.query<{ variant_id: string; price_minor: string }>(
+    `select variant_id, price_minor from pricing.prices
+     where tenant_id = $1 and price_list_id = $2 and variant_id = any($3::uuid[])`,
+    [tenantId, listId, variantIds],
+  );
+  return new Map(r.rows.map((x) => [x.variant_id, Number(x.price_minor)]));
+}
+
 /**
  * Upserts or removes up to 1000 prices in two statements, then bumps the list version once (the snapshot id). Only
  * real changes reach the event and the audit row.
@@ -427,12 +442,7 @@ export async function setPricesCommand(
   if (list.version !== input.version) return stale();
   const tenantId = ctx.tenant.tenantId;
   const ids = input.prices.map((p) => p.variantId);
-  const old = await tx.query<{ variant_id: string; price_minor: string }>(
-    `select variant_id, price_minor from pricing.prices
-     where tenant_id = $1 and price_list_id = $2 and variant_id = any($3::uuid[])`,
-    [tenantId, listId, ids],
-  );
-  const was = new Map(old.rows.map((r) => [r.variant_id, Number(r.price_minor)]));
+  const was = await pricesByVariant(tx, tenantId, listId, ids);
   const changes = input.prices.filter((p) => (was.get(p.variantId) ?? null) !== p.priceMinor);
   const upserts = changes.filter((p) => p.priceMinor !== null);
   const removes = changes.filter((p) => p.priceMinor === null).map((p) => p.variantId);

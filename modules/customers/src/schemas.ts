@@ -42,13 +42,27 @@ export const PatchCustomerSchema = z
   })
   .meta({ id: "CustomersPatchCustomer" });
 
-export const LookupSchema = z
+// Unnamed form for readers that need an inline JSON Schema (a named root renders as a bare $ref).
+export const LookupInput = z
   .object({ phone: phone.optional(), email: email.optional() })
   .refine(
     (v) => (v.phone === undefined) !== (v.email === undefined),
     "exactly one of phone or email",
-  )
-  .meta({ id: "CustomersLookup" });
+  );
+export const LookupSchema = LookupInput.meta({ id: "CustomersLookup" });
+
+/** What the API's internal Store MCP lookup answers; both ends parse it. Already masked when `masked`. */
+export const ContactLookupResult = z.object({
+  customer: z
+    .object({
+      id: z.string(),
+      displayName: z.string(),
+      phone: z.string().nullable(),
+      email: z.string().nullable(),
+      masked: z.boolean(),
+    })
+    .nullable(),
+});
 
 export const CustomerListQuery = z.object({
   q: str().trim().max(100).optional(),

@@ -5,29 +5,36 @@ import { sentryOrigin } from "./lib/sentry.ts";
 
 import type { NextRequest } from "next/server";
 
+/** An empty value counts as unset. Outside development there is no silent fallback to localhost. */
+function upstream(configured: string | undefined, devDefault: string): string | undefined {
+  if (configured !== undefined && configured !== "") return configured;
+  return process.env.NODE_ENV === "production" ? undefined : devDefault;
+}
+
 /**
  * Per-request CSP nonce (Next 16 `proxy`, Node runtime). The nonce reaches Server Components through the `x-nonce`
  * request header; Next applies it to its own scripts. Invite links carry a token in the URL, so those pages send no
  * Referer at all.
  */
 export function proxy(request: NextRequest): NextResponse {
-  // /v1 goes to the API, same-origin so cookies stay first-party. The origin is read per request (not baked in at build),
-  // so one console image serves every environment.
-  if (request.nextUrl.pathname.startsWith("/v1/")) {
-    // An empty value counts as unset. Outside development there is no silent fallback to localhost: say what is missing.
-    const configured = process.env.API_ORIGIN;
-    const origin =
-      configured !== undefined && configured !== ""
-        ? configured
-        : process.env.NODE_ENV === "production"
-          ? undefined
-          : "http://localhost:3001";
+  // The API and the Store MCP server share this origin, so cookies stay first-party and OAuth discovery (ADR 0049)
+  // works. Origins are read per request (not baked in at build), so one console image serves every environment.
+  const { pathname, search } = request.nextUrl;
+  if (
+    pathname.startsWith("/v1/") ||
+    pathname.startsWith("/.well-known/oauth-authorization-server")
+  ) {
+    const origin = upstream(process.env.API_ORIGIN, "http://localhost:3001");
     if (origin === undefined) {
       return new NextResponse("API_ORIGIN is not set for the console.", { status: 502 });
     }
-    return NextResponse.rewrite(
-      new URL(`${request.nextUrl.pathname}${request.nextUrl.search}`, origin),
-    );
+    return NextResponse.rewrite(new URL(`${pathname}${search}`, origin));
+  }
+  if (pathname === "/mcp" || pathname.startsWith("/.well-known/oauth-protected-resource")) {
+    // The Store MCP server is optional: without an origin there is nothing here.
+    const origin = upstream(process.env.MCP_ORIGIN, "http://localhost:3003");
+    if (origin === undefined) return new NextResponse(null, { status: 404 });
+    return NextResponse.rewrite(new URL(`${pathname}${search}`, origin));
   }
   const nonce = generateNonce();
   const dev = process.env.NODE_ENV !== "production";
@@ -50,9 +57,11 @@ export function proxy(request: NextRequest): NextResponse {
 }
 
 export const config = {
-  // The API proxy (/v1) plus pages; static assets and prefetches skip the nonce work.
+  // The API and MCP proxy plus pages; static assets and prefetches skip the nonce work.
   matcher: [
     "/v1/:path*",
+    "/mcp",
+    "/.well-known/:path*",
     {
       source: "/((?!v1/|_next/static|_next/image|favicon.ico|fonts/).*)",
       missing: [

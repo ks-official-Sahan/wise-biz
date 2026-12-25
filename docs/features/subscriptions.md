@@ -9,7 +9,7 @@ tenant ──< grants (feature_key, enabled, limit, source: promo|manual, starts
 tenant ──< usage_counters (feature_key, period, used)
 ```
 
-**Effective entitlements** = plan features ⊕ grants (grants override), minus anything suspended. Computed by `@wise-biz/entitlements`, cached in Redis per tenant version, and shipped to devices as a signed token (`exp` 7 days for offline grace).
+**Effective entitlements** = plan features ⊕ grants (grants override), minus anything suspended (except `mcp.store`, which stays on so a suspended business can still read through the Store MCP server, ADR 0049). Computed by `@wise-biz/entitlements`, cached in Redis per tenant version, and shipped to devices as a signed token (`exp` 7 days for offline grace).
 
 ## Feature keys (examples)
 

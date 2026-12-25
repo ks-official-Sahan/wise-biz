@@ -23,6 +23,8 @@ export {
   TenantMemberInvitedV1,
 } from "./events.ts";
 export { TENANCY_PERMISSIONS } from "./permissions.ts";
+export { updateMemberRolesCommand } from "./application/members.ts";
+export { MemberRolesUpdateSchema } from "./schemas.ts";
 export {
   createInviteEmailConsumer,
   INVITE_EMAIL_CONSUMER,
@@ -62,6 +64,20 @@ export function createTenancyModule(
       });
     },
   });
+}
+
+/** The tenant's opt-in to AI features (`tenancy.settings` key `ai.enabled`). Off unless stored as `true`. */
+export function tenantAiEnabled(
+  pool: pg.Pool,
+  tenantId: string,
+  requestId: string,
+  repo = drizzleTenancyRepository,
+): Promise<boolean> {
+  return withTenantTx(
+    pool,
+    { tenantId, requestId },
+    async (tx) => (await repo.getSetting(tx, tenantId, "ai.enabled")) === true,
+  );
 }
 
 /** What the API kernel needs from tenancy to resolve a request. */
