@@ -19,6 +19,10 @@ export {
   TransferDispatchedV1,
   TransferReceivedV1,
 } from "./events.ts";
+export { createPoCommand } from "./application/orders.ts";
+export { getSupplier } from "./application/suppliers.ts";
+export { totalMinor } from "./domain/po.ts";
+export { CreatePoSchema } from "./schemas.ts";
 export { receiveTransferFromTerminal } from "./application/terminal.ts";
 export type { TerminalReceiveContext, TerminalReceivePorts } from "./application/terminal.ts";
 export type {
@@ -29,12 +33,18 @@ export type {
   StockPort,
 } from "./port.ts";
 
+export const PROCUREMENT_PERMISSIONS = definePermissions("procurement", [
+  "read",
+  "write",
+  "receive",
+]);
+
 /** Suppliers, supplier price lists, purchase orders and receiving (stock is written through the inventory port). */
 export function createProcurementModule(deps: ProcurementDeps): WbModule {
   return defineModule({
     name: "procurement",
     migrationsDir: join(import.meta.dirname, "..", "migrations"),
-    permissions: definePermissions("procurement", ["read", "write", "receive"]),
+    permissions: PROCUREMENT_PERMISSIONS,
     events: [...PROCUREMENT_EVENTS],
     routes: (app, mdeps) => {
       mountRoutes(app, mdeps, deps);

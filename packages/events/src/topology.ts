@@ -30,6 +30,7 @@ const BASE: readonly (readonly [string, number, number?])[] = [
   ["tenancy.tenant", 6],
   ["devices.device", 12],
   ["audit.export", 6],
+  ["identity", 6],
 ];
 
 export const DLQ_PARTITIONS = 6;

@@ -53,6 +53,11 @@ export const authEnv = {
   AUTH_URL: z.url(),
 };
 
+/** Store MCP: keys the HMAC of tool arguments in the audit log, so a phone or email cannot be guessed from it. */
+export const mcpAuditEnv = {
+  MCP_AUDIT_HASH_KEY: z.string().min(32),
+};
+
 export const storageEnv = {
   STORAGE_ENDPOINT: z.url().optional(),
   STORAGE_REGION: z.string().min(1).default("us-east-1"),
@@ -178,6 +183,16 @@ export const consoleEnv = {
   CONSOLE_URL: z.url(),
 };
 
+/** Store MCP (ADR 0049). STORE_MCP_URL set = the API is its OAuth server; apps/mcp-store requires it. */
+export const storeMcpEnv = {
+  STORE_MCP_URL: z.url().optional(),
+  // Where apps/mcp-store fetches the JWKS inside the network (default AUTH_URL); issuer checks use AUTH_URL.
+  AUTH_INTERNAL_URL: z.url().optional(),
+  STORE_MCP_PORT: z.coerce.number().int().min(1).max(65535).default(3003),
+  // Where the console proxies /mcp; unset in production = 404.
+  MCP_ORIGIN: z.url().optional(),
+};
+
 /** WebAuthn relying-party id: a bare hostname, no scheme or port. */
 export const webauthnEnv = {
   AUTH_RP_ID: z
@@ -294,4 +309,9 @@ export const chainerEnv = {
 
 export const identityDbEnv = {
   DATABASE_IDENTITY_URL: pgUrl,
+};
+
+/** apps/mcp-store: the role that can read the OAuth grant and nothing else in the identity schema (ADR 0049). */
+export const mcpIdentityDbEnv = {
+  DATABASE_MCP_IDENTITY_URL: pgUrl,
 };

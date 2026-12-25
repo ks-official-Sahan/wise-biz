@@ -1,3 +1,4 @@
+export { REDACT_PATHS, serializeErr } from "./redact.ts";
 export {
   captureError,
   captureQuotaBlocked,

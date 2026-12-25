@@ -3867,6 +3867,56 @@
         ],
         "type": "object"
       },
+      "McpGrant": {
+        "properties": {
+          "clientName": {
+            "type": ["string", "null"]
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "lastUsedAt": {
+            "type": ["string", "null"]
+          },
+          "mine": {
+            "type": "boolean"
+          },
+          "userName": {
+            "type": "string"
+          }
+        },
+        "required": ["id", "clientName", "userName", "mine", "createdAt", "lastUsedAt"],
+        "type": "object"
+      },
+      "McpGrantList": {
+        "properties": {
+          "grants": {
+            "items": {
+              "$ref": "#/components/schemas/McpGrant"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "type": ["string", "null"]
+          }
+        },
+        "required": ["grants", "nextCursor"],
+        "type": "object"
+      },
+      "McpGrantRevoke": {
+        "additionalProperties": false,
+        "properties": {
+          "grantId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": ["grantId"],
+        "type": "object"
+      },
       "MovementPage": {
         "properties": {
           "items": {
@@ -15049,6 +15099,79 @@
         },
         "summary": "Change a tier (accounts move tier at their next earn or reversal)",
         "tags": ["loyalty"]
+      }
+    },
+    "/v1/mcp-grants": {
+      "get": {
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpGrantList"
+                }
+              }
+            },
+            "description": "Connected clients"
+          }
+        },
+        "summary": "MCP clients connected to this business, newest first: your own, or everyone's with tenancy:manage",
+        "tags": ["identity"]
+      }
+    },
+    "/v1/mcp-grants/revoke": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/McpGrantRevoke"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["id"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Disconnected"
+          }
+        },
+        "summary": "Disconnect a client: deletes its consent and refresh tokens (Idempotency-Key required)",
+        "tags": ["identity"]
       }
     },
     "/v1/notifications": {

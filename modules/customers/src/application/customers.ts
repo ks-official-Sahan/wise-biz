@@ -574,13 +574,13 @@ export async function listCustomers(
 export const lookupSql = (kind: Kind) =>
   `select ${SUMMARY_COLS} from customers.customers where tenant_id = $1 and ${kind}_hash = $2 and erased_at is null and merged_at is null`;
 
-export async function lookupCustomer(
+export async function findByContact(
   tx: TxHandle,
   tenantId: string,
   b: Input<typeof LookupSchema>,
   ports: CustomersDeps,
   crypto: FieldCrypto,
-) {
+): Promise<SummaryRow | undefined> {
   const kind: Kind = b.phone === undefined ? "email" : "phone";
   const raw = b.phone ?? b.email;
   if (raw === undefined) return invalid("body", "exactly one of phone or email");
@@ -589,7 +589,11 @@ export async function lookupCustomer(
     tenantId,
     await crypto.lookupHash(tenantId, n),
   ]);
-  const row = r.rows[0];
+  return r.rows[0];
+}
+
+export async function lookupCustomer(...args: Parameters<typeof findByContact>) {
+  const row = await findByContact(...args);
   return row === undefined ? notFound() : toSummary(row);
 }
 

@@ -95,10 +95,24 @@ describe("resolveEntitlements", () => {
     expect(r.features.get("loyalty")?.enabled).toBe(true);
   });
 
-  it.each(["suspended", "canceled"] as const)("%s: every feature is off", (status) => {
-    const r = resolveEntitlements({ planFeatures: growth, grants: [], status, now: NOW });
+  const withMcp = [
+    ...growth.filter((f) => f.key !== "mcp.store"),
+    { key: "mcp.store", enabled: true },
+  ];
+  const on = (status: "suspended" | "canceled", planFeatures: PlanFeature[]) => {
+    const r = resolveEntitlements({ planFeatures, grants: [], status, now: NOW });
     expect(r.state).toBe("suspended");
-    for (const f of r.features.values()) expect(f.enabled).toBe(false);
+    return [...r.features].filter(([, f]) => f.enabled).map(([key]) => key);
+  };
+
+  it("suspended: everything is off except the Store MCP server, so data stays readable", () => {
+    expect(on("suspended", withMcp)).toEqual(["mcp.store"]);
+    // Suspension grants nothing: a plan without it stays without it.
+    expect(on("suspended", growth)).toEqual([]);
+  });
+
+  it("canceled: every feature is off", () => {
+    expect(on("canceled", withMcp)).toEqual([]);
   });
 
   it("no subscription: everything off", () => {

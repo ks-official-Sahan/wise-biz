@@ -28,6 +28,14 @@ CREATE ROLE wb_identity WITH LOGIN PASSWORD 'wb_identity' NOSUPERUSER NOCREATEDB
 ALTER ROLE wb_identity SET statement_timeout = '15s';
 ALTER ROLE wb_identity SET idle_in_transaction_session_timeout = '30s';
 
+-- wb_mcp: apps/mcp-store's read of the OAuth grant. SELECT on a few columns of identity.oauth_consents and
+-- identity.oauth_clients only (modules/identity/migrations/0005_mcp_role.sql).
+-- Dev URL: postgres://wb_mcp:wb_mcp@localhost:5432/wise_biz  (DATABASE_MCP_IDENTITY_URL)
+-- Existing dev volumes: run `pnpm infra:reset` to create this role.
+CREATE ROLE wb_mcp WITH LOGIN PASSWORD 'wb_mcp' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS CONNECTION LIMIT 20;
+ALTER ROLE wb_mcp SET statement_timeout = '15s';
+ALTER ROLE wb_mcp SET idle_in_transaction_session_timeout = '30s';
+
 -- Runtime guard rails, applied at login for every wb_app session (pools may override per connection).
 -- search_path is deliberately NOT set to '': drizzle/pg queries are schema-qualified, but extension
 -- functions (uuidv7 helpers, pgcrypto, pg_trgm, vector) live in public and must stay resolvable.
@@ -40,3 +48,4 @@ CREATE DATABASE wise_biz OWNER wb_migrator;
 GRANT CONNECT ON DATABASE wise_biz TO wb_worker;
 GRANT CONNECT ON DATABASE wise_biz TO wb_chainer;
 GRANT CONNECT ON DATABASE wise_biz TO wb_identity;
+GRANT CONNECT ON DATABASE wise_biz TO wb_mcp;

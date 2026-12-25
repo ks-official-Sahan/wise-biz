@@ -21,9 +21,9 @@ const quote = { literal: (s: string) => `'${s}'`, identifier: (s: string) => `"$
 describe("roleStatements", () => {
   const sql = roleStatements(passwords, quote);
 
-  it("creates the five roles without superuser or RLS bypass, with the connection limits", () => {
+  it("creates the six roles without superuser or RLS bypass, with the connection limits", () => {
     const creates = sql.filter((s) => s.startsWith("CREATE ROLE"));
-    expect(creates).toHaveLength(5);
+    expect(creates).toHaveLength(6);
     for (const c of creates) {
       expect(c).toContain("NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS");
     }
@@ -31,6 +31,14 @@ describe("roleStatements", () => {
       "CREATE ROLE wb_app WITH LOGIN PASSWORD 'pw-wb_app' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS CONNECTION LIMIT 200",
     );
     expect(creates.find((c) => c.includes("wb_migrator"))).not.toContain("CONNECTION LIMIT");
+  });
+
+  it("can create only the roles that are missing", () => {
+    expect(roleStatements(passwords, quote, ["wb_mcp"])).toEqual([
+      "CREATE ROLE wb_mcp WITH LOGIN PASSWORD 'pw-wb_mcp' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS CONNECTION LIMIT 20",
+      "ALTER ROLE wb_mcp SET statement_timeout = '15s'",
+      "ALTER ROLE wb_mcp SET idle_in_transaction_session_timeout = '30s'",
+    ]);
   });
 
   it("sets the per-role timeouts", () => {
@@ -53,7 +61,7 @@ describe("databaseStatements", () => {
     expect(sql).toContain('ALTER DATABASE "wise_biz" OWNER TO wb_migrator');
     expect(sql).toContain('REVOKE ALL ON DATABASE "wise_biz" FROM PUBLIC');
     expect(sql).toContain(
-      'GRANT CONNECT ON DATABASE "wise_biz" TO wb_migrator, wb_app, wb_worker, wb_chainer, wb_identity',
+      'GRANT CONNECT ON DATABASE "wise_biz" TO wb_migrator, wb_app, wb_worker, wb_chainer, wb_identity, wb_mcp',
     );
     expect(sql).toContain('REVOKE TEMPORARY ON DATABASE "wise_biz" FROM wb_app');
   });

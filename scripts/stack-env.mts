@@ -6,7 +6,7 @@ import { resolve } from "node:path";
  * Writes the env files for the single-host stack (infra/docker/compose.stack.yaml) with fresh random secrets.
  *
  *   .env.stack                  compose interpolation only (passwords, image tag, public origin)
- *   .env.stack.db-roles         the five role passwords, read by the one-shot that creates the roles
+ *   .env.stack.db-roles         the six role passwords, read by the one-shot that creates the roles
  *   .env.stack.migrate          DATABASE_MIGRATOR_URL
  *   .env.stack.api|workers|realtime|console   one file per service, only the variables that service reads
  *
@@ -40,6 +40,7 @@ const pw = {
   worker: secret(),
   chainer: secret(),
   identity: secret(),
+  mcp: secret(),
 };
 const storageKey = secret(10);
 const storageSecret = secret(20);
@@ -77,6 +78,10 @@ const files: Record<string, Record<string, string>> = {
     REDIS_PASSWORD: pw.redis,
     STORAGE_ACCESS_KEY_ID: storageKey,
     STORAGE_SECRET_ACCESS_KEY: storageSecret,
+    MCP_AUDIT_HASH_KEY: secret(),
+    // compose interpolates these into mcp-store's connection strings.
+    WB_APP_PASSWORD: pw.app,
+    WB_MCP_PASSWORD: pw.mcp,
   },
   ".env.stack.db-roles": {
     PGPASSWORD: pw.postgres,
@@ -85,6 +90,7 @@ const files: Record<string, Record<string, string>> = {
     WB_WORKER_PASSWORD: pw.worker,
     WB_CHAINER_PASSWORD: pw.chainer,
     WB_IDENTITY_PASSWORD: pw.identity,
+    WB_MCP_PASSWORD: pw.mcp,
   },
   ".env.stack.migrate": {
     DATABASE_MIGRATOR_URL: `postgres://wb_migrator:${pw.migrator}@${PG}`,

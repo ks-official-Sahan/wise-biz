@@ -11,6 +11,7 @@ import {
   mailEnv,
   httpEnv,
   identityDbEnv,
+  mcpIdentityDbEnv,
   kafkaEnv,
   observabilityEnv,
   redisEnv,
@@ -287,6 +288,19 @@ describe("assertProductionEnv", () => {
     }
   });
 
+  it("asks only for the keys a service declares: one without an auth secret boots, its other checks stay", () => {
+    const bare = { ...ok, AUTH_SECRET: undefined };
+    expect(() => {
+      assertProductionEnv(bare, []);
+    }).not.toThrow();
+    expect(() => {
+      assertProductionEnv(bare);
+    }).toThrow(/AUTH_SECRET: required/);
+    expect(() => {
+      assertProductionEnv({ ...bare, WEBHOOK_SECRET: "short" }, []);
+    }).toThrow(/WEBHOOK_SECRET/);
+  });
+
   it("rejects the capture email provider; an unset one means auto and is allowed", () => {
     expect(() => {
       assertProductionEnv({ ...ok, EMAIL_PROVIDER: "capture" });
@@ -372,6 +386,21 @@ describe("identityDbEnv", () => {
     expect(defineEnv(identityDbEnv, { DATABASE_IDENTITY_URL: url }).DATABASE_IDENTITY_URL).toBe(
       url,
     );
+  });
+});
+
+describe("mcpIdentityDbEnv", () => {
+  it("requires a postgres URL, and refuses the dev password in production", () => {
+    expect(() => defineEnv(mcpIdentityDbEnv, {})).toThrow(/DATABASE_MCP_IDENTITY_URL/);
+    expect(() => {
+      assertProductionEnv(
+        {
+          NODE_ENV: "production",
+          DATABASE_MCP_IDENTITY_URL: "postgres://wb_mcp:wb_mcp@db:5432/x",
+        },
+        [],
+      );
+    }).toThrow(/DATABASE_MCP_IDENTITY_URL/);
   });
 });
 

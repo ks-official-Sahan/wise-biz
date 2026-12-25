@@ -273,6 +273,12 @@ export const PERMISSION_GROUPS: readonly { module: string; items: readonly Permi
         allows: "Find customers and see their profile.",
       },
       {
+        permission: "customers:view_pii",
+        label: "See contact details in AI tools",
+        allows:
+          "Show full phone numbers and emails to connected AI assistants; others see them masked.",
+      },
+      {
         permission: "customers:write",
         label: "Edit customers",
         allows: "Create customers, change their details, groups and consent.",
