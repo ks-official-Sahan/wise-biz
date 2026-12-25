@@ -29,7 +29,12 @@ export {
   pricesByVariant,
   setPricesCommand,
 } from "./application/setup.ts";
-export { SetPricesSchema } from "./schemas.ts";
+export {
+  createPromotionCommand,
+  getPromotion,
+  transitionPromotionCommand,
+} from "./application/promotions.ts";
+export { CreatePromotionSchema, SetPricesSchema } from "./schemas.ts";
 export { FX_PAIRS_SQL, FX_SYSTEM_ACTOR, runFxRefresh } from "./jobs.ts";
 export { createEcbProvider, ECB_DAILY_URL } from "./ecb.ts";
 export type { FxJobDeps, FxPair, FxRateProvider } from "./jobs.ts";

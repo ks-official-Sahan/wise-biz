@@ -36,7 +36,8 @@ export { listBalances, listThresholds, lowStockCounts } from "./application/quer
 export { listNearExpiry } from "./application/expiry.ts";
 export { listGapCases } from "./application/gaps.ts";
 export { NearExpiryQuerySchema, GapListQuerySchema } from "./schemas.ts";
-export { batchSalePrices, openBatches } from "./application/stock.ts";
+export { adjustCommand, batchSalePrices, onHand, openBatches } from "./application/stock.ts";
+export { AdjustSchema } from "./schemas.ts";
 export { scanCountFromTerminal } from "./application/terminal.ts";
 export type { TerminalCountContext, TerminalCountPorts } from "./application/terminal.ts";
 export type { BatchLine } from "./application/stock.ts";

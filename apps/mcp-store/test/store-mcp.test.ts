@@ -209,6 +209,7 @@ beforeAll(async () => {
       "pricing",
       "sales",
       "inventory",
+      "procurement",
     ].map((m) => ({
       module: m,
       dir: join(modules, m, "migrations"),
@@ -556,6 +557,10 @@ describe("sales_summary", () => {
       "low_stock",
       "expiring_batches",
       "stock_gap_report",
+      "create_promotion",
+      "pause_promotion",
+      "adjust_stock",
+      "draft_po",
     ]);
     expect(listed[0]?.inputSchema.required).toEqual(["from", "to"]);
 
@@ -1493,5 +1498,243 @@ describe("runMcpCommand", () => {
     await expect(command(tenantId, undefined)).rejects.toThrow("without confirmation");
     await expect(command(tenantId, "a", { audit: [] })).rejects.toThrow("audit entry");
     await expect(command(tenantId, "a", { noEvents: false })).rejects.toThrow("its events");
+  });
+});
+
+/** A price list plus a branch, a stock location, variant facts for the ledger and a supplier. */
+async function stockShop() {
+  const b = await priceList();
+  const branchId = uuidv7();
+  const locationId = uuidv7();
+  const supplierId = uuidv7();
+  await admin.query(
+    `insert into tenancy.branches (tenant_id, id, name, kind, timezone, currency, tax_region)
+     values ($1, $2, 'Main', 'store', 'UTC', 'USD', 'lk')`,
+    [b.tenantId, branchId],
+  );
+  await admin.query(
+    `insert into tenancy.locations (tenant_id, id, branch_id, name)
+     values ($1, $2, $3, 'Floor')`,
+    [b.tenantId, locationId, branchId],
+  );
+  await admin.query(
+    `insert into inventory.variant_facts (tenant_id, variant_id, tracks_batches, source_time)
+     select $1, v, false, now() from unnest($2::uuid[]) as u(v)`,
+    [b.tenantId, b.ids],
+  );
+  await admin.query(
+    `insert into procurement.suppliers (tenant_id, id, name, currency, created_at, updated_at)
+     values ($1, $2, 'Leaf Co', 'USD', now(), now())`,
+    [b.tenantId, supplierId],
+  );
+  return { ...b, branchId, locationId, supplierId };
+}
+
+type Shop = Awaited<ReturnType<typeof stockShop>>;
+
+const rowsOf = async (sql: string, tenantId: string) =>
+  (await admin.query<Record<string, string>>(sql, [tenantId])).rows;
+
+const outboxTypes = async (tenantId: string) =>
+  (await rowsOf("select type from infra.outbox where tenant_id = $1 order by type", tenantId)).map(
+    (r) => r.type,
+  );
+
+const moduleAudits = async (tenantId: string, prefix: string) =>
+  (await auditRows(tenantId))
+    .filter((r) => r.action.startsWith(prefix))
+    .map((r) => `${r.actor_type}:${r.action}`);
+
+const dataOf = (r: unknown) =>
+  (r as { structuredContent: { data: Record<string, unknown> } }).structuredContent.data;
+
+/** Preview, then confirm with its token. */
+async function twoStep(client: Client, name: string, args: Record<string, unknown>) {
+  const preview = await client.callTool({ name, arguments: args });
+  const { confirmationToken } = dataOf(preview);
+  const confirm = () => client.callTool({ name, arguments: { ...args, confirmationToken } });
+  return { preview: dataOf(preview), confirm };
+}
+
+const promotion = (b: Shop) => ({
+  name: "Tea week",
+  target: { kind: "items", variantIds: [b.ids[0]] },
+  effect: { kind: "percent", bps: 1000 },
+});
+
+const promotions = (tenantId: string) =>
+  rowsOf("select name, status from pricing.promotions where tenant_id = $1", tenantId);
+
+describe("create_promotion and pause_promotion", () => {
+  it("previews, then creates a draft through the pricing command", async () => {
+    const b = await stockShop();
+    const client = await connect(b.token);
+    const { preview, confirm } = await twoStep(client, "create_promotion", promotion(b));
+    expect(preview).toMatchObject({
+      promotion: { name: "Tea week", status: "draft" },
+      targets: [{ variantId: b.ids[0], name: "Tea 100g" }],
+      impact: { variants: 1, categories: 0, unknownVariants: 0 },
+    });
+    expect(await promotions(b.tenantId)).toEqual([]);
+
+    expect((await confirm()).isError).toBeUndefined();
+    expect(textOf(await confirm())).toBe(BAD_TOKEN);
+    expect(await promotions(b.tenantId)).toEqual([{ name: "Tea week", status: "draft" }]);
+    expect(await moduleAudits(b.tenantId, "pricing.")).toEqual(["mcp:pricing.promotion.created"]);
+    await client.close();
+  });
+
+  it("pauses only a published promotion, by archiving it with its event", async () => {
+    const b = await stockShop();
+    const client = await connect(b.token);
+    const id = uuidv7();
+    await (await twoStep(client, "create_promotion", { ...promotion(b), id })).confirm();
+    const draft = await client.callTool({
+      name: "pause_promotion",
+      arguments: { promotionId: id },
+    });
+    expect(textOf(draft)).toBe("Only a published promotion can be paused.");
+
+    await admin.query(
+      "update pricing.promotions set status = 'published', published_at = now() where tenant_id = $1",
+      [b.tenantId],
+    );
+    const { preview, confirm } = await twoStep(client, "pause_promotion", { promotionId: id });
+    expect(preview).toMatchObject({
+      promotion: { id, name: "Tea week" },
+      change: { from: "published", to: "archived" },
+    });
+    expect(await promotions(b.tenantId)).toEqual([{ name: "Tea week", status: "published" }]);
+    expect((await confirm()).isError).toBeUndefined();
+    expect(await promotions(b.tenantId)).toEqual([{ name: "Tea week", status: "archived" }]);
+    expect(await outboxTypes(b.tenantId)).toEqual(["pricing.promotion.archived"]);
+    expect(await moduleAudits(b.tenantId, "pricing.")).toContain("mcp:pricing.promotion.archived");
+    await client.close();
+  });
+});
+
+const stockChange = (b: Shop, qty = "5") => ({
+  locationId: b.locationId,
+  reason: "found",
+  lines: [{ variantId: b.ids[0], qty }],
+});
+
+const movements = (tenantId: string) =>
+  rowsOf(
+    "select qty::text as qty, reason from inventory.stock_movements where tenant_id = $1",
+    tenantId,
+  );
+
+describe("adjust_stock", () => {
+  it("is refused without a reason", async () => {
+    const b = await stockShop();
+    const client = await connect(b.token);
+    const res = await client.callTool({
+      name: "adjust_stock",
+      arguments: { locationId: b.locationId, lines: stockChange(b).lines },
+    });
+    expect(res.isError).toBe(true);
+    expect(textOf(res)).toMatch(/^Invalid arguments: reason: /);
+    expect(await movements(b.tenantId)).toEqual([]);
+    await client.close();
+  });
+
+  it("previews on-hand, then inserts one ledger movement with audit and outbox", async () => {
+    const b = await stockShop();
+    const client = await connect(b.token);
+    await (await twoStep(client, "adjust_stock", stockChange(b, "2"))).confirm();
+    const { preview, confirm } = await twoStep(client, "adjust_stock", stockChange(b));
+    expect(preview).toMatchObject({
+      rows: [{ variantId: b.ids[0], name: "Tea 100g", onHand: "2", delta: "5", after: "7" }],
+      impact: { lines: 1, unknownVariants: 0, negativeAfter: 0 },
+    });
+    expect(await movements(b.tenantId)).toHaveLength(1);
+
+    expect((await confirm()).isError).toBeUndefined();
+    expect(textOf(await confirm())).toBe(BAD_TOKEN);
+    expect((await movements(b.tenantId)).map((m) => Number(m.qty))).toEqual([2, 5]);
+    expect(await moduleAudits(b.tenantId, "inventory.")).toEqual([
+      "mcp:inventory.stock.adjusted",
+      "mcp:inventory.stock.adjusted",
+    ]);
+    expect(await outboxTypes(b.tenantId)).toContain("inventory.movement.recorded");
+    await client.close();
+  });
+});
+
+const order = (b: Shop) => ({
+  supplierId: b.supplierId,
+  branchId: b.branchId,
+  locationId: b.locationId,
+  lines: [{ variantId: b.ids[0], orderedQty: "3", unitCostMinor: 200 }],
+});
+
+describe("draft_po", () => {
+  it("previews the total, then leaves the order in draft", async () => {
+    const b = await stockShop();
+    const client = await connect(b.token);
+    const { preview, confirm } = await twoStep(client, "draft_po", order(b));
+    expect(preview).toMatchObject({
+      supplier: { id: b.supplierId, name: "Leaf Co", currency: "USD" },
+      rows: [{ name: "Tea 100g", orderedQty: "3", unitCostMinor: 200 }],
+      totalMinor: 600,
+      status: "draft",
+    });
+    const orders = () =>
+      rowsOf(
+        "select status, sent_at from procurement.purchase_orders where tenant_id = $1",
+        b.tenantId,
+      );
+    expect(await orders()).toEqual([]);
+
+    expect((await confirm()).isError).toBeUndefined();
+    expect(await orders()).toEqual([{ status: "draft", sent_at: null }]);
+    expect(await moduleAudits(b.tenantId, "procurement.")).toEqual(["mcp:procurement.po.created"]);
+    expect(await outboxTypes(b.tenantId)).toEqual([]);
+    await client.close();
+  });
+});
+
+describe("write permission matrix", () => {
+  const WRITES = ["create_promotion", "pause_promotion", "adjust_stock", "draft_po"];
+
+  it.each([
+    [["pricing:write"], ["create_promotion", "pause_promotion"]],
+    [["inventory:adjust"], ["adjust_stock"]],
+    [["procurement:write"], ["draft_po"]],
+    [["pricing:read", "inventory:read", "procurement:read"], []],
+  ])("%j may use %j and nothing else", async (permissions, allowed) => {
+    const g = await grantedUser();
+    await giveRole(g.tenantId, g.user.userId, "manager", permissions);
+    await enableMcp(g.tenantId);
+    const client = await connect(g.token);
+    const listed = (await client.listTools()).tools.map((t) => t.name);
+    expect(listed.filter((n) => WRITES.includes(n))).toEqual(allowed);
+    for (const name of WRITES.filter((n) => !allowed.includes(n))) {
+      await expect(client.callTool({ name, arguments: {} })).rejects.toThrow(
+        `Tool ${name} not found`,
+      );
+    }
+    await client.close();
+  });
+
+  it("refuses a branch-limited member every tenant-data write, as the console does", async () => {
+    const b = await stockShop();
+    await admin.query(
+      "update tenancy.memberships set branch_ids = $3 where tenant_id = $1 and user_id = $2",
+      [b.tenantId, b.user.userId, [b.branchId]],
+    );
+    const client = await connect(b.token);
+    const args: Record<string, Record<string, unknown>> = {
+      create_promotion: promotion(b),
+      pause_promotion: { promotionId: uuidv7() },
+      adjust_stock: stockChange(b),
+      draft_po: order(b),
+    };
+    for (const name of WRITES) {
+      const res = await client.callTool({ name, arguments: args[name] ?? {} });
+      expect(textOf(res)).toBe("Not found");
+    }
+    await client.close();
   });
 });

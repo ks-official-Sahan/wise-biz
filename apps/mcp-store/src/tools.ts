@@ -4,9 +4,13 @@ import { salesReport, SalesQuerySchema } from "@wise-biz/module-reporting";
 
 import { capRows, MAX_TOOL_ROWS } from "./caps.ts";
 import { adjustPrice } from "./tools/adjust-price.ts";
+import { adjustStock } from "./tools/adjust-stock.ts";
+import { createPromotion } from "./tools/create-promotion.ts";
+import { draftPo } from "./tools/draft-po.ts";
 import { expiringBatches } from "./tools/expiring-batches.ts";
 import { findSale } from "./tools/find-sale.ts";
 import { lowStock } from "./tools/low-stock.ts";
+import { pausePromotion } from "./tools/pause-promotion.ts";
 import { staffPerformance } from "./tools/staff-performance.ts";
 import { stockGapReport } from "./tools/stock-gap-report.ts";
 import { stockLevel } from "./tools/stock-level.ts";
@@ -46,4 +50,8 @@ export const storeTools = [
   lowStock,
   expiringBatches,
   stockGapReport,
+  createPromotion,
+  pausePromotion,
+  adjustStock,
+  draftPo,
 ];
