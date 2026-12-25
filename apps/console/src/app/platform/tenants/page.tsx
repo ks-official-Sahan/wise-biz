@@ -1,17 +1,18 @@
 import { redirect } from "next/navigation";
 
-import { field } from "@/lib/platform-api.ts";
-
-function open(form: FormData) {
-  "use server";
-  redirect(`/platform/tenants/${encodeURIComponent(field(form, "tenantId").trim())}`);
-}
-
-export default function TenantsPage() {
+// A GET form: opening a tenant changes nothing, so it needs no server action.
+export default async function TenantsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ tenantId?: string | string[] }>;
+}) {
+  const { tenantId } = await searchParams;
+  const id = typeof tenantId === "string" ? tenantId.trim() : "";
+  if (id !== "") redirect(`/platform/tenants/${encodeURIComponent(id)}`);
   return (
     <section>
       <h1>Tenants</h1>
-      <form action={open}>
+      <form method="get">
         <label>
           Tenant id
           <input name="tenantId" required />
