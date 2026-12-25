@@ -64,7 +64,7 @@ services:
             -v migrator_pw="$$WB_MIGRATOR_PASSWORD" -v app_pw="$$WB_APP_PASSWORD" \
             -v worker_pw="$$WB_WORKER_PASSWORD" -v chainer_pw="$$WB_CHAINER_PASSWORD" \
             -v identity_pw="$$WB_IDENTITY_PASSWORD" -v mcp_pw="$$WB_MCP_PASSWORD" \
-            -v platform_pw="$$WB_PLATFORM_PASSWORD" <<'SQL'
+            -v platform_pw="$$WB_PLATFORM_PASSWORD" -v store_mcp_pw="$$WB_STORE_MCP_PASSWORD" <<'SQL'
         ALTER ROLE wb_migrator WITH PASSWORD :'migrator_pw';
         ALTER ROLE wb_app WITH PASSWORD :'app_pw';
         ALTER ROLE wb_worker WITH PASSWORD :'worker_pw';
@@ -84,6 +84,13 @@ services:
         ALTER ROLE wb_platform SET statement_timeout = '15s';
         ALTER ROLE wb_platform SET idle_in_transaction_session_timeout = '30s';
         GRANT CONNECT ON DATABASE wise_biz TO wb_platform;
+        -- Same for volumes made before wb_store_mcp existed.
+        SELECT 'CREATE ROLE wb_store_mcp WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS CONNECTION LIMIT 50'
+         WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'wb_store_mcp') \gexec
+        ALTER ROLE wb_store_mcp WITH PASSWORD :'store_mcp_pw';
+        ALTER ROLE wb_store_mcp SET statement_timeout = '15s';
+        ALTER ROLE wb_store_mcp SET idle_in_transaction_session_timeout = '30s';
+        GRANT CONNECT ON DATABASE wise_biz TO wb_store_mcp;
         SQL
         else
           psql -v ON_ERROR_STOP=1 -q -d postgres -c "create database wise_biz owner postgres"
@@ -91,12 +98,13 @@ services:
             -v migrator_pw="$$WB_MIGRATOR_PASSWORD" -v app_pw="$$WB_APP_PASSWORD" \
             -v worker_pw="$$WB_WORKER_PASSWORD" -v chainer_pw="$$WB_CHAINER_PASSWORD" \
             -v identity_pw="$$WB_IDENTITY_PASSWORD" -v mcp_pw="$$WB_MCP_PASSWORD" \
-            -v platform_pw="$$WB_PLATFORM_PASSWORD" -v dbname=wise_biz \
+            -v platform_pw="$$WB_PLATFORM_PASSWORD" -v store_mcp_pw="$$WB_STORE_MCP_PASSWORD" \
+            -v dbname=wise_biz \
             -f /sql/provision-roles.sql
         fi
-        # Proof: all seven roles exist and the database is owned by the migrator.
-        count="$$(psql -v ON_ERROR_STOP=1 -tAc "select count(*) from pg_roles where rolname in ('wb_migrator','wb_app','wb_worker','wb_chainer','wb_identity','wb_mcp','wb_platform')" postgres)"
-        [ "$$count" = "7" ] || { echo "expected 7 roles, found $$count" >&2; exit 1; }
+        # Proof: all eight roles exist and the database is owned by the migrator.
+        count="$$(psql -v ON_ERROR_STOP=1 -tAc "select count(*) from pg_roles where rolname in ('wb_migrator','wb_app','wb_worker','wb_chainer','wb_identity','wb_mcp','wb_platform','wb_store_mcp')" postgres)"
+        [ "$$count" = "8" ] || { echo "expected 8 roles, found $$count" >&2; exit 1; }
         echo "db-roles ok"
     depends_on:
       postgres: { condition: service_healthy }
@@ -262,7 +270,7 @@ services:
       args: { APP: mcp-store, PORT: "3003" }
     image: wise-biz/mcp-store:${WB_VERSION:-local}
     environment:
-      DATABASE_URL: postgres://wb_app:${WB_APP_PASSWORD:-}@postgres:5432/wise_biz
+      DATABASE_STORE_MCP_URL: postgres://wb_store_mcp:${WB_STORE_MCP_PASSWORD:-}@postgres:5432/wise_biz
       DATABASE_MCP_IDENTITY_URL: postgres://wb_mcp:${WB_MCP_PASSWORD:-}@postgres:5432/wise_biz
       AUTH_URL: ${STACK_PUBLIC_ORIGIN:?run pnpm stack:env first}
       STORE_MCP_URL: ${STORE_MCP_URL:-http://localhost:8080/mcp}

@@ -12,6 +12,7 @@ import {
   httpEnv,
   identityDbEnv,
   mcpIdentityDbEnv,
+  storeMcpDbEnv,
   kafkaEnv,
   observabilityEnv,
   redisEnv,
@@ -401,6 +402,21 @@ describe("mcpIdentityDbEnv", () => {
         [],
       );
     }).toThrow(/DATABASE_MCP_IDENTITY_URL/);
+  });
+});
+
+describe("storeMcpDbEnv", () => {
+  it("requires a postgres URL, and refuses the dev password in production", () => {
+    expect(() => defineEnv(storeMcpDbEnv, {})).toThrow(/DATABASE_STORE_MCP_URL/);
+    expect(() => {
+      assertProductionEnv(
+        {
+          NODE_ENV: "production",
+          DATABASE_STORE_MCP_URL: "postgres://wb_store_mcp:wb_store_mcp@db:5432/x",
+        },
+        [],
+      );
+    }).toThrow(/DATABASE_STORE_MCP_URL/);
   });
 });
 

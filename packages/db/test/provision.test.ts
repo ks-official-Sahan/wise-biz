@@ -21,9 +21,9 @@ const quote = { literal: (s: string) => `'${s}'`, identifier: (s: string) => `"$
 describe("roleStatements", () => {
   const sql = roleStatements(passwords, quote);
 
-  it("creates the seven roles without superuser or RLS bypass, with the connection limits", () => {
+  it("creates the eight roles without superuser or RLS bypass, with the connection limits", () => {
     const creates = sql.filter((s) => s.startsWith("CREATE ROLE"));
-    expect(creates).toHaveLength(7);
+    expect(creates).toHaveLength(8);
     for (const c of creates) {
       expect(c).toContain("NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS");
     }
@@ -61,7 +61,7 @@ describe("databaseStatements", () => {
     expect(sql).toContain('ALTER DATABASE "wise_biz" OWNER TO wb_migrator');
     expect(sql).toContain('REVOKE ALL ON DATABASE "wise_biz" FROM PUBLIC');
     expect(sql).toContain(
-      'GRANT CONNECT ON DATABASE "wise_biz" TO wb_migrator, wb_app, wb_worker, wb_chainer, wb_identity, wb_mcp, wb_platform',
+      'GRANT CONNECT ON DATABASE "wise_biz" TO wb_migrator, wb_app, wb_worker, wb_chainer, wb_identity, wb_mcp, wb_platform, wb_store_mcp',
     );
     expect(sql).toContain('REVOKE TEMPORARY ON DATABASE "wise_biz" FROM wb_app');
   });

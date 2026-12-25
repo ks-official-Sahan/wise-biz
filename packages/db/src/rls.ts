@@ -120,14 +120,14 @@ order by 1`;
 
 /**
  * GLOBAL schemas (no tenant column, no RLS, e.g. identity) are protected by privilege separation instead:
- * wb_app, wb_worker, wb_chainer and wb_platform must hold NO privilege on the schema or on any table, view, sequence or
+ * wb_app, wb_worker, wb_chainer, wb_platform and wb_store_mcp must hold NO privilege on the schema or on any table, view, sequence or
  * column in it, and may not EXECUTE any function in it
  * (including privileges inherited from PUBLIC). Returns "schema[.relation] -> role" offenders.
  */
 export async function findGlobalSchemaLeaks(
   client: Pick<pg.ClientBase, "query">,
   schemas: string[],
-  roles: readonly string[] = ["wb_app", "wb_worker", "wb_chainer", "wb_platform"],
+  roles: readonly string[] = ["wb_app", "wb_worker", "wb_chainer", "wb_platform", "wb_store_mcp"],
 ): Promise<string[]> {
   if (schemas.length === 0) return [];
   const res = await client.query<{ name: string }>(GLOBAL_LEAK_SQL, [schemas, [...roles]]);

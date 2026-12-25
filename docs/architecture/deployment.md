@@ -95,6 +95,16 @@ Between 2 and 3 the old API still runs as `wb_app`. Platform-staff routes break:
 
 Rollback: the old API image can run on the migrated database, with the same platform routes broken. There is no down migration. To get them back on the old image, ship a new forward migration that restores the `wb_app` grants and policy roles; prefer fixing and redeploying the new API.
 
+### Release that adds `wb_store_mcp` (ADR 0052)
+
+Order, per database:
+
+1. **Before the migrations**, create the role and save its URL as `DATABASE_STORE_MCP_URL` (pooled host). The migrations grant to the role and fail without it. Neon: run `provision-neon` again (`docs/runbooks/neon.md`). Compose stack: add `WB_STORE_MCP_PASSWORD` to `.env.stack` and `.env.stack.db-roles` by hand. Self-hosted: create the role and add the variable to `.env.prod`.
+2. Run the migrations.
+3. Deploy the new Store MCP server.
+
+The old Store MCP server keeps working after step 2: nothing is taken from `wb_app`.
+
 ## Releases and flags
 
 - Feature flags per tenant/branch/plan (`@wise-biz/entitlements` reads flags + plan). Kill switches for integrations and MCP writes.

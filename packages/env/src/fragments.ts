@@ -316,6 +316,12 @@ export const platformDbEnv = {
   DATABASE_PLATFORM_URL: pgUrl,
 };
 
+/** apps/mcp-store tool reads and writes: its own least-privilege role (ADR 0052). It does not take DATABASE_URL. */
+export const storeMcpDbEnv = {
+  DATABASE_STORE_MCP_URL: pgUrl,
+  DATABASE_POOL_MAX: databaseEnv.DATABASE_POOL_MAX,
+};
+
 /** apps/mcp-store: the role that can read the OAuth grant and nothing else in the identity schema (ADR 0049). */
 export const mcpIdentityDbEnv = {
   DATABASE_MCP_IDENTITY_URL: pgUrl,

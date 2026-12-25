@@ -9,7 +9,7 @@ const APP = join(import.meta.dirname, "..");
 /** The variables the compose files hand mcp-store (the image sets NODE_ENV). Nothing here is dialled at boot. */
 const ENV = {
   NODE_ENV: "production",
-  DATABASE_URL: "postgres://wb_app:boot-test-password@127.0.0.1:1/wise_biz",
+  DATABASE_STORE_MCP_URL: "postgres://wb_store_mcp:boot-test-password@127.0.0.1:1/wise_biz",
   DATABASE_MCP_IDENTITY_URL: "postgres://wb_mcp:boot-test-password@127.0.0.1:1/wise_biz",
   AUTH_URL: "https://shop.example.test",
   AUTH_INTERNAL_URL: "http://127.0.0.1:1",
@@ -69,6 +69,7 @@ describe("main.ts", () => {
     ["MCP_AUDIT_HASH_KEY", ""],
     ["MCP_AUDIT_HASH_KEY", "dev-only-change-me-mcp-audit-hash-key-012345"],
     ["STORE_MCP_URL", ""],
+    ["DATABASE_STORE_MCP_URL", ""],
   ])("refuses to boot when %s is %j, naming the variable and not its value", async (key, value) => {
     const app = boot({ ...ENV, [key]: value });
     expect(await app.exited).not.toBe(0);

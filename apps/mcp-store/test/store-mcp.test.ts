@@ -54,6 +54,8 @@ let identityPool: pg.Pool;
 /** As apps/mcp-store connects (role wb_mcp). */
 let grantPool: pg.Pool;
 let appPool: pg.Pool;
+/** As apps/mcp-store connects for the tools (role wb_store_mcp). `appPool` only seeds and asserts. */
+let storePool: pg.Pool;
 let admin: pg.Pool;
 let identity: IdentityPort;
 let app: (req: Request) => Promise<Response>;
@@ -243,6 +245,7 @@ beforeAll(async () => {
   identityPool = createPool(db.url("identity"), { max: 4 });
   grantPool = createPool(db.url("mcp"), { max: 4 });
   appPool = createPool(db.url("app"), { max: 4 });
+  storePool = createPool(db.url("store_mcp"), { max: 4 });
   admin = createPool(db.url("admin"), { max: 2 });
   identity = createIdentity({
     pool: identityPool,
@@ -260,10 +263,10 @@ beforeAll(async () => {
     issuer: ISSUER,
     jwksUrl: `${ISSUER}/jwks`,
     grants: createOAuthGrants(grantPool),
-    memberships: createTenancyPorts(appPool),
+    memberships: createTenancyPorts(storePool),
     // ttlMs 0: a plan change made by a test is visible on the next call.
-    entitlements: createEntitlementStore({ pool: appPool, clock: { now: Date.now }, ttlMs: 0 }),
-    pool: appPool,
+    entitlements: createEntitlementStore({ pool: storePool, clock: { now: Date.now }, ttlMs: 0 }),
+    pool: storePool,
     redis: { hit: nodeRedisHit(redis), ...nodeRedisConfirmations(redis) },
     clock: { now: Date.now },
     logger: { error: (o: unknown) => void logged.push(o) },
@@ -278,7 +281,13 @@ beforeAll(async () => {
 afterAll(async () => {
   vi.unstubAllGlobals();
   redis.destroy();
-  await Promise.all([identityPool.end(), grantPool.end(), appPool.end(), admin.end()]);
+  await Promise.all([
+    identityPool.end(),
+    grantPool.end(),
+    appPool.end(),
+    storePool.end(),
+    admin.end(),
+  ]);
   await Promise.all([db.drop(), redisServer.stop()]);
 });
 

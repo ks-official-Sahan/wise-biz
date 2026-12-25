@@ -2,12 +2,12 @@ import { serve } from "@hono/node-server";
 import { createPool } from "@wise-biz/db";
 import {
   assertProductionEnv,
-  databaseEnv,
   defineEnv,
   mcpAuditEnv,
   mcpIdentityDbEnv,
   observabilityEnv,
   redisEnv,
+  storeMcpDbEnv,
   storeMcpEnv,
 } from "@wise-biz/env";
 import { createEntitlementStore } from "@wise-biz/module-billing";
@@ -24,7 +24,7 @@ import { aiProviders } from "./tools/explain-metric.ts";
 
 // No auth secret here: tokens are verified with the authorization server's public JWKS.
 const ENV = {
-  ...databaseEnv,
+  ...storeMcpDbEnv,
   ...mcpIdentityDbEnv,
   ...redisEnv,
   ...observabilityEnv,
@@ -38,7 +38,7 @@ const ENV = {
 assertProductionEnv(process.env, []);
 const env = defineEnv(ENV);
 const logger = createLogger(env.LOG_LEVEL);
-const pool = createPool(env.DATABASE_URL, {
+const pool = createPool(env.DATABASE_STORE_MCP_URL, {
   max: env.DATABASE_POOL_MAX,
   applicationName: "wb-mcp",
 });

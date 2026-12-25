@@ -42,6 +42,7 @@ const pw = {
   identity: secret(),
   mcp: secret(),
   platform: secret(),
+  storeMcp: secret(),
 };
 const storageKey = secret(10);
 const storageSecret = secret(20);
@@ -81,7 +82,7 @@ const files: Record<string, Record<string, string>> = {
     STORAGE_SECRET_ACCESS_KEY: storageSecret,
     MCP_AUDIT_HASH_KEY: secret(),
     // compose interpolates these into mcp-store's connection strings.
-    WB_APP_PASSWORD: pw.app,
+    WB_STORE_MCP_PASSWORD: pw.storeMcp,
     WB_MCP_PASSWORD: pw.mcp,
   },
   ".env.stack.db-roles": {
@@ -93,6 +94,7 @@ const files: Record<string, Record<string, string>> = {
     WB_IDENTITY_PASSWORD: pw.identity,
     WB_MCP_PASSWORD: pw.mcp,
     WB_PLATFORM_PASSWORD: pw.platform,
+    WB_STORE_MCP_PASSWORD: pw.storeMcp,
   },
   ".env.stack.migrate": {
     DATABASE_MIGRATOR_URL: `postgres://wb_migrator:${pw.migrator}@${PG}`,
