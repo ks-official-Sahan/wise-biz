@@ -17,7 +17,7 @@ import { createInTx, deliverInTx } from "./tx.ts";
 import type { EventBus } from "./bus.ts";
 import type { ConsumerDefinition } from "./consumer.ts";
 import type { KafkaBusOptions } from "./kafka-types.ts";
-import type { EventMessage, EventRef, PublishResult } from "./message.ts";
+import type { BusLogger, EventMessage, EventRef, PublishResult } from "./message.ts";
 
 export { DEFAULT_KAFKA_HANDLER_TIMEOUT_MS, DEFAULT_KAFKA_SEND_TIMEOUT_MS } from "./kafka-types.ts";
 export type { KafkaBusOptions, KafkaFaults, KafkaSasl } from "./kafka-types.ts";
@@ -53,6 +53,7 @@ export function createKafkaBus(opts: KafkaBusOptions): EventBus {
       brokers: [...opts.brokers],
       ...(opts.ssl !== undefined && { ssl: opts.ssl }),
       ...(opts.sasl !== undefined && { sasl: { ...opts.sasl } }),
+      logger: clientLogger(logger),
     },
   });
   const producer = kafka.producer({
@@ -289,4 +290,27 @@ export function createKafkaBus(opts: KafkaBusOptions): EventBus {
       ]);
     },
   };
+}
+
+/**
+ * Routes the client's own logs (librdkafka connect errors and the like) through the bus logger, so they
+ * get the same redaction as ours. The client's default logger writes to the console. Debug is dropped.
+ */
+function clientLogger(logger: BusLogger): KafkaJS.Logger {
+  const ignore = (): void => undefined;
+  const self: KafkaJS.Logger = {
+    info: (message, extra) => {
+      logger.info({ ...extra }, message);
+    },
+    warn: (message, extra) => {
+      logger.warn({ ...extra }, message);
+    },
+    error: (message, extra) => {
+      logger.error({ ...extra }, message);
+    },
+    debug: ignore,
+    namespace: () => self,
+    setLogLevel: ignore,
+  };
+  return self;
 }
