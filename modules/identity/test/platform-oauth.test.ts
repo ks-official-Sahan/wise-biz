@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 
 import { createMcpProtectedRequestHandler } from "@better-auth/mcp";
+import { createPool } from "@wise-biz/db";
 import { uuidv7 } from "@wise-biz/ids";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -26,6 +27,7 @@ import { SoftAuthenticator } from "./support/soft-authenticator.ts";
 import type { IdentityPort, PlatformGrants } from "../src/index.ts";
 import type { IdentityHarness } from "./support/harness.ts";
 import type { AddressInfo } from "node:net";
+import type pg from "pg";
 
 const STORE = "http://localhost:3100/mcp";
 const PLATFORM = "http://localhost:3200/mcp";
@@ -38,6 +40,7 @@ const admins = new Set<string>();
 let h: IdentityHarness;
 let identity: IdentityPort;
 let grants: PlatformGrants;
+let grantPool: pg.Pool;
 
 beforeAll(async () => {
   h = await startIdentity();
@@ -52,10 +55,13 @@ beforeAll(async () => {
     },
     isPlatformAdmin: (userId) => Promise.resolve(admins.has(userId)),
   });
-  grants = createPlatformGrants(h.identityPool);
+  // As the resource server connects: the role that may only call the grant function.
+  grantPool = createPool(h.db.url("platform_mcp"), { max: 2 });
+  grants = createPlatformGrants(grantPool);
 }, 180_000);
 
 afterAll(async () => {
+  await grantPool.end();
   await h.close();
 });
 

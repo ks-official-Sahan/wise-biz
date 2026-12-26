@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { createLogger } from "../src/logger.ts";
 
-describe("store mcp logger", () => {
+describe("platform mcp logger", () => {
   it("censors credentials and contact data, and drops pg row detail from errors", () => {
     let line = "";
     const logger = createLogger("info", { write: (s: string) => (line += s) });

@@ -18,6 +18,5 @@ select k.name as "clientName"
 $$;
 
 REVOKE ALL ON FUNCTION identity_api.find_platform_grant(uuid, text, uuid) FROM PUBLIC;
-GRANT USAGE ON SCHEMA identity_api TO wb_platform_mcp, wb_identity;
--- wb_identity reads all of these tables already.
-GRANT EXECUTE ON FUNCTION identity_api.find_platform_grant(uuid, text, uuid) TO wb_platform_mcp, wb_identity;
+GRANT USAGE ON SCHEMA identity_api TO wb_platform_mcp;
+GRANT EXECUTE ON FUNCTION identity_api.find_platform_grant(uuid, text, uuid) TO wb_platform_mcp;
