@@ -81,6 +81,10 @@ Overrides: when an operator lacks permission (edit qty after add, price override
 
 - Its own OAuth issuer at `/v1/platform-auth`, on only with `PLATFORM_MCP_URL`. One pre-registered public PKCE client; no dynamic registration; no sign-in routes.
 - Platform admins only (anyone else gets 404), and only with a passkey sign-in in that session in the last 60 minutes (database clock). A password session is sent to the passkey page.
+- The store issuer at `/v1/auth` gives the platform client and resource nothing: its authorization routes answer 404, and neither exists in its view of the database.
+- Every authorization shows the consent page; a consent on file or a client `prompt` never skips it.
+- A password reset ends the user's sessions (and with them the passkey verifications) and disconnects platform clients, audited under the platform audit scope.
+- The authorize request is rate limited per address; keys and discovery are not.
 - Access tokens live 10 minutes and name no business. Refresh stops with the passkey age. The resource server checks issuer, audience, the grant (`createPlatformGrants`) and the role on every request.
 
 ## Devices

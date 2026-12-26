@@ -10,15 +10,18 @@ Platform staff connect an AI client to the platform MCP server. Its tokens act a
 ## Decision
 - **Second authorization server.** `createIdentity({ platform })` builds a second Better Auth instance at `/v1/platform-auth` on the same identity tables, secret, keys and session cookie. It is on only when `PLATFORM_MCP_URL` is set. The Store MCP instance is unchanged.
 - **Routes.** An exact list: authorize (GET), consent, continue, token, jwks and the RFC 8414 discovery document. Every other path, including all sign-in routes, is 404.
+- **Store issuer.** When the platform server is on, the Store MCP instance cannot read the platform client or resource rows, so no code or refresh token of that client yields a token there, however the request names it. Its authorize, consent and continue routes answer 404 to either name.
+- **Consent every time.** The client's authorize request is always treated as `prompt=consent`, whatever it sent.
 - **One client.** A public PKCE client `wise-biz-platform-mcp` with loopback redirect addresses, written from configuration and linked to the platform resource. No dynamic registration. Authorize, consent, continue and token accept this client id and this resource only. Disabling the client row stops it.
 - **Platform admins only.** Authorize, consent and continue answer 404 to a signed-in user without the role. The check is the kernel's platform-admin lookup, injected as a port.
 - **Passkey freshness.** A successful passkey sign-in with user verification writes `identity.passkey_verifications` for the session it creates, stamped by the database clock. No other sign-in writes it. Without a row younger than 60 minutes, authorize redirects to the console passkey page.
 - **Tokens.** Access tokens live 10 minutes, carry `sid` and no `tenant_id`. The only scope is `offline_access`. Every issue, at code exchange and at refresh, checks the passkey age, the role, the client, the resource and the platform consent reference. There is no renewal past 60 minutes.
-- **Consent reference.** The fixed value `platform`, which is not a UUID. Business lists and revocation never match it. A password reset deletes these consents and tokens. They belong to no business, so there is no tenant audit row or outbox event.
+- **Consent reference.** The fixed value `platform`, which is not a UUID. Business lists and revocation never match it. A password reset ends the sessions and deletes these consents and tokens. Each consent gets an audit row under the platform audit scope, in the deleting transaction; they belong to no business, so there is no outbox event. That transaction runs as `wb_app`: it sets `app.tenant_id` to `platform` to call `identity_api.revoke_mcp_grant`, then to the audit scope for the insert, so no role gains a privilege.
 - **Resource server contract.** For every request it must verify the signature, issuer (`{AUTH_URL}/v1/platform-auth`) and audience, call `createPlatformGrants(pool).find(sub, azp, sid)`, and check the platform-admin role. It gets read access to the new table with its own role.
 
 ## Consequences
-- A platform operator signs in with a passkey at least every 60 minutes of tool use.
+- A platform operator signs in with a passkey at least every 60 minutes of tool use, and approves the consent page each time a client authorizes.
+- The console passkey and consent pages must not send `oauth_query` to `/v1/auth`; the store issuer answers 404 to a platform request.
 - The console needs two pages, `/connect/platform/passkey` and `/connect/platform/consent`. After the passkey sign-in the page calls `/v1/platform-auth/oauth2/continue` with `{ postLogin: true, oauth_query }`. Until the pages exist the flow cannot be completed in a browser.
 - The redirect addresses are fixed in `apps/api`; changing them is a code change.
 - The session is the normal console session, so signing out ends platform access.
