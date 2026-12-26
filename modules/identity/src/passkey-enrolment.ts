@@ -76,7 +76,8 @@ export function createPasskeyEnrolment(o: {
           if (await exempt(userId, requests.getStore()?.sessionId)) return inner.create(args);
           return createWithPermit(options, userId, args);
         }) as typeof inner.create,
-        // Without this the library's own "transaction" hands out the unguarded adapter.
+        // Our config turns transactions off, so the library's "transaction" is a pass-through that hands out the
+        // unguarded adapter: pass this one instead.
         transaction: (callback) => callback(guarded),
       };
       return guarded;

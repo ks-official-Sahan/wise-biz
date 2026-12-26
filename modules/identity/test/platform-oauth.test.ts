@@ -155,12 +155,11 @@ const exchange = (
     resource,
   });
 
-const refresh = (server: Server, refreshToken: string, clientId = CLIENT, resource = PLATFORM) =>
+const refresh = (server: Server, refreshToken: string, clientId = CLIENT) =>
   token(server, {
     grant_type: "refresh_token",
     refresh_token: refreshToken,
     client_id: clientId,
-    resource,
   });
 
 const refreshRows = async (userId: string) =>
