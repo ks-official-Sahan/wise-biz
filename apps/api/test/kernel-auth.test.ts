@@ -169,6 +169,65 @@ describe("sessionResolver (fail closed)", () => {
   });
 });
 
+describe("sessionResolver on /v1/platform/* (ADR 0055)", () => {
+  const ask = (
+    path: string,
+    { admin = true, recent = true }: { admin?: boolean; recent?: boolean | Error } = {},
+  ) => {
+    const isPlatformAdmin = vi.fn(() => Promise.resolve(admin));
+    const hasRecentPasskey = vi.fn(() =>
+      recent instanceof Error ? Promise.reject(recent) : Promise.resolve(recent),
+    );
+    const result = sessionResolver({
+      sessions: {
+        getSession: () =>
+          Promise.resolve({
+            sessionId: SESSION,
+            userId: USER,
+            email: "ana@example.com",
+            emailVerified: true,
+            activeTenantId: null,
+          }),
+      },
+      memberships: { loadMembership: () => Promise.resolve(null) },
+      platformAdmins: { isPlatformAdmin, hasRecentPasskey },
+      cookieName: COOKIE,
+    })({
+      req: {
+        path,
+        header: (n: string) => (n === "cookie" ? `${COOKIE}=x` : undefined),
+        raw: { headers: new Headers() },
+      },
+      get: () => "req-1",
+    } as never);
+    return { result, isPlatformAdmin, hasRecentPasskey };
+  };
+
+  it("grants the role to an admin with a recent passkey sign-in in this session", async () => {
+    const r = ask("/v1/platform/session");
+    expect(await r.result).toMatchObject({ roles: ["platform_admin"] });
+    expect(r.hasRecentPasskey).toHaveBeenCalledWith(SESSION, USER);
+  });
+
+  it("refuses an admin without one, and when the lookup fails", async () => {
+    await expect(ask("/v1/platform/session", { recent: false }).result).rejects.toMatchObject({
+      code: "PASSKEY_REQUIRED",
+    });
+    await expect(
+      ask("/v1/platform/session", { recent: new Error("db down") }).result,
+    ).rejects.toThrow("db down");
+  });
+
+  it("tells nobody else about the rule, and leaves other routes alone", async () => {
+    const other = ask("/v1/platform/session", { admin: false, recent: false });
+    expect(await other.result).toMatchObject({ kind: "user", roles: [] });
+    expect(other.hasRecentPasskey).not.toHaveBeenCalled();
+    const tenantRoute = ask("/v1/tenancy/me/tenants", { recent: false });
+    expect(await tenantRoute.result).toMatchObject({ kind: "user", roles: [] });
+    expect(tenantRoute.isPlatformAdmin).not.toHaveBeenCalled();
+  });
+});
+
 describe("policy matrix cache (LRU -> Redis -> DB)", () => {
   const rows = [{ role: "cashier", permission: "probe:write" }];
   const mk = (over: Partial<Parameters<typeof createPolicyMatrixCache>[0]> = {}) => {

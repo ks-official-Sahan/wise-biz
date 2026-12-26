@@ -1,3 +1,4 @@
+import { DomainError } from "@wise-biz/errors";
 import { isUuidv7 } from "@wise-biz/ids";
 import { PLATFORM_ADMIN_ROLE, PLATFORM_MODULE } from "@wise-biz/policy";
 
@@ -24,7 +25,8 @@ export interface SessionResolverDeps {
  * Production resolver: identity session -> fresh tenancy membership check on EVERY request.
  * Fail closed: no/invalid session -> anonymous; session without a usable tenant, or whose membership is missing or
  * suspended -> signed in with tenantId null (requireTenant answers 404). Infrastructure errors propagate (500) and
- * never grant anything. Tenant context comes only from the stored session + membership, never a header or body.
+ * never grant anything. A platform admin on /v1/platform/* without a recent passkey sign-in is refused with
+ * PASSKEY_REQUIRED (docs/adr/0055), so no route behind it can forget the check. Tenant context comes only from the stored session + membership, never a header or body.
  */
 export function sessionResolver(deps: SessionResolverDeps): AuthResolver {
   return async (c) => {
@@ -40,10 +42,13 @@ export function sessionResolver(deps: SessionResolverDeps): AuthResolver {
       email: session.email,
       emailVerified: session.emailVerified,
     } as const;
+    const admins = deps.platformAdmins;
     const staff =
-      deps.platformAdmins !== undefined &&
+      admins !== undefined &&
       c.req.path.startsWith(`/v1/${PLATFORM_MODULE}/`) &&
-      (await deps.platformAdmins.isPlatformAdmin(session.userId, c.get("requestId")));
+      (await admins.isPlatformAdmin(session.userId, c.get("requestId")));
+    if (staff && !(await admins.hasRecentPasskey(session.sessionId, session.userId)))
+      throw new DomainError("PASSKEY_REQUIRED", "Sign in with your passkey to continue.");
     const extra = staff ? [PLATFORM_ADMIN_ROLE] : [];
     const noTenant: AuthContext = {
       ...base,

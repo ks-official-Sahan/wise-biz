@@ -3,7 +3,11 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 import { uuidv7 } from "@wise-biz/ids";
 import { createEntitlementStore } from "@wise-biz/module-billing";
 import { deviceAuth } from "@wise-biz/module-devices";
-import { AUTH_BASE_PATH, CLIENT_IP_HEADER } from "@wise-biz/module-identity";
+import {
+  AUTH_BASE_PATH,
+  CLIENT_IP_HEADER,
+  PLATFORM_AUTH_BASE_PATH,
+} from "@wise-biz/module-identity";
 import { permits, setPolicy } from "@wise-biz/module-kit";
 import { createCatalog, matrixFromRows } from "@wise-biz/policy";
 
@@ -60,6 +64,8 @@ export interface ApiEnv {
 /** The slice of the identity port the app mounts at /v1/auth/*. */
 export interface AuthHandler {
   handler(req: Request): Promise<Response>;
+  /** The platform-staff authorization server; absent: nothing is mounted at /v1/platform-auth. */
+  platformHandler?: (req: Request) => Promise<Response>;
 }
 
 export interface CreateAppOptions {
@@ -108,6 +114,7 @@ export function mountableModules(
 }
 
 const OAUTH_DISCOVERY_PATH = `/.well-known/oauth-authorization-server${AUTH_BASE_PATH}`;
+const PLATFORM_DISCOVERY_PATH = `/.well-known/oauth-authorization-server${PLATFORM_AUTH_BASE_PATH}`;
 
 export function createApp(opts: CreateAppOptions): OpenAPIHono<AppEnv> {
   const { pool, redis, env } = opts;
@@ -140,8 +147,12 @@ export function createApp(opts: CreateAppOptions): OpenAPIHono<AppEnv> {
   app.use("*", originGuard(env.CORS_ORIGINS));
   const entitlements = createEntitlementStore({ pool, clock });
   const resolveAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
-    // /v1/auth/* is Better Auth's own surface: it reads the session itself, so skip our resolver (saves 2 queries).
-    const authSurface = c.req.path.startsWith("/v1/auth/") || c.req.path === OAUTH_DISCOVERY_PATH;
+    // Better Auth's own surfaces read the session themselves, so skip our resolver (saves 2 queries).
+    const authSurface =
+      c.req.path.startsWith("/v1/auth/") ||
+      c.req.path.startsWith(`${PLATFORM_AUTH_BASE_PATH}/`) ||
+      c.req.path === OAUTH_DISCOVERY_PATH ||
+      c.req.path === PLATFORM_DISCOVERY_PATH;
     c.set("auth", authSurface ? ANON : await opts.auth(c));
     await next();
   };
@@ -445,13 +456,34 @@ export function createApp(opts: CreateAppOptions): OpenAPIHono<AppEnv> {
   if (opts.identity) {
     const identity = opts.identity;
     // Better Auth reads the client IP ONLY from CLIENT_IP_HEADER: strip anything the client sent, set the trusted one.
-    app.all("/v1/auth/*", (c) => {
+    const withClientIp = (c: Context<AppEnv>): Request => {
       const headers = new Headers(c.req.raw.headers);
       headers.delete(CLIENT_IP_HEADER);
       const ip = trustedIp(c);
       if (ip !== "unknown") headers.set(CLIENT_IP_HEADER, ip);
-      return identity.handler(new Request(c.req.raw, { headers }));
-    });
+      return new Request(c.req.raw, { headers });
+    };
+    app.all("/v1/auth/*", (c) => identity.handler(withClientIp(c)));
+    const platform = identity.platformHandler;
+    if (platform) {
+      app.use(
+        `${PLATFORM_AUTH_BASE_PATH}/*`,
+        rateLimit([{ name: "platform-auth:ip", ...LIMITS.authWritePerIp, subject: ipOf }], {
+          redis: opts.kernelRedis,
+          unsafeOnly: true,
+        }),
+      );
+      // The one GET that starts a sign-in. Keys and discovery stay unlimited: the resource server reads them.
+      app.use(
+        `${PLATFORM_AUTH_BASE_PATH}/oauth2/authorize`,
+        rateLimit([{ name: "platform-authorize:ip", limit: 20, windowMs: 60_000, subject: ipOf }], {
+          redis: opts.kernelRedis,
+          method: "GET",
+        }),
+      );
+      app.all(`${PLATFORM_AUTH_BASE_PATH}/*`, (c) => platform(withClientIp(c)));
+      app.get(PLATFORM_DISCOVERY_PATH, (c) => platform(c.req.raw));
+    }
     // RFC 8414 puts the issuer's path after the well-known segment, outside /v1/auth. 404 while MCP is off.
     app.get(OAUTH_DISCOVERY_PATH, (c) => identity.handler(c.req.raw));
   }

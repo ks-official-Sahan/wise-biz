@@ -8,10 +8,19 @@ import { APIError, createAuthMiddleware } from "better-auth/api";
 import { jwt, twoFactor } from "better-auth/plugins";
 import { drizzle } from "drizzle-orm/node-postgres";
 
+import { createPasskeyEnrolment } from "./passkey-enrolment.ts";
 import { checkPassword, PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH } from "./password-policy.ts";
+import {
+  AUTHORIZATION_PATHS,
+  createPlatformAuth,
+  namesPlatform,
+  withoutPlatform,
+} from "./platform-auth.ts";
 import * as schema from "./schema.ts";
 
+import type { PlatformAuthOptions } from "./platform-auth.ts";
 import type { Mailer, MailMessage } from "@wise-biz/mailer";
+import type { BetterAuthOptions } from "better-auth";
 import type pg from "pg";
 
 export interface IdentitySession {
@@ -32,6 +41,8 @@ export interface IdentityPort {
   displayNames(userIds: readonly string[]): Promise<ReadonlyMap<string, string>>;
   /** Better Auth handler, mounted at /v1/auth/*. */
   handler(req: Request): Promise<Response>;
+  /** The platform-staff authorization server, mounted at /v1/platform-auth/*. Absent unless configured. */
+  platformHandler?: (req: Request) => Promise<Response>;
 }
 
 export interface CreateIdentityOptions {
@@ -50,6 +61,13 @@ export interface CreateIdentityOptions {
   rpOrigins: string[];
   /** Turns this instance into the OAuth 2.1 server for MCP clients (docs/adr/0049). Absent: no OAuth routes. */
   mcp?: McpAuthOptions;
+  /** Adds the platform-staff authorization server (docs/adr/0055). Absent: none. */
+  platform?: PlatformAuthOptions;
+  /**
+   * The kernel's platform-admin lookup, at request time. It gates passkey enrolment (with or without `platform`) and
+   * the platform issuer (docs/adr/0055). An error refuses the request.
+   */
+  isPlatformAdmin: (userId: string) => Promise<boolean>;
   /** Runs after a password reset: the composition root revokes the user's connected MCP clients. */
   onPasswordReset?: (userId: string) => Promise<void>;
   /** Where a failed mail send is logged (the app's pino logger). Gets the mail kind and error class only. */
@@ -167,33 +185,35 @@ function mcpPlugins(o: McpAuthOptions) {
 export function createIdentity(opts: CreateIdentityOptions): IdentityPort {
   const db = drizzle(opts.pool, { schema });
 
-  const auth = betterAuth({
+  const adapterConfig: Parameters<typeof drizzleAdapter>[1] = {
+    provider: "pg",
+    schema: {
+      users: schema.users,
+      sessions: schema.sessions,
+      accounts: schema.accounts,
+      verifications: schema.verifications,
+      // Model names below are the ones passed to the plugins (twoFactorTable, passkey modelName).
+      two_factors: schema.twoFactors,
+      passkeys: schema.passkeys,
+      jwks: schema.jwks,
+      oauthClient: schema.oauthClients,
+      oauthResource: schema.oauthResources,
+      oauthClientResource: schema.oauthClientResources,
+      oauthRefreshToken: schema.oauthRefreshTokens,
+      oauthAccessToken: schema.oauthAccessTokens,
+      oauthConsent: schema.oauthConsents,
+      oauthClientAssertion: schema.oauthClientAssertions,
+    },
+  };
+
+  // Common to both authorization servers: same secret, tables, session cookie and rules.
+  const shared = {
     appName: "wise-biz",
     baseURL: opts.baseURL,
-    basePath: AUTH_BASE_PATH,
     secret: opts.secret,
     // A wildcard would let any site pass Better Auth's own CSRF check; never forward one.
     trustedOrigins: opts.trustedOrigins.filter((o) => o !== "*"),
-    database: drizzleAdapter(db, {
-      provider: "pg",
-      schema: {
-        users: schema.users,
-        sessions: schema.sessions,
-        accounts: schema.accounts,
-        verifications: schema.verifications,
-        // Model names below are the ones passed to the plugins (twoFactorTable, passkey modelName).
-        two_factors: schema.twoFactors,
-        passkeys: schema.passkeys,
-        jwks: schema.jwks,
-        oauthClient: schema.oauthClients,
-        oauthResource: schema.oauthResources,
-        oauthClientResource: schema.oauthClientResources,
-        oauthRefreshToken: schema.oauthRefreshTokens,
-        oauthAccessToken: schema.oauthAccessTokens,
-        oauthConsent: schema.oauthConsents,
-        oauthClientAssertion: schema.oauthClientAssertions,
-      },
-    }),
+    database: drizzleAdapter(db, adapterConfig),
     user: { modelName: "users" },
     session: {
       modelName: "sessions",
@@ -207,6 +227,41 @@ export function createIdentity(opts: CreateIdentityOptions): IdentityPort {
     },
     account: { modelName: "accounts" },
     verification: { modelName: "verifications" },
+    // The kernel rate-limits sign-in/sign-up (Redis, fail closed).
+    rateLimit: { enabled: false },
+    // Pinned: Better Auth's info/debug lines include email addresses (PII never reaches logs).
+    logger: { level: "warn" },
+    advanced: {
+      database: { generateId: () => uuidv7() },
+      ipAddress: { ipAddressHeaders: [CLIENT_IP_HEADER] },
+      // false: Better Auth must not prepend "__Secure-" (it would yield "__Secure-__Host-..."). The Secure attribute
+      // is forced below instead.
+      useSecureCookies: false,
+      // Every other Better Auth cookie (two-factor, trust-device, passkey challenge, dont-remember) gets the same
+      // attributes as the session cookie instead of the library default (no Secure, SameSite=Lax).
+      defaultCookieAttributes: { secure: true, httpOnly: true, sameSite: "strict", path: "/" },
+      cookies: {
+        session_token: {
+          name: SESSION_COOKIE_NAME,
+          attributes: { secure: true, httpOnly: true, sameSite: "strict", path: "/" },
+        },
+      },
+    },
+  } satisfies BetterAuthOptions;
+
+  const enrolment = createPasskeyEnrolment({
+    pool: opts.pool,
+    db,
+    adapterConfig,
+    isPlatformAdmin: opts.isPlatformAdmin,
+  });
+
+  const auth = betterAuth({
+    ...shared,
+    database: enrolment.adapter(
+      opts.platform ? withoutPlatform(shared.database, opts.platform) : shared.database,
+    ),
+    basePath: AUTH_BASE_PATH,
     emailAndPassword: {
       enabled: true,
       minPasswordLength: PASSWORD_MIN_LENGTH,
@@ -215,6 +270,8 @@ export function createIdentity(opts: CreateIdentityOptions): IdentityPort {
       // generic duplicate response), and never auto-signs-in: the user must follow the emailed link first.
       requireEmailVerification: true,
       autoSignIn: false,
+      // Deleting the sessions also deletes their passkey verifications (cascade).
+      revokeSessionsOnPasswordReset: true,
       onPasswordReset: async ({ user }) => {
         await opts.onPasswordReset?.(user.id);
       },
@@ -241,8 +298,6 @@ export function createIdentity(opts: CreateIdentityOptions): IdentityPort {
         return Promise.resolve();
       },
     },
-    // The kernel rate-limits sign-in/sign-up (Redis, fail closed).
-    rateLimit: { enabled: false },
     // The second factor is an emailed code only. The plugin's TOTP and backup-code routes have no UI, so they answer
     // 404 instead of offering a factor (or a bypass of the emailed code) nobody set up.
     disabledPaths: [
@@ -250,24 +305,6 @@ export function createIdentity(opts: CreateIdentityOptions): IdentityPort {
       // /oauth2/delete-consent would revoke without an audit row: revoking goes through /v1/mcp-grants/revoke.
       ...(opts.mcp ? ["/token", "/oauth2/delete-consent"] : []),
     ],
-    // Pinned: Better Auth's info/debug lines include email addresses (PII never reaches logs).
-    logger: { level: "warn" },
-    advanced: {
-      database: { generateId: () => uuidv7() },
-      ipAddress: { ipAddressHeaders: [CLIENT_IP_HEADER] },
-      // false: Better Auth must not prepend "__Secure-" (it would yield "__Secure-__Host-..."). The Secure attribute
-      // is forced below instead.
-      useSecureCookies: false,
-      // Every other Better Auth cookie (two-factor, trust-device, passkey challenge, dont-remember) gets the same
-      // attributes as the session cookie instead of the library default (no Secure, SameSite=Lax).
-      defaultCookieAttributes: { secure: true, httpOnly: true, sameSite: "strict", path: "/" },
-      cookies: {
-        session_token: {
-          name: SESSION_COOKIE_NAME,
-          attributes: { secure: true, httpOnly: true, sameSite: "strict", path: "/" },
-        },
-      },
-    },
     plugins: [
       twoFactor({
         issuer: ISSUER,
@@ -304,14 +341,23 @@ export function createIdentity(opts: CreateIdentityOptions): IdentityPort {
         // Registration also runs Better Auth's fresh-session check (re-auth within freshAge).
         registration: { requireSession: true },
         // UV = PIN or biometrics. A passkey is a full sign-in on its own (no email OTP), so possession alone is not
-        // enough: the hook below rejects assertions whose UV flag is unset (the plugin verifies with UV optional).
+        // enough: "required" makes the plugin refuse an assertion without UV. The hook below refuses it first, with a
+        // code the console can show.
         authenticatorSelection: { residentKey: "preferred", userVerification: "required" },
         schema: { passkey: { modelName: "passkeys" } },
       }),
       ...(opts.mcp ? mcpPlugins(opts.mcp) : []),
     ],
     hooks: {
-      before: createAuthMiddleware((ctx) => {
+      before: createAuthMiddleware(async (ctx) => {
+        await enrolment.before(ctx);
+        if (
+          opts.platform &&
+          AUTHORIZATION_PATHS.has(ctx.path) &&
+          namesPlatform(opts.platform, ctx.query, ctx.body)
+        ) {
+          return Promise.reject(new APIError("NOT_FOUND"));
+        }
         if (ctx.path === "/passkey/verify-authentication") {
           if (assertionUserVerified(ctx.body)) return Promise.resolve();
           return Promise.reject(
@@ -339,8 +385,23 @@ export function createIdentity(opts: CreateIdentityOptions): IdentityPort {
         }
         return Promise.resolve();
       }),
+      // The passkey sign-in (user verification already enforced above) marks the session it created. Nothing else
+      // writes this table. The database clock stamps the row.
+      after: createAuthMiddleware(async (ctx) => {
+        if (ctx.path !== "/passkey/verify-authentication") return;
+        const created = ctx.context.newSession;
+        if (!created) return;
+        await opts.pool.query(
+          "INSERT INTO identity.passkey_verifications (session_id, user_id) VALUES ($1, $2)",
+          [created.session.id, created.user.id],
+        );
+      }),
     },
   });
+
+  if (opts.platform && opts.platform.resource === opts.mcp?.resource) {
+    throw new TypeError("The platform and store MCP resources must differ");
+  }
 
   return {
     async getSession(headers) {
@@ -378,6 +439,12 @@ export function createIdentity(opts: CreateIdentityOptions): IdentityPort {
       );
       return new Map(res.rows.map((r) => [r.id, r.name]));
     },
-    handler: (req) => auth.handler(req),
+    handler: (req) => enrolment.run(() => auth.handler(req)),
+    ...(opts.platform && {
+      platformHandler: createPlatformAuth(shared, opts.pool, {
+        ...opts.platform,
+        isPlatformAdmin: opts.isPlatformAdmin,
+      }),
+    }),
   };
 }

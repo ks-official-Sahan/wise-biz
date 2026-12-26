@@ -18,7 +18,7 @@ PIN rules: per-tenant unique, hashed with Argon2id + pepper, 5 tries → lockout
 
 - Engine: `better-auth` behind `IdentityPort` (`modules/identity`), mounted at `/v1/auth/*`. Tenancy is our own module.
 - Identity tables (`identity.*`) are global, granted only to DB role `wb_identity`; `wb_app`, `wb_worker`, `wb_chainer`
-  have no privileges (enforced by `rls-check`). One exception: `wb_mcp` (the Store MCP server) may read the OAuth grant columns (ADR 0049). Every identity row id is UUIDv7. The Store MCP tools run as `wb_store_mcp`, which holds only the grants they need (ADR 0052).
+  have no privileges (enforced by `rls-check`). One exception: `wb_mcp` (the Store MCP server) may read the OAuth grant columns (ADR 0049). `wb_platform_mcp` holds nothing there and checks a platform sign-in through one `SECURITY DEFINER` function (ADR 0056). Every identity row id is UUIDv7. The Store MCP tools run as `wb_store_mcp`, which holds only the grants they need (ADR 0052).
 - Session cookie `__Host-wb_session`: `Secure`, `HttpOnly`, `SameSite=Strict`, `Path=/`, no `Domain`; 12 h, rolling
   every 1 h; no cookie cache, so revocation is immediate.
 - Tenant context: only `identity.sessions.active_tenant_id`, written by switch-tenant / create-business after an active
@@ -73,9 +73,23 @@ DATABASE_MIGRATOR_URL=... node scripts/platform-admin.mts grant|revoke <userId> 
 
 Platform-mode database policies apply to the role `wb_platform` only, on its own API pool (ADR 0051).
 
-The row keeps who, why and when (`granted_by`, `reason`, `revoked_at`, `revoked_by`). The API looks the user up only on `/v1/platform/*` and adds the role for that request. Revoke takes effect on the next request.
+The row keeps who, why and when (`granted_by`, `reason`, `revoked_at`, `revoked_by`). The API looks the user up on `/v1/platform/*`, where it adds the role for that request if the session has a passkey sign-in in the last 60 minutes (401 `PASSKEY_REQUIRED` otherwise, ADR 0055), and in the platform MCP sign-in below. Revoke takes effect on the next request.
+
+A grant also deletes the user's passkeys and ends their sessions, because anything enrolled before it was not held to the admin rules. They then sign in and add a passkey with a permit (`deployment.md`, "Platform admin passkeys"). Granting again to a current admin leaves theirs alone.
 
 Overrides: when an operator lacks permission (edit qty after add, price override, discount above limit, void, return without receipt, open drawer without sale), the UI asks for a supervisor PIN or step-up. The audit row records requester, approver, reason, before/after.
+
+### Platform MCP sign-in (ADR 0055)
+
+- Its own OAuth issuer at `/v1/platform-auth`, on only with `PLATFORM_MCP_URL`. One pre-registered public PKCE client; no dynamic registration; no sign-in routes.
+- Platform admins only (anyone else gets 404), and only with a passkey sign-in in that session in the last 60 minutes (database clock). A password session is sent to the passkey page.
+- A platform admin adds a passkey only with a passkey sign-in in that session in the last 60 minutes, or with a one-time 15 minute permit an operator creates on the server for that session (`deployment.md`). This holds with or without `PLATFORM_MCP_URL`. Creating and using a permit, and adding a passkey without one, are audited (ADR 0055).
+- The store issuer at `/v1/auth` gives the platform client and resource nothing: its authorization routes answer 404, and neither exists in its view of the database.
+- Every authorization shows the consent page; a consent on file or a client `prompt` never skips it.
+- A password reset ends the user's sessions (and with them the passkey verifications) and disconnects platform clients, audited under the platform audit scope.
+- The authorize request is rate limited per address; keys and discovery are not.
+- Access tokens live 10 minutes and name no business. Refresh stops with the passkey age. The resource server checks issuer, audience, the grant (`createPlatformGrants`) and the role on every request.
+- Network check (ADR 0053): before any of that, discovery included, the resource server verifies the `Cf-Access-Jwt-Assertion` header against the Access team's keys, issuer and application audience. Missing or invalid: 404. Keys unavailable: 503. Production does not start without it configured. Cloudflare Access requires a client certificate (mutual TLS); setup and revocation in `docs/runbooks/platform-mcp-access.md`.
 
 ## Devices
 
@@ -102,7 +116,7 @@ Overrides: when an operator lacks permission (edit qty after add, price override
 
 ## Request and transaction signing
 
-- **Request signing** (devices, MCP platform): header `Signature-Input`/`Signature` per RFC 9421 over method, path, `content-digest`, `x-pos-timestamp`, `x-pos-nonce`. Server rejects skew > 5 min and replayed nonces (Redis SET with TTL).
+- **Request signing** (devices): header `Signature-Input`/`Signature` per RFC 9421 over method, path, `content-digest`, `x-pos-timestamp`, `x-pos-nonce`. Server rejects skew > 5 min and replayed nonces (Redis SET with TTL).
 - **Transaction signing:** every sale/return/void/shift close is hashed (canonical JSON, RFC 8785) and chained per terminal (`prev_hash`), then signed by the device key. Server verifies and stores both. A daily Merkle root per tenant is written to the WORM audit bucket → external tamper evidence.
 
 ## Audit
@@ -120,6 +134,15 @@ Overrides: when an operator lacks permission (edit qty after add, price override
 - `POST /v1/platform/billing/restore` (platform admin, `Idempotency-Key`, reason; anyone else gets 404) is a new compensating write by the owning module. It never overwrites newer data: a changed row gives a conflict and nothing is written.
 - Only kinds on the code allowlist restore. Audit rows, platform flags, platform admins and approvals never do.
 - A restore that shortens a trial is destructive by effect. It runs with one admin until P2-11c (#63), which must put it behind the two-person rule.
+
+## Platform write guard
+
+- Every snapshotted platform command passes two checks in its own transaction: the write cap, then the `platform_writes` kill switch. A refusal writes nothing.
+- Switch off: `409 CONFLICT`. It is read with no cache.
+- Cap: 20 writes a minute per admin and 60 in total, checked and charged atomically in Redis; a bulk call costs one per row. Over it: `429 RATE_LIMITED` with `Retry-After`. Redis missing, slow or failing: `503 RATE_LIMIT_UNAVAILABLE`.
+- A replay of a completed idempotent command returns the stored result without either check.
+- `GET` and `POST /v1/platform/flags/platform-writes` read and flip the switch (platform admin, `Idempotency-Key`, `{ enabled, reason }`; anyone else gets 404). The flip is audited (platform audit scope `00000000-0000-7000-8000-000000000000`, so the chainer seals it), is exempt from the switch and the cap, and is not restorable.
+- Dead-letter replay and discard requests check the switch too (`409 CONFLICT` while off; no write cap yet). Switching off cancels queued replays, switching back on clears any still queued, and the worker checks the switch before it sends one.
 
 ## Web security
 

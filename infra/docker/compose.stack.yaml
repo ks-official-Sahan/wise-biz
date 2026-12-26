@@ -64,7 +64,8 @@ services:
             -v migrator_pw="$$WB_MIGRATOR_PASSWORD" -v app_pw="$$WB_APP_PASSWORD" \
             -v worker_pw="$$WB_WORKER_PASSWORD" -v chainer_pw="$$WB_CHAINER_PASSWORD" \
             -v identity_pw="$$WB_IDENTITY_PASSWORD" -v mcp_pw="$$WB_MCP_PASSWORD" \
-            -v platform_pw="$$WB_PLATFORM_PASSWORD" -v store_mcp_pw="$$WB_STORE_MCP_PASSWORD" <<'SQL'
+            -v platform_pw="$$WB_PLATFORM_PASSWORD" -v store_mcp_pw="$$WB_STORE_MCP_PASSWORD" \
+            -v platform_mcp_pw="$$WB_PLATFORM_MCP_PASSWORD" <<'SQL'
         ALTER ROLE wb_migrator WITH PASSWORD :'migrator_pw';
         ALTER ROLE wb_app WITH PASSWORD :'app_pw';
         ALTER ROLE wb_worker WITH PASSWORD :'worker_pw';
@@ -91,6 +92,13 @@ services:
         ALTER ROLE wb_store_mcp SET statement_timeout = '15s';
         ALTER ROLE wb_store_mcp SET idle_in_transaction_session_timeout = '30s';
         GRANT CONNECT ON DATABASE wise_biz TO wb_store_mcp;
+        -- Same for volumes made before wb_platform_mcp existed.
+        SELECT 'CREATE ROLE wb_platform_mcp WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS CONNECTION LIMIT 10'
+         WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'wb_platform_mcp') \gexec
+        ALTER ROLE wb_platform_mcp WITH PASSWORD :'platform_mcp_pw';
+        ALTER ROLE wb_platform_mcp SET statement_timeout = '15s';
+        ALTER ROLE wb_platform_mcp SET idle_in_transaction_session_timeout = '30s';
+        GRANT CONNECT ON DATABASE wise_biz TO wb_platform_mcp;
         SQL
         else
           psql -v ON_ERROR_STOP=1 -q -d postgres -c "create database wise_biz owner postgres"
@@ -99,12 +107,13 @@ services:
             -v worker_pw="$$WB_WORKER_PASSWORD" -v chainer_pw="$$WB_CHAINER_PASSWORD" \
             -v identity_pw="$$WB_IDENTITY_PASSWORD" -v mcp_pw="$$WB_MCP_PASSWORD" \
             -v platform_pw="$$WB_PLATFORM_PASSWORD" -v store_mcp_pw="$$WB_STORE_MCP_PASSWORD" \
+            -v platform_mcp_pw="$$WB_PLATFORM_MCP_PASSWORD" \
             -v dbname=wise_biz \
             -f /sql/provision-roles.sql
         fi
-        # Proof: all eight roles exist and the database is owned by the migrator.
-        count="$$(psql -v ON_ERROR_STOP=1 -tAc "select count(*) from pg_roles where rolname in ('wb_migrator','wb_app','wb_worker','wb_chainer','wb_identity','wb_mcp','wb_platform','wb_store_mcp')" postgres)"
-        [ "$$count" = "8" ] || { echo "expected 8 roles, found $$count" >&2; exit 1; }
+        # Proof: all nine roles exist and the database is owned by the migrator.
+        count="$$(psql -v ON_ERROR_STOP=1 -tAc "select count(*) from pg_roles where rolname in ('wb_migrator','wb_app','wb_worker','wb_chainer','wb_identity','wb_mcp','wb_platform','wb_store_mcp','wb_platform_mcp')" postgres)"
+        [ "$$count" = "9" ] || { echo "expected 9 roles, found $$count" >&2; exit 1; }
         echo "db-roles ok"
     depends_on:
       postgres: { condition: service_healthy }

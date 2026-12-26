@@ -16,18 +16,23 @@ import { DEFAULT_IDEMPOTENCY_TTL_MS, IDEMPOTENCY_HEADER, requestHash } from "@wi
 import { z } from "zod";
 
 import { subscriptionEvents } from "./events.ts";
+import { guardPlatformWrite } from "./write-guard.ts";
 
 import type { OutboxEvent, Restorable, RestorableKind, TxHandle } from "@wise-biz/db";
 import type { ModuleDeps } from "@wise-biz/module-kit";
+import type { CapStore } from "@wise-biz/rate-limit";
 import type pg from "pg";
 
 /**
  * Platform commands that write snapshots (ADR 0054). The caller has already authorized a platform admin; each command
- * validates, then runs ONE wb_platform transaction: idempotency, write, audit, snapshot, outbox.
+ * validates, then runs ONE wb_platform transaction: idempotency, write cap and kill switch, write, audit, snapshot,
+ * outbox.
  */
 
 export type PlatformDeps = Pick<ModuleDeps, "clock" | "ids" | "idempotencyTtlMs"> & {
   readonly pool: pg.Pool;
+  /** Redis write cap. Undefined refuses every new write. */
+  readonly writeCap: CapStore | undefined;
 };
 export interface PlatformCommand {
   readonly userId: string;
@@ -102,6 +107,7 @@ async function platformCommand<B extends { tenantId: string; reason: string }>(
           "IDEMPOTENCY_MISMATCH",
           `${IDEMPOTENCY_HEADER} was used with a different request`,
         );
+      await guardPlatformWrite(tx, { writeCap: deps.writeCap, userId: cmd.userId });
       await scope(tx, b.tenantId);
       const result = await handler(tx, b);
       await appendOutbox(tx, result.events);

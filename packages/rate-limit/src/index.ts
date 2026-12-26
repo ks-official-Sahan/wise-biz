@@ -64,3 +64,63 @@ export function nodeRedisHit(client: { multi(): Multi }): HitStore["hit"] {
     return { count, ttlMs: ttl > 0 ? ttl : windowMs };
   };
 }
+
+/** 20 writes a minute per platform admin and 60 in total. */
+export function platformWriteBuckets(adminId: string): readonly Bucket[] {
+  return [
+    { key: `rl:platform-write:admin:${adminId}`, limit: 20, windowMs: 60_000 },
+    { key: "rl:platform-write:global", limit: 60, windowMs: 60_000 },
+  ];
+}
+
+export interface CapStore {
+  /** Adds `cost` to every bucket only if all stay within limit. Returns 0 when taken, else the ms to wait. */
+  take(buckets: readonly Bucket[], cost: number): Promise<number>;
+}
+
+/** Like `takeHits`, but all buckets are checked and charged in one atomic step: a refusal consumes nothing. */
+export async function takeCost(
+  store: CapStore | undefined,
+  buckets: readonly Bucket[],
+  cost: number,
+  timeoutMs: number = RATE_LIMIT_TIMEOUT_MS,
+): Promise<number> {
+  if (!Number.isInteger(cost) || cost < 1) throw new Error("cost must be a positive integer");
+  if (store === undefined) throw new Error("redis not configured");
+  return withTimeout(store.take(buckets, cost), timeoutMs, "rate limit");
+}
+
+// ARGV: cost, then (limit, windowMs) per key.
+const TAKE = `
+local wait = 0
+for i, k in ipairs(KEYS) do
+  if tonumber(redis.call('GET', k) or '0') + tonumber(ARGV[1]) > tonumber(ARGV[2 * i]) then
+    local ttl = redis.call('PTTL', k)
+    if ttl <= 0 then ttl = tonumber(ARGV[2 * i + 1]) end
+    wait = math.max(wait, ttl)
+  end
+end
+if wait > 0 then return wait end
+for i, k in ipairs(KEYS) do
+  redis.call('INCRBY', k, ARGV[1])
+  redis.call('PEXPIRE', k, ARGV[2 * i + 1], 'NX')
+end
+return 0`;
+
+interface Evaler {
+  eval(script: string, options: { keys: string[]; arguments: string[] }): Promise<unknown>;
+}
+
+/** `CapStore` over a node-redis client (structural, so this package has no dependency). */
+export function nodeRedisCap(client: Evaler): CapStore {
+  return {
+    async take(buckets, cost) {
+      const reply = await client.eval(TAKE, {
+        keys: buckets.map((b) => b.key),
+        arguments: [String(cost), ...buckets.flatMap((b) => [String(b.limit), String(b.windowMs)])],
+      });
+      if (typeof reply !== "number") throw new Error("unexpected script reply");
+      return reply;
+    },
+  };
+}

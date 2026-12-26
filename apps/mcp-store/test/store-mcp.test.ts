@@ -256,6 +256,7 @@ beforeAll(async () => {
     consoleUrl: AUTH,
     logger: { error: () => undefined },
     rpId: "localhost",
+    isPlatformAdmin: () => Promise.resolve(false),
     rpOrigins: [AUTH],
     mcp: { resource: MCP, loginPage: "/login", consentPage: "/consent", tenantPage: "/pick" },
   });

@@ -1,3 +1,5 @@
+import { PLATFORM_CONSENT_REFERENCE } from "./platform-grants.ts";
+
 import type pg from "pg";
 
 /**
@@ -42,7 +44,7 @@ export async function listMcpGrants(
 
 /**
  * Every business's grant of one user, for revoking them all. Needs the identity pool (oauth_consents_grant_idx):
- * a password reset has no tenant.
+ * a password reset has no tenant. Platform grants have no business either: listUserPlatformGrantIds finds those.
  */
 export async function listUserMcpGrants(
   identity: McpGrantTx,
@@ -51,10 +53,22 @@ export async function listUserMcpGrants(
   const res = await identity.query<{ grantId: string; tenantId: string }>(
     `select id as "grantId", reference_id as "tenantId"
        from identity.oauth_consents
-      where user_id = $1 and reference_id is not null`,
-    [userId],
+      where user_id = $1 and reference_id is not null and reference_id <> $2`,
+    [userId, PLATFORM_CONSENT_REFERENCE],
   );
   return res.rows;
+}
+
+/** The user's platform consents (docs/adr/0055). Identity pool; index: oauth_consents_grant_idx (user_id). */
+export async function listUserPlatformGrantIds(
+  identity: McpGrantTx,
+  userId: string,
+): Promise<string[]> {
+  const res = await identity.query<{ grantId: string }>(
+    `select id as "grantId" from identity.oauth_consents where user_id = $1 and reference_id = $2`,
+    [userId, PLATFORM_CONSENT_REFERENCE],
+  );
+  return res.rows.map((r) => r.grantId);
 }
 
 /** Deletes the consent and the client's refresh tokens. Null: no such grant here for this owner. */

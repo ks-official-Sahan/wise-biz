@@ -32,7 +32,8 @@ export {
   subscriptionSuspended,
 } from "./lifecycle.ts";
 export type { LifecycleDeps, LifecycleResult, LifecycleSettings } from "./lifecycle.ts";
-export { createEntitlementStore } from "./entitlement-store.ts";
+export { createEntitlementStore, readTenantPlan } from "./entitlement-store.ts";
+export { listTenantGrants } from "./platform.ts";
 export type { EntitlementInputs, EntitlementStore } from "./entitlement-store.ts";
 
 /**

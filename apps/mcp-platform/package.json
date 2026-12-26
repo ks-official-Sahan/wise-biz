@@ -1,0 +1,49 @@
+{
+  "name": "@wise-biz/mcp-platform",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "wiseBiz": {
+    "runtime": "node"
+  },
+  "scripts": {
+    "lint": "eslint . --max-warnings 0",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --coverage",
+    "dev": "node --env-file-if-exists=../../.env --watch src/main.ts",
+    "start": "node src/main.ts"
+  },
+  "dependencies": {
+    "@better-auth/mcp": "1.7.32",
+    "@hono/node-server": "2.1.5",
+    "@modelcontextprotocol/server": "2.6.0",
+    "@wise-biz/db": "workspace:*",
+    "@wise-biz/env": "workspace:*",
+    "@wise-biz/errors": "workspace:*",
+    "@wise-biz/ids": "workspace:*",
+    "@wise-biz/mcp-core": "workspace:*",
+    "@wise-biz/module-billing": "workspace:*",
+    "@wise-biz/module-identity": "workspace:*",
+    "@wise-biz/module-infra": "workspace:*",
+    "@wise-biz/module-tenancy": "workspace:*",
+    "@wise-biz/observability": "workspace:*",
+    "@wise-biz/rate-limit": "workspace:*",
+    "jose": "6.2.13",
+    "pino": "10.4.0",
+    "redis": "6.3.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "2.6.0",
+    "@testcontainers/redis": "12.2.1",
+    "@types/node": "24.19.2",
+    "@types/pg": "8.23.1",
+    "@wise-biz/config": "workspace:*",
+    "@wise-biz/mailer": "workspace:*",
+    "@wise-biz/testing": "workspace:*",
+    "eslint": "10.13.0",
+    "pg": "8.23.1",
+    "typescript": "6.0.3",
+    "vitest": "5.0.5"
+  }
+}

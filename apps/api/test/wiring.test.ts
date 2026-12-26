@@ -143,20 +143,41 @@ describe("production wiring", () => {
 
     // Platform staff: the routes answer through the wb_platform pool (features are invisible to any other role here).
     const staffDb = createPool(db.url("migrator"), { max: 1 });
+    const staffGet = (path: string) =>
+      fetch(`${base}/v1/platform/${path}`, { headers: { cookie } });
+    const refused = async (path: string) => {
+      const res = await staffGet(path);
+      expect(res.status).toBe(401);
+      expect(await res.json()).toMatchObject({ code: "PASSKEY_REQUIRED" });
+    };
     try {
+      // Not an admin yet: 404, with no hint about the passkey rule.
+      expect((await staffGet("session")).status).toBe(404);
       await staffDb.query(
         `insert into tenancy.platform_admins (user_id, reason, granted_by)
          select $1, 'wiring test', 'test'`,
         [await userIdOf(email)],
       );
+      // A password sign-in is not enough, on kernel and module routes alike.
+      for (const path of ["session", "billing/plans", "dead-letters"]) await refused(path);
+      await staffDb.query(
+        `insert into identity.passkey_verifications (session_id, user_id, verified_at)
+         select id, user_id, now() - interval '61 minutes' from identity.sessions where user_id = $1`,
+        [await userIdOf(email)],
+      );
+      await refused("session");
+      await staffDb.query(
+        "update identity.passkey_verifications set verified_at = now() where user_id = $1",
+        [await userIdOf(email)],
+      );
     } finally {
       await staffDb.end();
     }
-    const plans = await fetch(`${base}/v1/platform/billing/plans`, { headers: { cookie } });
+    const plans = await staffGet("billing/plans");
     expect(plans.status).toBe(200);
     const listed = (await plans.json()) as { items: { code: string; features: unknown[] }[] };
     expect(listed.items.find((p) => p.code === "trial")?.features.length).toBeGreaterThan(0);
-    const dead = await fetch(`${base}/v1/platform/dead-letters`, { headers: { cookie } });
+    const dead = await staffGet("dead-letters");
     expect(dead.status).toBe(200);
 
     const anon = await fetch(`${base}/v1/tenancy/me/tenants`);

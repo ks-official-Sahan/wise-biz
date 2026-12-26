@@ -103,6 +103,23 @@ Between 2 and 3 the old API still runs as `wb_app`. Platform-staff routes break:
 
 Rollback: the old API image can run on the migrated database, with the same platform routes broken. There is no down migration. To get them back on the old image, ship a new forward migration that restores the `wb_app` grants and policy roles; prefer fixing and redeploying the new API.
 
+### Release that adds `wb_platform_mcp` (ADR 0056)
+
+`apps/mcp-platform` checks a Cloudflare Access assertion on every request (ADR 0053) and in production does not start without `CF_ACCESS_TEAM_DOMAIN` and `CF_ACCESS_AUD`. It is still in no production compose file or nginx configuration: it is reached through a Cloudflare Tunnel only, set up per `docs/runbooks/platform-mcp-access.md`. **Do not launch it** until that runbook's staging smoke test passes.
+
+The role is still needed now, because the migrations grant to it.
+
+1. **Before the migrations**, create the role and save its URL as `DATABASE_PLATFORM_MCP_URL` (pooled host). The migrations (audit 0008, billing 0015, identity 0009, tenancy 0024) fail without it. Neon: run `provision-neon` again (`docs/runbooks/neon.md`). Compose stack: add `WB_PLATFORM_MCP_PASSWORD` to `.env.stack.db-roles` by hand. Self-hosted: create the role (SQL below, as the database owner).
+
+   ```sql
+   CREATE ROLE wb_platform_mcp WITH LOGIN PASSWORD '<WB_PLATFORM_MCP_PASSWORD>' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS CONNECTION LIMIT 10;
+   ALTER ROLE wb_platform_mcp SET statement_timeout = '15s';
+   ALTER ROLE wb_platform_mcp SET idle_in_transaction_session_timeout = '30s';
+   GRANT CONNECT ON DATABASE wise_biz TO wb_platform_mcp;
+   ```
+
+2. Run the migrations. Nothing is taken from any other role, so running services are unaffected.
+
 ### Release that adds `wb_store_mcp` (ADR 0052)
 
 Order, per database:
@@ -123,10 +140,33 @@ The old Store MCP server keeps working after step 2: nothing is taken from `wb_a
 
 ## Releases and flags
 
+- Platform MCP sign-in (identity 0007): run the migrations before the new API, which writes `identity.passkey_verifications` on every passkey sign-in. `PLATFORM_MCP_URL` on the API is optional: unset, `/v1/platform-auth` is 404 (`security.md`).
+- Platform admin passkeys (identity 0008): run the migrations before the new API, which reads `identity.passkey_permits` when a platform admin adds a passkey. From this release an admin needs a permit for their first passkey (below), and granting the role removes the user's passkeys and sessions (`security.md`).
+- Platform console passkey rule: from this release `/v1/platform/*` refuses a platform admin without a passkey sign-in in the last 60 minutes. Before deploying, have an operator ready to create a permit for each admin without a passkey (below); until they add one and sign in with it, they cannot use the platform console. Deploy the console with the API: the old console shows these admins a 404 instead of the passkey page.
+- Platform write switch (infra 0008): run the migrations before the new API and workers; both call `infra.platform_writes_enabled()`. It is seeded on. Flip it with `POST /v1/platform/flags/platform-writes` (`security.md`).
 - Feature flags per tenant/branch/plan (`@wise-biz/entitlements` reads flags + plan). Kill switches for integrations and MCP writes.
 - Mobile: store releases for native changes; OTA (EAS Update) for JS within the same runtime version; minimum version gate via `426`.
 - Desktop: staged rollout (10% → 50% → 100%) through update channels.
 - Trial extension: one retried across the deploy that moves it to the platform role can apply twice (the 30-day cap still holds). Do not extend trials during that rollout.
+
+## Platform admin passkeys
+
+A platform admin needs an operator's permit to enrol a first passkey, or to replace a lost one. The permit is for one signed-in session and allows one passkey within 15 minutes. The admin signs in to the console, opens `/connect/platform/passkey` and chooses **Add a passkey**. The page shows a session ID. They read it to you through a channel you trust. From a machine with the migrator URL:
+
+```bash
+DATABASE_MIGRATOR_URL=... node scripts/passkey-permit.mts <userId> <sessionId> <operator> <reason>
+```
+
+It refuses a user who is not a platform admin and a session that is not a live one of theirs, prints no secret and writes an audit row. Only that session can use the permit, so confirm the id with the person themselves: a permit for a session id from anyone else lets that person in. Signing out ends it.
+
+Lost passkey:
+
+1. Confirm the request with the admin through a channel you trust, not only the account's email.
+2. The admin signs in with their password, deletes the lost passkey and revokes their other sessions. The console has no screen for either yet: both are `/v1/auth` calls. If the password may be known to someone else, change it first.
+3. The admin reads you the session id of the session they are in now. Run the command above.
+4. The admin adds the new passkey within 15 minutes, then signs in with it.
+
+Accepted cost: an admin who loses their only passkey cannot recover without someone who has server access.
 
 ## Observability
 

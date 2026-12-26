@@ -4,8 +4,10 @@ import {
   ALL_ENV_FRAGMENTS,
   EnvError,
   assertProductionEnv,
+  assertTogether,
   authEnv,
   chainerEnv,
+  cloudflareAccessEnv,
   databaseEnv,
   defineEnv,
   mailEnv,
@@ -423,5 +425,44 @@ describe("storeMcpDbEnv", () => {
 describe("registry", () => {
   it("has all fragments", () => {
     expect(Object.keys(ALL_ENV_FRAGMENTS)).toContain("kafka");
+  });
+});
+
+describe("Cloudflare Access settings", () => {
+  const domain = "https://acme-team.cloudflareaccess.com";
+
+  it("are optional in the shape and accept the team domain", () => {
+    expect(defineEnv(cloudflareAccessEnv, {})).toEqual({});
+    expect(
+      defineEnv(cloudflareAccessEnv, { CF_ACCESS_TEAM_DOMAIN: domain, CF_ACCESS_AUD: "tag" }),
+    ).toEqual({ CF_ACCESS_TEAM_DOMAIN: domain, CF_ACCESS_AUD: "tag" });
+  });
+
+  it.each([
+    "acme-team",
+    "http://acme-team.cloudflareaccess.com",
+    `${domain}/`,
+    "https://acme-team.example.test",
+    "https://evil.test/.cloudflareaccess.com",
+  ])("refuse the team domain %s without echoing it", (value) => {
+    const run = () => defineEnv(cloudflareAccessEnv, { CF_ACCESS_TEAM_DOMAIN: value });
+    expect(run).toThrow("CF_ACCESS_TEAM_DOMAIN");
+    expect(run).not.toThrow(value);
+  });
+
+  it("must be set together", () => {
+    const keys = ["CF_ACCESS_TEAM_DOMAIN", "CF_ACCESS_AUD"];
+    expect(() => {
+      assertTogether({}, keys);
+    }).not.toThrow();
+    expect(() => {
+      assertTogether({ CF_ACCESS_TEAM_DOMAIN: domain, CF_ACCESS_AUD: "tag" }, keys);
+    }).not.toThrow();
+    const run = () => {
+      assertTogether({ CF_ACCESS_TEAM_DOMAIN: domain }, keys);
+    };
+    expect(run).toThrow(EnvError);
+    expect(run).toThrow("CF_ACCESS_AUD");
+    expect(run).not.toThrow(domain);
   });
 });

@@ -9,12 +9,13 @@ import { toProblem } from "@wise-biz/errors";
 import { uuidv7 } from "@wise-biz/ids";
 import { PLATFORM_ADMIN_ROLE } from "@wise-biz/policy";
 import { testDatabase } from "@wise-biz/testing/containers";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { createEntitlementStore } from "../src/entitlement-store.ts";
 import { createBillingModule } from "../src/index.ts";
 
 import type { AppEnv } from "@wise-biz/module-kit";
+import type { CapStore } from "@wise-biz/rate-limit";
 import type pg from "pg";
 
 const root = join(import.meta.dirname, "..", "..");
@@ -76,12 +77,15 @@ async function tenant(opts: { status?: string; trialDays?: number; plan?: string
 }
 
 // A getter: the pool only exists after beforeAll.
+/** Stands in for Redis: each test may swap it. The real script is tested in apps/api. */
+let cap: CapStore["take"] = () => Promise.resolve(0);
 const billing = createBillingModule({
+  writeCap: { take: (buckets, cost) => cap(buckets, cost) },
   get platformPool() {
     return platform;
   },
 });
-function appFor(roles: string[], ents = store()) {
+function appFor(roles: string[], ents = store(), mod = billing) {
   const a = new OpenAPIHono<AppEnv>();
   const userId = uuidv7();
   a.use("*", async (c, next) => {
@@ -97,7 +101,7 @@ function appFor(roles: string[], ents = store()) {
     });
     await next();
   });
-  billing.routes(a, { pool: app, clock, ids: { uuidv7 }, entitlements: ents });
+  mod.routes(a, { pool: app, clock, ids: { uuidv7 }, entitlements: ents });
   a.onError((err, c) => {
     const p = toProblem(err, "r");
     return c.json(p, p.status as 404);
@@ -450,5 +454,144 @@ describe("restore", () => {
     } finally {
       c.release();
     }
+  });
+});
+
+describe("write guard", () => {
+  const flag = (enabled: boolean) =>
+    admin.query("update infra.platform_flags set enabled = $1 where key = 'platform_writes'", [
+      enabled,
+    ]);
+  afterEach(async () => {
+    cap = () => Promise.resolve(0);
+    await flag(true);
+  });
+
+  /** Both snapshotted commands are refused and nothing is written. */
+  async function refused(status: number, code: string, arrange: () => unknown) {
+    const t = await tenant();
+    const x = await extend(t);
+    await arrange();
+    const [row, n] = [await subscription(t), await counts(t)];
+    for (const res of [
+      await send(staff(), "POST", TRIAL, { tenantId: t, days: 1, reason: "r" }),
+      await restore(t, x.snapshotId),
+    ]) {
+      expect(res.status).toBe(status);
+      expect((await res.json()) as object).toMatchObject({ code });
+    }
+    expect(await subscription(t)).toEqual(row);
+    expect(await counts(t)).toEqual(n);
+  }
+
+  it("refuses when the switch is off", () => refused(409, "CONFLICT", () => flag(false)));
+
+  it("treats a missing flag as off", async () => {
+    await refused(409, "CONFLICT", () => admin.query("delete from infra.platform_flags"));
+    await admin.query(
+      "insert into infra.platform_flags (key, enabled) values ('platform_writes', true)",
+    );
+  });
+
+  it("refuses over the cap", () =>
+    refused(429, "RATE_LIMITED", () => {
+      cap = () => Promise.resolve(1000);
+    }));
+
+  it("says when to retry over the cap", async () => {
+    const t = await tenant();
+    cap = () => Promise.resolve(1500);
+    const res = await send(staff(), "POST", TRIAL, { tenantId: t, days: 1, reason: "r" });
+    expect(res.headers.get("retry-after")).toBe("2");
+  });
+
+  it("refuses when Redis fails", () =>
+    refused(503, "RATE_LIMIT_UNAVAILABLE", () => {
+      cap = () => Promise.reject(new Error("down"));
+    }));
+
+  it("refuses when Redis does not answer", () =>
+    refused(503, "RATE_LIMIT_UNAVAILABLE", () => {
+      cap = () => new Promise<never>(() => undefined);
+    }));
+
+  it("charges one per write, to the acting admin and the global bucket", async () => {
+    const t = await tenant();
+    const seen: [string[], number][] = [];
+    cap = (buckets, cost) => {
+      seen.push([buckets.map((b) => b.key), cost]);
+      return Promise.resolve(0);
+    };
+    await extend(t);
+    expect(seen).toEqual([
+      [[expect.stringMatching(/^rl:platform-write:admin:/), "rl:platform-write:global"], 1],
+    ]);
+  });
+
+  it("makes a flip wait for an in-flight trial extend", async () => {
+    const t = await tenant();
+    const blocked = async () =>
+      (
+        await admin.query<{ query: string }>(
+          "select query from pg_stat_activity where wait_event_type = 'Lock' and datname = current_database()",
+        )
+      ).rows.map((r) => r.query);
+    const holder = await admin.connect();
+    try {
+      // Stops the extension after its guard, before it commits.
+      await holder.query("begin");
+      await holder.query("lock table audit.audit_log in share mode");
+      const request = Promise.resolve(
+        send(staff(), "POST", TRIAL, { tenantId: t, days: 1, reason: "r" }),
+      );
+      await vi.waitFor(async () => {
+        expect(await blocked()).toHaveLength(1);
+      });
+      let flipped = false;
+      const flip = flag(false).then(() => {
+        flipped = true;
+      });
+      await vi.waitFor(async () => {
+        expect(await blocked()).toContainEqual(
+          expect.stringMatching(/update infra\.platform_flags/),
+        );
+      });
+      expect(flipped).toBe(false);
+      await holder.query("commit");
+      expect((await request).status).toBe(200);
+      await flip;
+    } finally {
+      await holder.query("rollback");
+      holder.release();
+    }
+  });
+
+  it("replays a completed command without the switch or the cap", async () => {
+    const t = await tenant();
+    const [a, key] = [staff(), uuidv7()];
+    const body = { tenantId: t, days: 2, reason: "r" };
+    const first = await (await send(a, "POST", TRIAL, body, key)).text();
+    await flag(false);
+    cap = () => Promise.reject(new Error("must not be called"));
+    const again = await send(a, "POST", TRIAL, body, key);
+    expect(again.status).toBe(200);
+    expect(again.headers.get("idempotency-replayed")).toBe("true");
+    expect(await again.text()).toBe(first);
+  });
+
+  it("refuses when no limiter is wired", async () => {
+    const t = await tenant();
+    const bare = createBillingModule({
+      get platformPool() {
+        return platform;
+      },
+    });
+    const res = await send(appFor([PLATFORM_ADMIN_ROLE], store(), bare), "POST", TRIAL, {
+      tenantId: t,
+      days: 1,
+      reason: "r",
+    });
+    expect(res.status).toBe(503);
+    expect((await counts(t)).snapshots).toBe(0);
   });
 });

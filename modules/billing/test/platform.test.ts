@@ -85,6 +85,7 @@ async function tenant(opts: { status?: string; trialDays?: number; plan?: string
 
 // A getter: the pool only exists after beforeAll.
 const billing = createBillingModule({
+  writeCap: { take: () => Promise.resolve(0) },
   get platformPool() {
     return platform;
   },
@@ -682,6 +683,7 @@ describe("platform database role", () => {
       "infra.dead_letters SELECT",
       "infra.idempotency_keys INSERT",
       "infra.idempotency_keys SELECT",
+      "infra.platform_flags SELECT",
     ]);
     const columns = await admin.query<{ grant: string }>(
       `select table_schema || '.' || table_name || ' ' || privilege_type || ' ' ||
@@ -701,16 +703,21 @@ describe("platform database role", () => {
       "infra.dead_letters UPDATE discard_reason,replay_reason,replay_requested_at,replay_requested_by,resolved_at,resolved_by,status",
       "infra.idempotency_keys UPDATE created_at,expires_at,request_hash,response_body,response_headers,response_status,status",
       "infra.outbox INSERT headers,id,key,payload,tenant_id,topic,type,version",
+      "infra.platform_flags UPDATE enabled,updated_at,updated_by",
     ]);
   });
 
-  it("wb_platform can execute only the snapshot link check in the schemas it uses", async () => {
+  it("wb_platform can execute only the snapshot link and kill switch checks in the schemas it uses", async () => {
     const r = await admin.query(
       `select n.nspname || '.' || p.proname as name from pg_proc p join pg_namespace n on n.oid = p.pronamespace
         where n.nspname in ('audit','billing','infra') and p.prorettype <> 'trigger'::regtype
-          and has_function_privilege('wb_platform', p.oid, 'EXECUTE')`,
+          and has_function_privilege('wb_platform', p.oid, 'EXECUTE')
+        order by 1`,
     );
-    expect(r.rows).toEqual([{ name: "audit.snapshot_linked" }]);
+    expect(r.rows).toEqual([
+      { name: "audit.snapshot_linked" },
+      { name: "infra.platform_writes_enabled" },
+    ]);
   });
 
   it("wb_platform cannot read tenant tables it was not granted", async () => {

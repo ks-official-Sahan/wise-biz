@@ -23,7 +23,9 @@ import {
   shopperEnv,
   webauthnEnv,
   storeMcpEnv,
+  platformMcpEnv,
 } from "@wise-biz/env";
+import { uuidv7 } from "@wise-biz/ids";
 import { createMailer, mailerLogHooks } from "@wise-biz/mailer";
 import { createCustomerContactLookup, envKeyWrapper } from "@wise-biz/module-customers";
 import {
@@ -31,6 +33,7 @@ import {
   createIdentity,
   AUTH_BASE_PATH,
   createOAuthGrants,
+  hasRecentPasskey,
 } from "@wise-biz/module-identity";
 import { createTenancyPorts } from "@wise-biz/module-tenancy";
 import { captureQuotaBlocked } from "@wise-biz/observability";
@@ -39,6 +42,7 @@ import {
   simulatorHandler,
   simulatorHostedPage,
 } from "@wise-biz/payments-adapters/simulator";
+import { nodeRedisCap } from "@wise-biz/rate-limit";
 import { guardFromEnv, storeFromEnv } from "@wise-biz/storage";
 import { createClient } from "redis";
 
@@ -58,6 +62,7 @@ import type { EnvSource } from "@wise-biz/env";
 import type { AddressInfo } from "node:net";
 
 const CLOSE_GRACE_MS = 5000;
+export const PLATFORM_MCP_CLIENT_ID = "wise-biz-platform-mcp";
 
 export const API_ENV = {
   ...databaseEnv,
@@ -81,6 +86,8 @@ export const API_ENV = {
   ...entitlementEnv,
   // Public URL of apps/mcp-store (the same value it runs with). Set: the API is its OAuth server (ADR 0049).
   STORE_MCP_URL: storeMcpEnv.STORE_MCP_URL,
+  // Public URL of the platform MCP server. Set: the API is its OAuth server for platform staff (ADR 0055).
+  ...platformMcpEnv,
 };
 
 export interface RunningServer {
@@ -216,6 +223,7 @@ export async function startServer(
     runningGuard = guard;
     await guard.start();
 
+    const tenancy = createTenancyPorts(pool);
     const identity = createIdentity({
       pool: identityPool,
       secret: env.AUTH_SECRET,
@@ -227,11 +235,14 @@ export async function startServer(
       rpId: env.AUTH_RP_ID,
       rpOrigins: origins,
       onPasswordReset: (userId) => revokeAllMcpGrants({ pool, identityPool }, userId),
+      isPlatformAdmin: (userId) => tenancy.isPlatformAdmin(userId, uuidv7()),
       ...(env.STORE_MCP_URL === undefined
         ? {}
         : { mcp: mcpOptions(env.STORE_MCP_URL, env.CONSOLE_URL) }),
+      ...(env.PLATFORM_MCP_URL === undefined
+        ? {}
+        : { platform: platformOptions(env.PLATFORM_MCP_URL, env.CONSOLE_URL) }),
     });
-    const tenancy = createTenancyPorts(pool);
     const kernelRedis = nodeRedisKernel(redis);
     const app = createApp({
       modules: createModules(
@@ -265,6 +276,7 @@ export async function startServer(
         entitlementTokens(env, pool),
         billingGateway(env.BILLING_GATEWAY_SECRET, env.BILLING_GATEWAY_API_URL),
         platformPool,
+        nodeRedisCap(redis),
       ),
       pool,
       ...(readPool && { readPool }),
@@ -274,7 +286,11 @@ export async function startServer(
       auth: sessionResolver({
         sessions: identity,
         memberships: tenancy,
-        platformAdmins: tenancy,
+        platformAdmins: {
+          isPlatformAdmin: (userId, requestId) => tenancy.isPlatformAdmin(userId, requestId),
+          hasRecentPasskey: (sessionId, userId) =>
+            hasRecentPasskey(identityPool, sessionId, userId),
+        },
         cookieName: SESSION_COOKIE_NAME,
       }),
       policyRows: (tenantId, requestId) => tenancy.loadPolicyRows(tenantId, requestId),
@@ -349,6 +365,19 @@ function mcpOptions(resource: string, consoleUrl: string) {
     loginPage: picker,
     tenantPage: picker,
     consentPage: `${base}/connect/consent`,
+  };
+}
+
+/** The pre-registered client of the platform MCP (ADR 0055) and the console pages of its OAuth flow. */
+function platformOptions(resource: string, consoleUrl: string) {
+  const base = `${consoleUrl.replace(/\/+$/, "")}/connect/platform`;
+  return {
+    resource,
+    passkeyPage: `${base}/passkey`,
+    consentPage: `${base}/consent`,
+    clientId: PLATFORM_MCP_CLIENT_ID,
+    // Loopback only; the port of a native client may differ from the registered one.
+    redirectUris: ["http://127.0.0.1:8976/callback", "http://localhost:8976/callback"],
   };
 }
 

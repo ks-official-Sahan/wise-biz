@@ -17,7 +17,8 @@ export type PgRole =
   | "identity"
   | "mcp"
   | "platform"
-  | "store_mcp";
+  | "store_mcp"
+  | "platform_mcp";
 
 export interface PgHarness {
   host: string;
@@ -44,6 +45,7 @@ const CREDENTIALS: Record<PgRole, { user: string; password: string }> = {
   mcp: { user: "wb_mcp", password: "wb_mcp" },
   platform: { user: "wb_platform", password: "wb_platform" },
   store_mcp: { user: "wb_store_mcp", password: "wb_store_mcp" },
+  platform_mcp: { user: "wb_platform_mcp", password: "wb_platform_mcp" },
 };
 
 const INIT_DIR = resolve(
@@ -90,7 +92,7 @@ export function attachPostgres(
           // CREATE DATABASE does not copy the template's ACL: re-apply the DB-level grants from 002-extensions.sql.
           const q = ident(name);
           await c.query(
-            `REVOKE ALL ON DATABASE ${q} FROM PUBLIC; GRANT CONNECT ON DATABASE ${q} TO wb_app, wb_worker, wb_chainer, wb_identity, wb_mcp, wb_platform, wb_store_mcp; REVOKE TEMPORARY ON DATABASE ${q} FROM wb_app`,
+            `REVOKE ALL ON DATABASE ${q} FROM PUBLIC; GRANT CONNECT ON DATABASE ${q} TO wb_app, wb_worker, wb_chainer, wb_identity, wb_mcp, wb_platform, wb_store_mcp, wb_platform_mcp; REVOKE TEMPORARY ON DATABASE ${q} FROM wb_app`,
           );
         } finally {
           await c.query("SELECT pg_advisory_unlock($1)", [CREATE_LOCK_KEY]);

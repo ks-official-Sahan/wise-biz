@@ -43,6 +43,7 @@ const pw = {
   mcp: secret(),
   platform: secret(),
   storeMcp: secret(),
+  platformMcp: secret(),
 };
 const storageKey = secret(10);
 const storageSecret = secret(20);
@@ -95,6 +96,7 @@ const files: Record<string, Record<string, string>> = {
     WB_MCP_PASSWORD: pw.mcp,
     WB_PLATFORM_PASSWORD: pw.platform,
     WB_STORE_MCP_PASSWORD: pw.storeMcp,
+    WB_PLATFORM_MCP_PASSWORD: pw.platformMcp,
   },
   ".env.stack.migrate": {
     DATABASE_MIGRATOR_URL: `postgres://wb_migrator:${pw.migrator}@${PG}`,

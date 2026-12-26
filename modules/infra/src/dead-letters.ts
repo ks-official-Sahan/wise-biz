@@ -1,6 +1,11 @@
 import { createHash } from "node:crypto";
 
-import { appendAudit, lockIdempotencyKey, saveIdempotencyResponse } from "@wise-biz/db";
+import {
+  appendAudit,
+  lockIdempotencyKey,
+  platformWritesEnabled,
+  saveIdempotencyResponse,
+} from "@wise-biz/db";
 import { withPlatformTx } from "@wise-biz/db/platform";
 import { DomainError } from "@wise-biz/errors";
 import {
@@ -33,7 +38,7 @@ export const staffOnly: MiddlewareHandler<AppEnv> = async (c, next) => {
 };
 
 /** Idempotency rows are tenant-keyed; staff batches span tenants, so they live under this fixed scope, per actor. */
-const PLATFORM_SCOPE = "00000000-0000-0000-0000-000000000000";
+export const PLATFORM_SCOPE = "00000000-0000-0000-0000-000000000000";
 const KEY_RE = /^[A-Za-z0-9_-]{8,255}$/;
 
 const uuid = z.uuid();
@@ -139,7 +144,7 @@ function conditions(f: FilterInput, params: unknown[]): string[] {
  * dead-letter write first, then switch scope per tenant and append one audit row each (actor, reason, count; never
  * the payload). All in the caller's one transaction.
  */
-async function auditPerTenant(
+export async function auditPerTenant(
   tx: TxHandle,
   rows: readonly { tenant_id: string }[],
   base: { action: string; actorId: string; reason: string; requestId: string; filter?: unknown },
@@ -272,6 +277,9 @@ export function mountDeadLetterRoutes(
             "IDEMPOTENCY_MISMATCH",
             `${IDEMPOTENCY_HEADER} was used with a different request`,
           );
+        // Flag lock before any dead-letter row: a flip waits for this batch, and both lock in the same order.
+        if (!(await platformWritesEnabled(tx)))
+          throw new DomainError("CONFLICT", "Platform writes are switched off");
         await tx.query("select set_config('app.tenant_id', '', true)");
         const result = await (async () => {
           // Target set: open rows only (replay also needs the stored envelope and no pending request).

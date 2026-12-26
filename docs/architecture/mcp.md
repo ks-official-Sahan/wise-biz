@@ -76,15 +76,19 @@ Compose profile `mcp`. `change_staff_role` cannot grant or remove the owner role
 
 For the platform owner only. All-access, with guard rails.
 
+**Exists now** (ADR 0056): the OAuth resource server and one read tool, `lookup_tenant` (`tenantId`: name, tenant status, plan, subscription status, trial end, entitlement grants). Every call is rate limited per user and client and audited under the platform audit scope, with the id asked for. On every request it checks the grant and the platform-admin role: a dead sign-in answers 401, a live one without the role 404. Before all of that it verifies the Cloudflare Access assertion (ADR 0053; `docs/runbooks/platform-mcp-access.md`): none or invalid is 404. Not launched until the runbook's staging smoke test passes.
+
+The table below is the target.
+
 | Aspect | Rule |
 |---|---|
 | Network | Private: reachable only via Cloudflare Access / Zero Trust tunnel + IP allowlist |
-| Auth | OAuth 2.1 + passkey step-up per session; request signing (RFC 9421) with a hardware-backed key |
+| Auth | OAuth 2.1 + passkey sign-in per session (ADR 0055); mutual TLS at Cloudflare Access |
 | Scope | Cross-tenant tools require explicit `tenantId` arg; no implicit "all tenants" writes |
 | Dry run | Every write supports `dryRun: true` (default true for bulk) |
 | Snapshots | Before any write: snapshot affected rows (JSON, compressed) into `audit.snapshots` with `snapshot_id`, linked to the audit row |
 | Restore | `list_snapshots`, `diff_snapshot`, `restore_snapshot` (itself snapshotted, so restore is undoable). Restores run as a compensating transaction, not row overwrite, when later changes touched the same rows → conflict report |
-| Destructive | Delete tenant, purge data, rotate keys, mass refunds: two-person rule (second admin confirms in console) + typed confirmation phrase |
+| Destructive | Delete tenant, purge data, rotate keys, mass refunds: two-person rule. A high-risk request is approved by a second admin and executed from the console |
 | Rate | Hard cap on writes per minute; kill switch flag disables all writes |
 | Audit | Everything, plus Merkle-anchored daily |
 
@@ -105,6 +109,6 @@ defineTool({
 });
 ```
 
-The guard order above is the registry's. Destructive mode, dry run and snapshots belong to the Platform MCP and are not built.
+The guard order above is the registry's. Destructive mode, dry run and snapshots belong to the Platform MCP and are not built. The Platform MCP uses the same guard without suspension, plan and permission checks (`createPlatformToolRegistry`); its confirm tokens are also bound to the passkey sign-in.
 
 Transport: Streamable HTTP. Stateless handlers; confirmation tokens and rate limits live in Redis.

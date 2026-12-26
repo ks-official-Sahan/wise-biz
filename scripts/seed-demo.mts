@@ -82,6 +82,8 @@ async function main(): Promise<void> {
       mailer: createMailer(env),
       consoleUrl: env.CONSOLE_URL,
       logger: { error: (obj, msg) => console.error(msg, obj) },
+      // The demo users are never platform admins.
+      isPlatformAdmin: () => Promise.resolve(false),
       rpId: env.AUTH_RP_ID,
       rpOrigins: env.CORS_ORIGINS.filter((o) => o !== "*"),
     });

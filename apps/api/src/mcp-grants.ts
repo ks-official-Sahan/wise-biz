@@ -1,9 +1,17 @@
 import { createRoute, z } from "@hono/zod-openapi";
 import { defineEvent } from "@wise-biz/contracts";
-import { appendAudit, appendOutbox, withTenantTx } from "@wise-biz/db";
+import { appendAudit, appendOutbox, withTenantTx, withUserTx } from "@wise-biz/db";
 import { DomainError } from "@wise-biz/errors";
 import { uuidv7 } from "@wise-biz/ids";
-import { listMcpGrants, listUserMcpGrants, revokeMcpGrant } from "@wise-biz/module-identity";
+import {
+  listMcpGrants,
+  listUserMcpGrants,
+  listUserPlatformGrantIds,
+  PLATFORM_CONSENT_REFERENCE,
+  revokeMcpGrant,
+  revokePlatformGrants,
+} from "@wise-biz/module-identity";
+import { PLATFORM_AUDIT_SCOPE } from "@wise-biz/module-infra";
 import {
   asRouteResponse,
   permits,
@@ -79,32 +87,95 @@ function revocation(
   };
 }
 
+interface ResetPools {
+  pool: Parameters<typeof withTenantTx>[0];
+  identityPool: Parameters<typeof listUserMcpGrants>[0] &
+    Parameters<typeof revokePlatformGrants>[0];
+}
+
+/**
+ * Platform grants (ADR 0055) belong to no business: the delete and its audit rows (platform audit scope, no event)
+ * commit together. The revoke function takes the consent reference from app.tenant_id, which is how wb_app reaches
+ * these rows with no further privilege.
+ */
+async function revokeAllPlatformGrants(
+  pools: ResetPools,
+  userId: string,
+  requestId: string,
+): Promise<void> {
+  const grantIds = await listUserPlatformGrantIds(pools.identityPool, userId);
+  if (grantIds.length > 0) {
+    await withUserTx(pools.pool, { userId, requestId }, async (tx) => {
+      const scope = (value: string) =>
+        tx.query("select set_config('app.tenant_id', $1, true)", [value]);
+      await scope(PLATFORM_CONSENT_REFERENCE);
+      const audit: AuditEntry[] = [];
+      for (const grantId of grantIds) {
+        const revoked = await revokeMcpGrant(tx, { grantId, ownerId: userId });
+        if (revoked === null) continue;
+        audit.push({
+          actorType: "user",
+          actorId: userId,
+          action: "identity.platform_grant.revoked",
+          entity: "identity.platform_grant",
+          entityId: grantId,
+          before: revoked,
+          requestId,
+        });
+      }
+      await scope(PLATFORM_AUDIT_SCOPE);
+      await appendAudit(tx, audit);
+    });
+  }
+  // Tokens with no consent left.
+  await revokePlatformGrants(pools.identityPool, userId);
+}
+
 /**
  * Password reset: disconnects every client the user had connected, in each of their businesses, so a client set up by
  * whoever held the old password loses access. One transaction per business, each with its audit rows and events.
  */
-export async function revokeAllMcpGrants(
-  pools: {
-    pool: Parameters<typeof withTenantTx>[0];
-    identityPool: Parameters<typeof listUserMcpGrants>[0];
-  },
-  userId: string,
-): Promise<void> {
+export async function revokeAllMcpGrants(pools: ResetPools, userId: string): Promise<void> {
   const requestId = uuidv7();
-  const grants = await listUserMcpGrants(pools.identityPool, userId);
-  for (const tenantId of new Set(grants.map((g) => g.tenantId))) {
-    await withTenantTx(pools.pool, { tenantId, userId, requestId }, async (tx) => {
-      for (const { grantId } of grants.filter((g) => g.tenantId === tenantId)) {
-        // Null: already gone with an earlier row of the same client.
-        const revoked = await revokeMcpGrant(tx, { grantId, ownerId: userId });
-        if (revoked === null) continue;
-        const by = { tenantId, userId, requestId, now: new Date(), id: uuidv7() };
-        const { audit, event } = revocation(grantId, revoked, by);
-        await appendAudit(tx, [{ ...audit, actorType: "user", actorId: userId, requestId }]);
-        await appendOutbox(tx, [event]);
-      }
-    });
+  const failures: unknown[] = [];
+  // Every step runs even when another failed: the reset link is spent, so nothing runs this again.
+  const attempt = async (step: () => Promise<void>): Promise<void> => {
+    try {
+      await step();
+    } catch (err) {
+      failures.push(err);
+    }
+  };
+  await attempt(() => revokeAllPlatformGrants(pools, userId, requestId));
+  await attempt(async () => {
+    const grants = await listUserMcpGrants(pools.identityPool, userId);
+    for (const tenantId of new Set(grants.map((g) => g.tenantId))) {
+      const grantIds = grants.filter((g) => g.tenantId === tenantId).map((g) => g.grantId);
+      await attempt(() => revokeBusinessGrants(pools, { tenantId, userId, requestId }, grantIds));
+    }
+  });
+  if (failures.length > 0) {
+    throw new AggregateError(failures, "Disconnecting the user's MCP clients failed in part");
   }
+}
+
+async function revokeBusinessGrants(
+  pools: ResetPools,
+  ctx: { tenantId: string; userId: string; requestId: string },
+  grantIds: readonly string[],
+): Promise<void> {
+  const { userId, requestId } = ctx;
+  await withTenantTx(pools.pool, ctx, async (tx) => {
+    for (const grantId of grantIds) {
+      // Null: already gone with an earlier row of the same client.
+      const revoked = await revokeMcpGrant(tx, { grantId, ownerId: userId });
+      if (revoked === null) continue;
+      const by = { ...ctx, now: new Date(), id: uuidv7() };
+      const { audit, event } = revocation(grantId, revoked, by);
+      await appendAudit(tx, [{ ...audit, actorType: "user", actorId: userId, requestId }]);
+      await appendOutbox(tx, [event]);
+    }
+  });
 }
 
 /** Before validation: a caller with no business gets 401 or 404, never a 422 that confirms the route. */

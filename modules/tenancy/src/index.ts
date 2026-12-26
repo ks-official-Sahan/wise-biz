@@ -9,6 +9,7 @@ import { TENANCY_EVENTS } from "./events.ts";
 import { TENANCY_PERMISSIONS } from "./permissions.ts";
 
 import type { ActiveTenantSetter, Membership } from "./ports/tenancy-repository.ts";
+import type { TxHandle } from "@wise-biz/db";
 import type { WbModule } from "@wise-biz/module-kit";
 import type { PolicyRow } from "@wise-biz/policy";
 import type pg from "pg";
@@ -78,6 +79,18 @@ export function tenantAiEnabled(
     { tenantId, requestId },
     async (tx) => (await repo.getSetting(tx, tenantId, "ai.enabled")) === true,
   );
+}
+
+/** The business itself, for platform staff. Run in that tenant's scope. null = no such tenant. Index: tenants_pkey. */
+export async function readTenant(
+  tx: Pick<TxHandle, "query">,
+  tenantId: string,
+): Promise<{ name: string; status: string } | null> {
+  const r = await tx.query<{ name: string; status: string }>(
+    "select name, status from tenancy.tenants where tenant_id = $1",
+    [tenantId],
+  );
+  return r.rows[0] ?? null;
 }
 
 /** What the API kernel needs from tenancy to resolve a request. */

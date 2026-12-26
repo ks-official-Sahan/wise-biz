@@ -39,6 +39,8 @@ export type PolicyRowsLoader = (
 /** Who holds the reserved platform_admin role; asked only for /v1/platform/* requests. */
 export interface PlatformAdminLookup {
   isPlatformAdmin(userId: string, requestId: string): Promise<boolean>;
+  /** Whether this session signed in with a passkey in the last 60 minutes. The role is not granted without it. */
+  hasRecentPasskey(sessionId: string, userId: string): Promise<boolean>;
 }
 
 /** What the kernel needs from Redis (policy cache + rate limiter). Every call may reject; callers decide fail-open/closed. */
