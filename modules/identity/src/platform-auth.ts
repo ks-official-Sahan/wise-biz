@@ -143,7 +143,8 @@ export function createPlatformAuth(
             !(await hasRecentPasskey(pool, session.id, user.id)),
           consentReferenceId: () => PLATFORM_CONSENT_REFERENCE,
         },
-        // Runs for every access token, at code exchange and at every refresh.
+        // Runs for every JWT access token, at code exchange and at every refresh. An opaque token would skip it, but
+        // none can be issued here: without `resource` both grants fall back to the one authorize pinned.
         extensions: [
           {
             claims: {
