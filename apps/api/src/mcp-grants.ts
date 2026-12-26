@@ -137,33 +137,45 @@ async function revokeAllPlatformGrants(
  */
 export async function revokeAllMcpGrants(pools: ResetPools, userId: string): Promise<void> {
   const requestId = uuidv7();
-  try {
-    await revokeAllPlatformGrants(pools, userId, requestId);
-  } finally {
-    // Also when the platform step failed: the reset link is spent, so nothing runs this again.
-    await revokeBusinessGrants(pools, userId, requestId);
+  const failures: unknown[] = [];
+  // Every step runs even when another failed: the reset link is spent, so nothing runs this again.
+  const attempt = async (step: () => Promise<void>): Promise<void> => {
+    try {
+      await step();
+    } catch (err) {
+      failures.push(err);
+    }
+  };
+  await attempt(() => revokeAllPlatformGrants(pools, userId, requestId));
+  await attempt(async () => {
+    const grants = await listUserMcpGrants(pools.identityPool, userId);
+    for (const tenantId of new Set(grants.map((g) => g.tenantId))) {
+      const grantIds = grants.filter((g) => g.tenantId === tenantId).map((g) => g.grantId);
+      await attempt(() => revokeBusinessGrants(pools, { tenantId, userId, requestId }, grantIds));
+    }
+  });
+  if (failures.length > 0) {
+    throw new AggregateError(failures, "Disconnecting the user's MCP clients failed in part");
   }
 }
 
 async function revokeBusinessGrants(
   pools: ResetPools,
-  userId: string,
-  requestId: string,
+  ctx: { tenantId: string; userId: string; requestId: string },
+  grantIds: readonly string[],
 ): Promise<void> {
-  const grants = await listUserMcpGrants(pools.identityPool, userId);
-  for (const tenantId of new Set(grants.map((g) => g.tenantId))) {
-    await withTenantTx(pools.pool, { tenantId, userId, requestId }, async (tx) => {
-      for (const { grantId } of grants.filter((g) => g.tenantId === tenantId)) {
-        // Null: already gone with an earlier row of the same client.
-        const revoked = await revokeMcpGrant(tx, { grantId, ownerId: userId });
-        if (revoked === null) continue;
-        const by = { tenantId, userId, requestId, now: new Date(), id: uuidv7() };
-        const { audit, event } = revocation(grantId, revoked, by);
-        await appendAudit(tx, [{ ...audit, actorType: "user", actorId: userId, requestId }]);
-        await appendOutbox(tx, [event]);
-      }
-    });
-  }
+  const { userId, requestId } = ctx;
+  await withTenantTx(pools.pool, ctx, async (tx) => {
+    for (const grantId of grantIds) {
+      // Null: already gone with an earlier row of the same client.
+      const revoked = await revokeMcpGrant(tx, { grantId, ownerId: userId });
+      if (revoked === null) continue;
+      const by = { ...ctx, now: new Date(), id: uuidv7() };
+      const { audit, event } = revocation(grantId, revoked, by);
+      await appendAudit(tx, [{ ...audit, actorType: "user", actorId: userId, requestId }]);
+      await appendOutbox(tx, [event]);
+    }
+  });
 }
 
 /** Before validation: a caller with no business gets 401 or 404, never a 422 that confirms the route. */

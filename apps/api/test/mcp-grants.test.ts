@@ -305,6 +305,35 @@ describe("connected MCP clients API", () => {
     ).toBe(1);
   });
 
+  it("disconnects the other businesses when one fails, and reports every failure", async () => {
+    const [broken, fine, alsoBroken] = [uuidv7(), uuidv7(), uuidv7()];
+    const g = await connected(broken);
+    for (const tenant of [fine, alsoBroken]) {
+      const more = await connected(tenant);
+      await admin.query("update identity.oauth_consents set user_id = $2 where client_id = $1", [
+        more.clientId,
+        g.userId,
+      ]);
+    }
+    const identityPool = createPool(db.url("identity"), { max: 1 });
+    await admin.query(
+      `create policy test_broken on audit.audit_log as restrictive for insert to wb_app
+         with check (tenant_id not in ('${broken}', '${alsoBroken}'))`,
+    );
+    try {
+      const failure = await revokeAllMcpGrants({ pool, identityPool }, g.userId).then(
+        () => null,
+        (err: unknown) => err,
+      );
+      expect(failure).toBeInstanceOf(AggregateError);
+      expect((failure as AggregateError).errors).toHaveLength(2);
+    } finally {
+      await admin.query("drop policy test_broken on audit.audit_log");
+      await identityPool.end();
+    }
+    expect(await Promise.all([broken, fine, alsoBroken].map(consents))).toEqual([1, 0, 1]);
+  });
+
   it("answers 404 for another member, another business and no business, and changes nothing", async () => {
     const tenant = uuidv7();
     const g = await connected(tenant);
