@@ -23,7 +23,9 @@ import {
   shopperEnv,
   webauthnEnv,
   storeMcpEnv,
+  platformMcpEnv,
 } from "@wise-biz/env";
+import { uuidv7 } from "@wise-biz/ids";
 import { createMailer, mailerLogHooks } from "@wise-biz/mailer";
 import { createCustomerContactLookup, envKeyWrapper } from "@wise-biz/module-customers";
 import {
@@ -59,6 +61,7 @@ import type { EnvSource } from "@wise-biz/env";
 import type { AddressInfo } from "node:net";
 
 const CLOSE_GRACE_MS = 5000;
+export const PLATFORM_MCP_CLIENT_ID = "wise-biz-platform-mcp";
 
 export const API_ENV = {
   ...databaseEnv,
@@ -82,6 +85,8 @@ export const API_ENV = {
   ...entitlementEnv,
   // Public URL of apps/mcp-store (the same value it runs with). Set: the API is its OAuth server (ADR 0049).
   STORE_MCP_URL: storeMcpEnv.STORE_MCP_URL,
+  // Public URL of the platform MCP server. Set: the API is its OAuth server for platform staff (ADR 0055).
+  ...platformMcpEnv,
 };
 
 export interface RunningServer {
@@ -217,6 +222,7 @@ export async function startServer(
     runningGuard = guard;
     await guard.start();
 
+    const tenancy = createTenancyPorts(pool);
     const identity = createIdentity({
       pool: identityPool,
       secret: env.AUTH_SECRET,
@@ -231,8 +237,15 @@ export async function startServer(
       ...(env.STORE_MCP_URL === undefined
         ? {}
         : { mcp: mcpOptions(env.STORE_MCP_URL, env.CONSOLE_URL) }),
+      ...(env.PLATFORM_MCP_URL === undefined
+        ? {}
+        : {
+            platform: {
+              ...platformOptions(env.PLATFORM_MCP_URL, env.CONSOLE_URL),
+              isPlatformAdmin: (userId: string) => tenancy.isPlatformAdmin(userId, uuidv7()),
+            },
+          }),
     });
-    const tenancy = createTenancyPorts(pool);
     const kernelRedis = nodeRedisKernel(redis);
     const app = createApp({
       modules: createModules(
@@ -351,6 +364,19 @@ function mcpOptions(resource: string, consoleUrl: string) {
     loginPage: picker,
     tenantPage: picker,
     consentPage: `${base}/connect/consent`,
+  };
+}
+
+/** The pre-registered client of the platform MCP (ADR 0055) and the console pages of its OAuth flow. */
+function platformOptions(resource: string, consoleUrl: string) {
+  const base = `${consoleUrl.replace(/\/+$/, "")}/connect/platform`;
+  return {
+    resource,
+    passkeyPage: `${base}/passkey`,
+    consentPage: `${base}/consent`,
+    clientId: PLATFORM_MCP_CLIENT_ID,
+    // Loopback only; the port of a native client may differ from the registered one.
+    redirectUris: ["http://127.0.0.1:8976/callback", "http://localhost:8976/callback"],
   };
 }
 

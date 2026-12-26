@@ -8,6 +8,7 @@ export {
   chainerEnv,
   consoleEnv,
   storeMcpEnv,
+  platformMcpEnv,
   customerEnv,
   mcpAuditEnv,
   entitlementEnv,

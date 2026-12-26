@@ -3,7 +3,12 @@ import { defineEvent } from "@wise-biz/contracts";
 import { appendAudit, appendOutbox, withTenantTx } from "@wise-biz/db";
 import { DomainError } from "@wise-biz/errors";
 import { uuidv7 } from "@wise-biz/ids";
-import { listMcpGrants, listUserMcpGrants, revokeMcpGrant } from "@wise-biz/module-identity";
+import {
+  listMcpGrants,
+  listUserMcpGrants,
+  revokeMcpGrant,
+  revokePlatformGrants,
+} from "@wise-biz/module-identity";
 import {
   asRouteResponse,
   permits,
@@ -86,10 +91,13 @@ function revocation(
 export async function revokeAllMcpGrants(
   pools: {
     pool: Parameters<typeof withTenantTx>[0];
-    identityPool: Parameters<typeof listUserMcpGrants>[0];
+    identityPool: Parameters<typeof listUserMcpGrants>[0] &
+      Parameters<typeof revokePlatformGrants>[0];
   },
   userId: string,
 ): Promise<void> {
+  // Platform grants have no business, so no tenant transaction, audit row or event (ADR 0055).
+  await revokePlatformGrants(pools.identityPool, userId);
   const requestId = uuidv7();
   const grants = await listUserMcpGrants(pools.identityPool, userId);
   for (const tenantId of new Set(grants.map((g) => g.tenantId))) {

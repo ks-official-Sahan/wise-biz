@@ -13,3 +13,12 @@ export { createOAuthGrants, OAUTH_GRANT_SQL } from "./oauth-grants.ts";
 export type { OAuthGrants } from "./oauth-grants.ts";
 export { listMcpGrants, listUserMcpGrants, revokeMcpGrant } from "./mcp-grants.ts";
 export type { McpGrant, McpGrantTx, RevokedMcpGrant } from "./mcp-grants.ts";
+export { PLATFORM_AUTH_BASE_PATH } from "./platform-auth.ts";
+export type { PlatformAuthOptions } from "./platform-auth.ts";
+export {
+  createPlatformGrants,
+  PLATFORM_CONSENT_REFERENCE,
+  PLATFORM_GRANT_SQL,
+  revokePlatformGrants,
+} from "./platform-grants.ts";
+export type { PlatformGrants } from "./platform-grants.ts";

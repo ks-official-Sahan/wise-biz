@@ -193,6 +193,11 @@ export const storeMcpEnv = {
   MCP_ORIGIN: z.url().optional(),
 };
 
+/** The platform MCP server's public URL (ADR 0055): the audience of platform-staff access tokens. */
+export const platformMcpEnv = {
+  PLATFORM_MCP_URL: z.url().optional(),
+};
+
 /** WebAuthn relying-party id: a bare hostname, no scheme or port. */
 export const webauthnEnv = {
   AUTH_RP_ID: z
