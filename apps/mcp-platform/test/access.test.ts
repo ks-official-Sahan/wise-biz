@@ -160,6 +160,18 @@ describe("Cloudflare Access gate", () => {
     expect(t.state.hits).toBe(2);
   });
 
+  it("answers 404 to a kid the team does not publish, downloading again only after the pause", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const [known, stranger] = await Promise.all([signer("k1"), signer("k9")]);
+    const t = await team(known);
+    expect(await status(t.gate, await token(known, t.domain))).toBe("passed");
+    expect(await status(t.gate, await token(stranger, t.domain))).toBe(404);
+    expect(t.state.hits).toBe(1);
+    vi.advanceTimersByTime(31_000);
+    expect(await status(t.gate, await token(stranger, t.domain))).toBe(404);
+    expect(t.state.hits).toBe(2);
+  });
+
   it.each<[string, (t: Awaited<ReturnType<typeof team>>) => Promise<void>]>([
     ["refuses the connection", (t) => t.down()],
     [
