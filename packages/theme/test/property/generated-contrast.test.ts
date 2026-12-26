@@ -40,5 +40,6 @@ describe("generated theme contrast (property)", () => {
         expect(validateTheme(resolveTheme({ platform: theme }))).toEqual([]);
       }),
     );
-  });
+    // 300 themes take about 5 s on a busy CI runner, the default limit.
+  }, 30_000);
 });
