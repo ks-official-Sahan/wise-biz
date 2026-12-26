@@ -234,17 +234,13 @@ export async function startServer(
       rpId: env.AUTH_RP_ID,
       rpOrigins: origins,
       onPasswordReset: (userId) => revokeAllMcpGrants({ pool, identityPool }, userId),
+      isPlatformAdmin: (userId) => tenancy.isPlatformAdmin(userId, uuidv7()),
       ...(env.STORE_MCP_URL === undefined
         ? {}
         : { mcp: mcpOptions(env.STORE_MCP_URL, env.CONSOLE_URL) }),
       ...(env.PLATFORM_MCP_URL === undefined
         ? {}
-        : {
-            platform: {
-              ...platformOptions(env.PLATFORM_MCP_URL, env.CONSOLE_URL),
-              isPlatformAdmin: (userId: string) => tenancy.isPlatformAdmin(userId, uuidv7()),
-            },
-          }),
+        : { platform: platformOptions(env.PLATFORM_MCP_URL, env.CONSOLE_URL) }),
     });
     const kernelRedis = nodeRedisKernel(redis);
     const app = createApp({

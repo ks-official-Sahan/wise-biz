@@ -171,6 +171,7 @@ describe("review hardening", () => {
       consoleUrl: "http://localhost:3001",
       logger: { error: () => undefined },
       rpId: "localhost",
+      isPlatformAdmin: () => Promise.resolve(false),
       rpOrigins: [ORIGIN],
     });
     expect(await broken.getSession(headers)).not.toBeNull();

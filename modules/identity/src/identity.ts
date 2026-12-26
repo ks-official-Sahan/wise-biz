@@ -8,6 +8,7 @@ import { APIError, createAuthMiddleware } from "better-auth/api";
 import { jwt, twoFactor } from "better-auth/plugins";
 import { drizzle } from "drizzle-orm/node-postgres";
 
+import { createPasskeyEnrolment } from "./passkey-enrolment.ts";
 import { checkPassword, PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH } from "./password-policy.ts";
 import {
   AUTHORIZATION_PATHS,
@@ -62,6 +63,11 @@ export interface CreateIdentityOptions {
   mcp?: McpAuthOptions;
   /** Adds the platform-staff authorization server (docs/adr/0055). Absent: none. */
   platform?: PlatformAuthOptions;
+  /**
+   * The kernel's platform-admin lookup, at request time. It gates passkey enrolment (with or without `platform`) and
+   * the platform issuer (docs/adr/0055). An error refuses the request.
+   */
+  isPlatformAdmin: (userId: string) => Promise<boolean>;
   /** Runs after a password reset: the composition root revokes the user's connected MCP clients. */
   onPasswordReset?: (userId: string) => Promise<void>;
   /** Where a failed mail send is logged (the app's pino logger). Gets the mail kind and error class only. */
@@ -179,6 +185,27 @@ function mcpPlugins(o: McpAuthOptions) {
 export function createIdentity(opts: CreateIdentityOptions): IdentityPort {
   const db = drizzle(opts.pool, { schema });
 
+  const adapterConfig: Parameters<typeof drizzleAdapter>[1] = {
+    provider: "pg",
+    schema: {
+      users: schema.users,
+      sessions: schema.sessions,
+      accounts: schema.accounts,
+      verifications: schema.verifications,
+      // Model names below are the ones passed to the plugins (twoFactorTable, passkey modelName).
+      two_factors: schema.twoFactors,
+      passkeys: schema.passkeys,
+      jwks: schema.jwks,
+      oauthClient: schema.oauthClients,
+      oauthResource: schema.oauthResources,
+      oauthClientResource: schema.oauthClientResources,
+      oauthRefreshToken: schema.oauthRefreshTokens,
+      oauthAccessToken: schema.oauthAccessTokens,
+      oauthConsent: schema.oauthConsents,
+      oauthClientAssertion: schema.oauthClientAssertions,
+    },
+  };
+
   // Common to both authorization servers: same secret, tables, session cookie and rules.
   const shared = {
     appName: "wise-biz",
@@ -186,26 +213,7 @@ export function createIdentity(opts: CreateIdentityOptions): IdentityPort {
     secret: opts.secret,
     // A wildcard would let any site pass Better Auth's own CSRF check; never forward one.
     trustedOrigins: opts.trustedOrigins.filter((o) => o !== "*"),
-    database: drizzleAdapter(db, {
-      provider: "pg",
-      schema: {
-        users: schema.users,
-        sessions: schema.sessions,
-        accounts: schema.accounts,
-        verifications: schema.verifications,
-        // Model names below are the ones passed to the plugins (twoFactorTable, passkey modelName).
-        two_factors: schema.twoFactors,
-        passkeys: schema.passkeys,
-        jwks: schema.jwks,
-        oauthClient: schema.oauthClients,
-        oauthResource: schema.oauthResources,
-        oauthClientResource: schema.oauthClientResources,
-        oauthRefreshToken: schema.oauthRefreshTokens,
-        oauthAccessToken: schema.oauthAccessTokens,
-        oauthConsent: schema.oauthConsents,
-        oauthClientAssertion: schema.oauthClientAssertions,
-      },
-    }),
+    database: drizzleAdapter(db, adapterConfig),
     user: { modelName: "users" },
     session: {
       modelName: "sessions",
@@ -241,9 +249,18 @@ export function createIdentity(opts: CreateIdentityOptions): IdentityPort {
     },
   } satisfies BetterAuthOptions;
 
+  const enrolment = createPasskeyEnrolment({
+    pool: opts.pool,
+    db,
+    adapterConfig,
+    isPlatformAdmin: opts.isPlatformAdmin,
+  });
+
   const auth = betterAuth({
     ...shared,
-    ...(opts.platform && { database: withoutPlatform(shared.database, opts.platform) }),
+    database: enrolment.adapter(
+      opts.platform ? withoutPlatform(shared.database, opts.platform) : shared.database,
+    ),
     basePath: AUTH_BASE_PATH,
     emailAndPassword: {
       enabled: true,
@@ -332,7 +349,8 @@ export function createIdentity(opts: CreateIdentityOptions): IdentityPort {
       ...(opts.mcp ? mcpPlugins(opts.mcp) : []),
     ],
     hooks: {
-      before: createAuthMiddleware((ctx) => {
+      before: createAuthMiddleware(async (ctx) => {
+        await enrolment.before(ctx);
         if (
           opts.platform &&
           AUTHORIZATION_PATHS.has(ctx.path) &&
@@ -421,9 +439,12 @@ export function createIdentity(opts: CreateIdentityOptions): IdentityPort {
       );
       return new Map(res.rows.map((r) => [r.id, r.name]));
     },
-    handler: (req) => auth.handler(req),
+    handler: (req) => enrolment.run(() => auth.handler(req)),
     ...(opts.platform && {
-      platformHandler: createPlatformAuth(shared, opts.pool, opts.platform),
+      platformHandler: createPlatformAuth(shared, opts.pool, {
+        ...opts.platform,
+        isPlatformAdmin: opts.isPlatformAdmin,
+      }),
     }),
   };
 }

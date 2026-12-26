@@ -54,6 +54,7 @@ export async function startIdentity(): Promise<IdentityHarness> {
     logger: { error: () => undefined },
     rpId: RP_ID,
     rpOrigins: [ORIGIN],
+    isPlatformAdmin: () => Promise.resolve(false),
   };
   const identity = createIdentity(base);
   const extraPools: pg.Pool[] = [];

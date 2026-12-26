@@ -21,7 +21,6 @@ export interface PlatformAuthOptions {
   /** The one pre-registered public PKCE client. */
   clientId: string;
   redirectUris: string[];
-  isPlatformAdmin(userId: string): Promise<boolean>;
 }
 
 const ACCESS_TOKEN_SECONDS = 10 * 60;
@@ -120,7 +119,7 @@ async function provisionClient(pool: pg.Pool, o: PlatformAuthOptions): Promise<v
 export function createPlatformAuth(
   shared: Omit<BetterAuthOptions, "basePath" | "plugins" | "hooks">,
   pool: pg.Pool,
-  o: PlatformAuthOptions,
+  o: PlatformAuthOptions & { isPlatformAdmin(userId: string): Promise<boolean> },
 ): (req: Request) => Promise<Response> {
   const notFound = () => new APIError("NOT_FOUND");
   const auth = betterAuth({

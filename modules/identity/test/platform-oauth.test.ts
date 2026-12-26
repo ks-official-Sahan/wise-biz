@@ -49,8 +49,8 @@ beforeAll(async () => {
       consentPage: "/platform/consent",
       clientId: CLIENT,
       redirectUris: [REDIRECT],
-      isPlatformAdmin: (userId) => Promise.resolve(admins.has(userId)),
     },
+    isPlatformAdmin: (userId) => Promise.resolve(admins.has(userId)),
   });
   grants = createPlatformGrants(h.identityPool);
 }, 180_000);
@@ -219,7 +219,11 @@ async function person(admin = true) {
   await signUpVerified(h, email);
   const password = await signedInJar(h, email);
   const { userId } = await sessionOf(password);
-  if (admin) admins.add(userId);
+  if (admin) {
+    admins.add(userId);
+    // An operator's permit: an admin cannot enrol a first passkey without one.
+    await h.adminPool.query("insert into identity.passkey_permits (user_id) values ($1)", [userId]);
+  }
   const authenticator = new SoftAuthenticator(RP_ID, ORIGIN);
   const options = await call(identity, "GET", "/passkey/generate-register-options", {
     jar: password,
@@ -452,8 +456,8 @@ describe("platform OAuth", () => {
         consentPage: "/platform/consent",
         clientId: CLIENT,
         redirectUris: [REDIRECT],
-        isPlatformAdmin: () => Promise.resolve(true),
       },
+      isPlatformAdmin: () => Promise.resolve(true),
     });
     const res = await alone.platformHandler?.(new Request(`${ORIGIN}${BASE}/jwks`));
     expect(res?.status).toBe(200);
