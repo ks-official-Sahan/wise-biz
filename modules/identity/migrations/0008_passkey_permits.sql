@@ -39,14 +39,18 @@ CREATE TRIGGER passkey_permit_used AFTER DELETE ON identity.passkey_permits
   FOR EACH ROW WHEN (current_user <> 'wb_migrator') EXECUTE FUNCTION identity.passkey_permit_used();
 
 -- A platform admin adding a passkey without a permit (after a recent passkey sign-in) is audited too. Called in the
--- transaction that stores the passkey; it records only a passkey that exists.
+-- transaction that stores the passkey; it records only a passkey that exists, with a session in which its owner signed in
+-- with a passkey.
 CREATE FUNCTION identity.record_admin_passkey(p_passkey uuid, p_session uuid) RETURNS void
   LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
   caller_scope text := current_setting('app.tenant_id', true);
   owner_id uuid;
 BEGIN
-  SELECT user_id INTO STRICT owner_id FROM identity.passkeys WHERE id = p_passkey;
+  SELECT k.user_id INTO STRICT owner_id
+    FROM identity.passkeys k
+    JOIN identity.passkey_verifications v ON v.session_id = p_session AND v.user_id = k.user_id
+   WHERE k.id = p_passkey;
   PERFORM set_config('app.tenant_id', '00000000-0000-7000-8000-000000000000', true);
   INSERT INTO audit.audit_log (tenant_id, actor_type, actor_id, action, entity, entity_id, after, request_id)
   VALUES ('00000000-0000-7000-8000-000000000000', 'user', owner_id::text, 'identity.admin_passkey.added',

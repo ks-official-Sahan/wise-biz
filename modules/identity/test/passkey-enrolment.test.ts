@@ -165,6 +165,26 @@ describe("passkey enrolment for platform admins", () => {
     ]);
   });
 
+  it("records an added passkey only for a session its owner signed in to with a passkey", async () => {
+    const user = await enrolled();
+    const other = await enrolled();
+    const passkey = await h.adminPool.query<{ id: string }>(
+      "select id from identity.passkeys where user_id = $1",
+      [user.userId],
+    );
+    const theirs = await identity.getSession(other.passkeyJar.sessionHeaders());
+    // Another person's session, and the owner's own password session.
+    for (const sessionId of [theirs?.sessionId, user.sessionId]) {
+      await expect(
+        h.adminPool.query("select identity.record_admin_passkey($1, $2)", [
+          passkey.rows[0]?.id,
+          sessionId,
+        ]),
+      ).rejects.toThrow("query returned no rows");
+    }
+    expect(await passkeysAdded(user.userId)).toEqual([]);
+  });
+
   it("stores no admin passkey when its audit row cannot be written", async () => {
     const user = await enrolled();
     const send = await prepare(user.passkeyJar);
