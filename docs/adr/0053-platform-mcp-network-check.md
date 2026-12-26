@@ -21,15 +21,11 @@ The platform MCP server reads across businesses, so a passkey sign-in (ADR 0055)
 - Keys are cached for 10 minutes. During an outage of the keys endpoint the last good set keeps verifying, for as long as the process runs, and each request first waits for the download to fail (at most 5 s). A new `kid` is looked up at most every 30 s.
 
 ## Not verified
-Gate before launch: the staging smoke test in the runbook. Official Cloudflare documentation does not settle:
+Gate before launch: the staging smoke test in the runbook. Official documentation (Cloudflare One "Access controls", read 2026-12-26) does not settle:
 - **Tunnel.** Whether a certificate policy works for a hostname served through a Tunnel. The mutual TLS page does not mention Tunnel.
+- **Revocation.** Whether removing a Common Name and revoking existing tokens ends a session already issued to a certificate. The documentation describes identity sessions.
+- **The client.** Whether the AI client presents its certificate on MCP traffic. Claude Code documents it for MCP sign-in requests.
 - **The assertion.** Whether Access sends this header for a request authorised only by a certificate, and with which claims. The mutual TLS page shows that such a request receives the `CF_Authorization` cookie, but the token page lists payloads for identity and service-token logins only. The server therefore requires no claim beyond `iss`, `aud` and `exp`.
-
-## Sources
-Read 2026-12-26, under `https://developers.cloudflare.com/cloudflare-one/access-controls/`:
-- `service-credentials/mutual-tls-authentication/` (plans, policy, CA, revocation)
-- `applications/http-apps/authorization-cookie/validating-json/` (header, keys, `iss`, `aud`, rotation every 6 weeks with 7 days overlap)
-- `applications/http-apps/authorization-cookie/application-token/` (claims)
 
 ## Consequences
 - Operators need a client that can present a client certificate.

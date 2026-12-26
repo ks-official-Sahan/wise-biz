@@ -77,7 +77,7 @@ The same applies to `wb_platform` (ADR 0051): run the script **before** `pnpm db
 
 The same applies to `wb_store_mcp` (ADR 0052): run the script **before** `pnpm db:migrate`, then add `DATABASE_STORE_MCP_URL` to the Store MCP server's secrets.
 
-The same applies to `wb_platform_mcp` (ADR 0056). Its server is not deployable yet; the migrations still need the role.
+The same applies to `wb_platform_mcp` (ADR 0056). Its server is not launched yet (`platform-mcp-access.md`); the migrations need the role either way.
 
 `infra/neon/provision-roles.sql` is the same definition for people who prefer `psql`; you do not need it. It stops at once, before changing anything, if the database you are connected to is not the one named by `dbname`. Never run the dev setup (`infra/docker/postgres/init/001-roles-db.sql`): it makes the same roles with passwords equal to their names.
 

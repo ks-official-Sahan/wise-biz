@@ -70,7 +70,8 @@ First follow `deployment.md`, "Release that adds `wb_platform_mcp`". Then set, i
 | `CF_ACCESS_TEAM_DOMAIN` | `https://<team>.cloudflareaccess.com`, no slash at the end |
 | `CF_ACCESS_AUD` | the AUD tag from step 3 |
 | `PLATFORM_MCP_URL` | `https://platform.example.com/mcp` (set the same value on the API) |
-| `AUTH_URL`, `AUTH_INTERNAL_URL` | the console's public URL; the API's address inside the network |
+| `AUTH_URL` | the same value as on the API |
+| `AUTH_INTERNAL_URL` | the API's address inside the network |
 | `DATABASE_PLATFORM_MCP_URL`, `REDIS_URL`, `MCP_AUDIT_HASH_KEY` | as for the other services |
 | `PLATFORM_MCP_PORT` | `3004` |
 
@@ -90,7 +91,19 @@ P=https://platform.example.com/.well-known/oauth-protected-resource/mcp
 | Server directly, no header (run on the server) | `curl -i http://localhost:3004/.well-known/oauth-protected-resource/mcp` | `404` |
 | Server directly, forged header (on the server) | same, plus `-H "Cf-Access-Jwt-Assertion: forged"` | `404` |
 | Port from outside (another computer) | `curl -m 10 http://<server address>:3004/` | no connection |
-| Revocation | do step 9 with a spare certificate, then the first check with it | `403` |
+| Revocation | see below | `403` both times |
+
+**Revocation check.** With a spare certificate added to the policy, keep its session cookie, revoke it (step 9), then try both the certificate and the cookie:
+
+```bash
+curl -s -o /dev/null -c spare.cookies --cert spare.pem --key spare.key $P
+# do step 9 for the spare certificate, then:
+curl -i --cert spare.pem --key spare.key $P   # must show 403
+curl -i -b spare.cookies $P                    # must show 403
+rm spare.cookies
+```
+
+If either still shows `200`, do not launch.
 
 If the first check fails, the two points ADR 0053 lists as unverified are the suspects. Read the server log:
 
@@ -98,7 +111,7 @@ If the first check fails, the two points ADR 0053 lists as unverified are the su
 - `access keys unavailable` (503): the server cannot download the keys.
 - Nothing logged and `404`: Access let the request through without the header. **Stop. Do not launch**, and do not weaken the check; record the result and reopen ADR 0053.
 
-Also connect with the real AI client. Claude Code reads `CLAUDE_CODE_CLIENT_CERT` and `CLAUDE_CODE_CLIENT_KEY` (`https://code.claude.com/docs/en/network-config`). Sign-in also needs the console pages listed in ADR 0055, which do not exist yet.
+Also connect with the real AI client and call a tool: this check must pass too. Claude Code reads `CLAUDE_CODE_CLIENT_CERT` and `CLAUDE_CODE_CLIENT_KEY` (`https://code.claude.com/docs/en/network-config`). Its documentation says they apply to MCP sign-in requests; that it also presents the certificate on MCP tool traffic is not confirmed. Sign-in also needs the console pages listed in ADR 0055, which do not exist yet.
 
 ## 8. Renew a certificate
 
@@ -109,7 +122,7 @@ Repeat step 2 with a new name, add a Common Name rule for it, move the person to
 Cloudflare does not check a revocation list for you. Removing the name is what revokes.
 
 1. Edit the Access application's policy and delete the Include rule with that Common Name. Save.
-2. On the same application, choose **Revoke existing tokens**, which ends sessions already issued.
+2. On the same application, choose **Revoke existing tokens**, to end sessions already issued (step 7 checks that this works for certificate sessions).
 3. Test that the old certificate now gets `403`.
 4. If the person should lose platform access too: remove the platform-admin role (`scripts/platform-admin.mts`). It takes effect on the next request.
 
