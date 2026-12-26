@@ -150,7 +150,7 @@ The old Store MCP server keeps working after step 2: nothing is taken from `wb_a
 
 ## Platform admin passkeys
 
-A platform admin needs an operator's permit to enrol a first passkey, or to replace a lost one. The permit is for one signed-in session and allows one passkey within 15 minutes. The admin signs in, tries to add the passkey and is refused with a `sessionId` (`PASSKEY_PERMIT_REQUIRED`). They read it to you through a channel you trust. From a machine with the migrator URL:
+A platform admin needs an operator's permit to enrol a first passkey, or to replace a lost one. The permit is for one signed-in session and allows one passkey within 15 minutes. The admin signs in to the console, opens `/connect/platform/passkey` and chooses **Add a passkey**. The page shows a session ID. They read it to you through a channel you trust. From a machine with the migrator URL:
 
 ```bash
 DATABASE_MIGRATOR_URL=... node scripts/passkey-permit.mts <userId> <sessionId> <operator> <reason>
@@ -161,7 +161,7 @@ It refuses a user who is not a platform admin and a session that is not a live o
 Lost passkey:
 
 1. Confirm the request with the admin through a channel you trust, not only the account's email.
-2. The admin signs in with their password, deletes the lost passkey and revokes their other sessions. If the password may be known to someone else, change it first.
+2. The admin signs in with their password, deletes the lost passkey and revokes their other sessions. The console has no screen for either yet: both are `/v1/auth` calls. If the password may be known to someone else, change it first.
 3. The admin reads you the session id of the session they are in now. Run the command above.
 4. The admin adds the new passkey within 15 minutes, then signs in with it.
 

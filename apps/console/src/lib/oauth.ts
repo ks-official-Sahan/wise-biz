@@ -1,4 +1,4 @@
-/** Helpers of the Store MCP connect pages (ADR 0049). The query string is signed by the API: never rebuild it. */
+/** Helpers of the MCP connect pages (ADR 0049, 0055). The query string is signed by the API: never rebuild it. */
 
 const SCOPE_LABELS: Readonly<Record<string, string>> = {
   openid: "Confirm who you are",
@@ -30,6 +30,10 @@ export function redirectDestination(uri: string | null): string | null {
   const host = URL.parse(uri)?.host ?? "";
   return host === "" ? uri : host;
 }
+
+/** A platform request that expired, was refused, or belongs to an account without access: the API says 404 to all. */
+export const RESTART =
+  "That did not work. Start the connection again from your AI client. If it keeps failing, this account may not have platform access.";
 
 export function signInHref(path: `/connect/${string}`, search: string): `/sign-in?next=${string}` {
   return `/sign-in?next=${encodeURIComponent(`${path}${search}`)}`;

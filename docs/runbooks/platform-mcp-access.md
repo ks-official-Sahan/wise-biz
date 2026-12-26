@@ -111,7 +111,7 @@ If the first check fails, the two points ADR 0053 lists as unverified are the su
 - `access keys unavailable` (503): the server cannot download the keys.
 - Nothing logged and `404`: Access let the request through without the header. **Stop. Do not launch**, and do not weaken the check; record the result and reopen ADR 0053.
 
-Also connect with the real AI client and call a tool: this check must pass too. Claude Code reads `CLAUDE_CODE_CLIENT_CERT` and `CLAUDE_CODE_CLIENT_KEY` (`https://code.claude.com/docs/en/network-config`). Its documentation says they apply to MCP sign-in requests; that it also presents the certificate on MCP tool traffic is not confirmed. Sign-in also needs the console pages listed in ADR 0055, which do not exist yet.
+Also connect with the real AI client and call a tool: this check must pass too. Claude Code reads `CLAUDE_CODE_CLIENT_CERT` and `CLAUDE_CODE_CLIENT_KEY` (`https://code.claude.com/docs/en/network-config`). Its documentation says they apply to MCP sign-in requests; that it also presents the certificate on MCP tool traffic is not confirmed. Each admin first needs a passkey: `deployment.md`, "Platform admin passkeys".
 
 ## 8. Renew a certificate
 
