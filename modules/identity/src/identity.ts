@@ -9,7 +9,12 @@ import { jwt, twoFactor } from "better-auth/plugins";
 import { drizzle } from "drizzle-orm/node-postgres";
 
 import { checkPassword, PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH } from "./password-policy.ts";
-import { createPlatformAuth } from "./platform-auth.ts";
+import {
+  AUTHORIZATION_PATHS,
+  createPlatformAuth,
+  namesPlatform,
+  withoutPlatform,
+} from "./platform-auth.ts";
 import * as schema from "./schema.ts";
 
 import type { PlatformAuthOptions } from "./platform-auth.ts";
@@ -238,6 +243,7 @@ export function createIdentity(opts: CreateIdentityOptions): IdentityPort {
 
   const auth = betterAuth({
     ...shared,
+    ...(opts.platform && { database: withoutPlatform(shared.database, opts.platform) }),
     basePath: AUTH_BASE_PATH,
     emailAndPassword: {
       enabled: true,
@@ -324,6 +330,13 @@ export function createIdentity(opts: CreateIdentityOptions): IdentityPort {
     ],
     hooks: {
       before: createAuthMiddleware((ctx) => {
+        if (
+          opts.platform &&
+          AUTHORIZATION_PATHS.has(ctx.path) &&
+          namesPlatform(opts.platform, ctx.query, ctx.body)
+        ) {
+          return Promise.reject(new APIError("NOT_FOUND"));
+        }
         if (ctx.path === "/passkey/verify-authentication") {
           if (assertionUserVerified(ctx.body)) return Promise.resolve();
           return Promise.reject(

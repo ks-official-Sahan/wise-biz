@@ -6,6 +6,7 @@ import { jwt } from "better-auth/plugins";
 import { hasRecentPasskey, PLATFORM_CONSENT_REFERENCE } from "./platform-grants.ts";
 
 import type { BetterAuthOptions } from "better-auth";
+import type { drizzleAdapter } from "better-auth/adapters/drizzle";
 import type pg from "pg";
 
 /** The platform issuer's own base path, so its tokens never share an issuer with the Store MCP's. */
@@ -37,11 +38,51 @@ const ROUTES: ReadonlySet<string> = new Set([
   `GET /.well-known/oauth-authorization-server${PLATFORM_AUTH_BASE_PATH}`,
 ]);
 
-const GATED_PATHS: ReadonlySet<string> = new Set([
+export const AUTHORIZATION_PATHS: ReadonlySet<string> = new Set([
   "/oauth2/authorize",
   "/oauth2/consent",
   "/oauth2/continue",
 ]);
+
+/**
+ * The store issuer's view of the database (docs/adr/0055): the platform client and resource are not in it, so no grant
+ * there can resolve them, however the request names them.
+ */
+export function withoutPlatform(
+  adapter: ReturnType<typeof drizzleAdapter>,
+  o: Pick<PlatformAuthOptions, "clientId" | "resource">,
+): ReturnType<typeof drizzleAdapter> {
+  return (options) => {
+    const base = adapter(options);
+    return {
+      ...base,
+      findOne: async <T>(query: Parameters<typeof base.findOne>[0]) => {
+        const row = await base.findOne<T>(query);
+        const found = row as { clientId?: unknown; identifier?: unknown } | null;
+        if (query.model === "oauthClient" && found?.clientId === o.clientId) return null;
+        if (query.model === "oauthResource" && found?.identifier === o.resource) return null;
+        return row;
+      },
+    };
+  };
+}
+
+/** Whether an authorization call names the platform client or resource anywhere, repeated parameters included. */
+export function namesPlatform(
+  o: Pick<PlatformAuthOptions, "clientId" | "resource">,
+  query: unknown,
+  body: unknown,
+): boolean {
+  const signed = (body as { oauth_query?: unknown } | undefined)?.oauth_query;
+  const signedParams = new URLSearchParams(typeof signed === "string" ? signed : "");
+  const values = (name: string): unknown[] => [
+    ...signedParams.getAll(name),
+    ...[query, body].flatMap((source) =>
+      [(source as Record<string, unknown> | undefined)?.[name]].flat(),
+    ),
+  ];
+  return values("client_id").includes(o.clientId) || values("resource").includes(o.resource);
+}
 
 /** The authorization request behind this call: the query itself, or the signed query a console page posts back. */
 function authorizationParams(path: string, query: unknown, body: unknown): Record<string, unknown> {
@@ -132,7 +173,7 @@ export function createPlatformAuth(
           if (clientId !== o.clientId || ctx.headers?.has("authorization")) throw notFound();
           return;
         }
-        if (!GATED_PATHS.has(ctx.path)) return;
+        if (!AUTHORIZATION_PATHS.has(ctx.path)) return;
         const params = authorizationParams(ctx.path, ctx.query, ctx.body);
         if (params.client_id !== o.clientId || params.resource !== o.resource) throw notFound();
         const session = await getSessionFromCtx(ctx);
