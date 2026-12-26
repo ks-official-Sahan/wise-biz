@@ -103,6 +103,23 @@ Between 2 and 3 the old API still runs as `wb_app`. Platform-staff routes break:
 
 Rollback: the old API image can run on the migrated database, with the same platform routes broken. There is no down migration. To get them back on the old image, ship a new forward migration that restores the `wb_app` grants and policy roles; prefer fixing and redeploying the new API.
 
+### Release that adds `wb_platform_mcp` (ADR 0056)
+
+`apps/mcp-platform` is **not deployable yet**: it has no network check. It is in no production compose file, nginx configuration or public route, and in production it answers 503. Do not add it until the Cloudflare Access check exists.
+
+The role is still needed now, because the migrations grant to it.
+
+1. **Before the migrations**, create the role and save its URL as `DATABASE_PLATFORM_MCP_URL` (pooled host). The migrations (audit 0008, billing 0015, identity 0009, tenancy 0024) fail without it. Neon: run `provision-neon` again (`docs/runbooks/neon.md`). Compose stack: add `WB_PLATFORM_MCP_PASSWORD` to `.env.stack.db-roles` by hand. Self-hosted: create the role (SQL below, as the database owner).
+
+   ```sql
+   CREATE ROLE wb_platform_mcp WITH LOGIN PASSWORD '<WB_PLATFORM_MCP_PASSWORD>' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS CONNECTION LIMIT 10;
+   ALTER ROLE wb_platform_mcp SET statement_timeout = '15s';
+   ALTER ROLE wb_platform_mcp SET idle_in_transaction_session_timeout = '30s';
+   GRANT CONNECT ON DATABASE wise_biz TO wb_platform_mcp;
+   ```
+
+2. Run the migrations. Nothing is taken from any other role, so running services are unaffected.
+
 ### Release that adds `wb_store_mcp` (ADR 0052)
 
 Order, per database:

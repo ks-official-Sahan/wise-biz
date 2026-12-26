@@ -66,7 +66,7 @@ Neon lists a setting that your plan does not include as locked; keep the default
    ```
 
    For production, add the replica line before the last one: `$env:READ_HOST = "ep-yyyy.c-2.ap-southeast-1.aws.neon.tech"`, and use `production` as the last word. (Git Bash: `export OWNER_URL="..."` instead of `$env:OWNER_URL = "..."`.)
-4. It prints `Roles created and database wise_biz set up` and the path of a file, `C:\Users\<you>\wise-biz-staging-database-urls.txt`. The file holds the application's connection strings and passwords, one per line (`DATABASE_URL`, `DATABASE_WORKER_URL`, `DATABASE_MIGRATOR_URL`, `DATABASE_CHAINER_URL`, `DATABASE_IDENTITY_URL`, `DATABASE_MCP_IDENTITY_URL`, `DATABASE_PLATFORM_URL`, `DATABASE_STORE_MCP_URL`, and `DATABASE_READ_URL` for production). The script creates it readable by you only, and never overwrites an earlier file: if one already exists, the new file gets a timestamp in its name (`wise-biz-staging-database-urls-<number>.txt`) and the script prints that path. Keep it private. You copy its lines into Secret Manager later (`first-release.md`, part 4) and then delete it.
+4. It prints `Roles created and database wise_biz set up` and the path of a file, `C:\Users\<you>\wise-biz-staging-database-urls.txt`. The file holds the application's connection strings and passwords, one per line (`DATABASE_URL`, `DATABASE_WORKER_URL`, `DATABASE_MIGRATOR_URL`, `DATABASE_CHAINER_URL`, `DATABASE_IDENTITY_URL`, `DATABASE_MCP_IDENTITY_URL`, `DATABASE_PLATFORM_URL`, `DATABASE_STORE_MCP_URL`, `DATABASE_PLATFORM_MCP_URL`, and `DATABASE_READ_URL` for production). The script creates it readable by you only, and never overwrites an earlier file: if one already exists, the new file gets a timestamp in its name (`wise-biz-staging-database-urls-<number>.txt`) and the script prints that path. Keep it private. You copy its lines into Secret Manager later (`first-release.md`, part 4) and then delete it.
 5. The script is safe to run again. If the roles already exist it keeps them and their passwords, repeats only the database setup (extensions, ownership, privileges) and prints a note. Use this when a first run went to the wrong database: point `OWNER_URL` at `wise_biz` and run the same command. Your saved file then still ends in `/neondb`: change that part of each line to `/wise_biz`, for example in PowerShell `(Get-Content "$HOME\wise-biz-staging-database-urls.txt") -replace '/neondb\?', '/wise_biz?' | Set-Content "$HOME\wise-biz-staging-database-urls.txt"`. If the database setup fails after the roles were created, the script saves the new passwords to the same file before it stops: run the command again. If it fails, copy the error text (not the password) and ask for help.
 
 Then close the PowerShell window, so the owner string disappears from memory.
@@ -76,6 +76,8 @@ A database provisioned before the `wb_mcp` role existed: run the script again **
 The same applies to `wb_platform` (ADR 0051): run the script **before** `pnpm db:migrate`, then add `DATABASE_PLATFORM_URL` to the API's secrets. Read the release order in `docs/architecture/deployment.md` first.
 
 The same applies to `wb_store_mcp` (ADR 0052): run the script **before** `pnpm db:migrate`, then add `DATABASE_STORE_MCP_URL` to the Store MCP server's secrets.
+
+The same applies to `wb_platform_mcp` (ADR 0056). Its server is not deployable yet; the migrations still need the role.
 
 `infra/neon/provision-roles.sql` is the same definition for people who prefer `psql`; you do not need it. It stops at once, before changing anything, if the database you are connected to is not the one named by `dbname`. Never run the dev setup (`infra/docker/postgres/init/001-roles-db.sql`): it makes the same roles with passwords equal to their names.
 
@@ -104,6 +106,7 @@ The script writes these for you; this table is for reference. **Pooled** (`-pool
 | `DATABASE_MCP_IDENTITY_URL` | `wb_mcp` | pooled | Store MCP server only: reads the OAuth grant |
 | `DATABASE_PLATFORM_URL` | `wb_platform` | pooled | API only: platform-staff transactions |
 | `DATABASE_STORE_MCP_URL` | `wb_store_mcp` | pooled | Store MCP server only: what its tools read and write |
+| `DATABASE_PLATFORM_MCP_URL` | `wb_platform_mcp` | pooled | Platform MCP server only (not deployed yet) |
 | `DATABASE_WORKER_URL` | `wb_worker` | direct | background jobs (session locks) |
 | `DATABASE_CHAINER_URL` | `wb_chainer` | direct | audit chain (session locks) |
 | `DATABASE_MIGRATOR_URL` | `wb_migrator` | direct | creates and changes tables |
