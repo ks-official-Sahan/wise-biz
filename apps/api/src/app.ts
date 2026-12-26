@@ -473,6 +473,14 @@ export function createApp(opts: CreateAppOptions): OpenAPIHono<AppEnv> {
           unsafeOnly: true,
         }),
       );
+      // The one GET that starts a sign-in. Keys and discovery stay unlimited: the resource server reads them.
+      app.use(
+        `${PLATFORM_AUTH_BASE_PATH}/oauth2/authorize`,
+        rateLimit([{ name: "platform-authorize:ip", limit: 20, windowMs: 60_000, subject: ipOf }], {
+          redis: opts.kernelRedis,
+          method: "GET",
+        }),
+      );
       app.all(`${PLATFORM_AUTH_BASE_PATH}/*`, (c) => platform(withClientIp(c)));
       app.get(PLATFORM_DISCOVERY_PATH, (c) => platform(c.req.raw));
     }

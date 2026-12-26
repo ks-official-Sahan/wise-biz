@@ -196,6 +196,16 @@ describe("platform OAuth routes", () => {
     expect((await authorize()).status).toBe(404);
   });
 
+  it("limits authorization requests per address, and not keys or discovery", async () => {
+    const statuses: number[] = [];
+    for (let i = 0; i < 25; i += 1) statuses.push((await authorize()).status);
+    expect(statuses).toContain(429);
+    for (let i = 0; i < 25; i += 1) {
+      expect((await fetch(`${base}/v1/platform-auth/jwks`)).status).toBe(200);
+      expect((await fetch(`${base}${DISCOVERY}`)).status).toBe(200);
+    }
+  });
+
   it("has no platform route without PLATFORM_MCP_URL", async () => {
     expect((await authorize(plainBase)).status).toBe(404);
     for (const path of [DISCOVERY, "/v1/platform-auth/jwks", "/v1/platform-auth/get-session"]) {
