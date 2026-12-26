@@ -168,3 +168,25 @@ test("a refused request says to start again, and signed-out consent goes to the 
   await page.waitForURL("**/connect/platform/passkey?*");
   expect(new URL(page.url()).search).toBe(SIGNED);
 });
+
+test("the platform console's passkey prompt returns there, and never to another site", async ({
+  page,
+}) => {
+  const state = await setUp(page, { permit: true });
+  await page.route(
+    (url) => url.pathname === "/platform",
+    (route) => route.fulfill({ body: "Platform console" }),
+  );
+  await page.goto("/connect/platform/passkey?next=/platform");
+  await page.getByRole("button", { name: "Add a passkey" }).click();
+  await expect(page.getByText("Passkey added.")).toBeVisible();
+  await page.getByRole("button", { name: "Sign in with a passkey" }).click();
+  await page.waitForURL((url) => url.pathname === "/platform");
+  await expect(page.getByText("Platform console")).toBeVisible();
+  expect(paths(state)).not.toContain("/v1/platform-auth/oauth2/continue");
+
+  await page.goto("/connect/platform/passkey?next=//evil.example");
+  await page.getByRole("button", { name: "Sign in with a passkey" }).click();
+  await page.waitForURL((url) => !url.pathname.startsWith("/connect"));
+  expect(new URL(page.url()).hostname).toBe("localhost");
+});

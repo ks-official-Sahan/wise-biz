@@ -73,7 +73,7 @@ DATABASE_MIGRATOR_URL=... node scripts/platform-admin.mts grant|revoke <userId> 
 
 Platform-mode database policies apply to the role `wb_platform` only, on its own API pool (ADR 0051).
 
-The row keeps who, why and when (`granted_by`, `reason`, `revoked_at`, `revoked_by`). The API looks the user up on `/v1/platform/*`, where it adds the role for that request, and in the platform MCP sign-in below. Revoke takes effect on the next request.
+The row keeps who, why and when (`granted_by`, `reason`, `revoked_at`, `revoked_by`). The API looks the user up on `/v1/platform/*`, where it adds the role for that request if the session has a passkey sign-in in the last 60 minutes (401 `PASSKEY_REQUIRED` otherwise, ADR 0055), and in the platform MCP sign-in below. Revoke takes effect on the next request.
 
 A grant also deletes the user's passkeys and ends their sessions, because anything enrolled before it was not held to the admin rules. They then sign in and add a passkey with a permit (`deployment.md`, "Platform admin passkeys"). Granting again to a current admin leaves theirs alone.
 

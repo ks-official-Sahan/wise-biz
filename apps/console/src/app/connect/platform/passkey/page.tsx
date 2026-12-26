@@ -1,13 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
 
 import { Alert, Button, Card, SkeletonRows, Stack } from "@/components/ui.tsx";
 import { api } from "@/lib/api.ts";
 import { loadAuth } from "@/lib/auth-lazy.ts";
 import { RESTART, signInHref } from "@/lib/oauth.ts";
+import { safeNext } from "@/lib/safe-next.ts";
 import { useSession } from "@/lib/session.ts";
 
 import s from "../../../(auth)/auth.module.css";
@@ -21,10 +22,9 @@ interface EnrolmentError {
   readonly sessionId?: string;
 }
 
-/** Passkey step of the platform MCP sign-in, and where a platform admin adds a passkey (ADR 0055). */
+/** Passkey step of the platform MCP sign-in and of the platform console, and where a platform admin adds a passkey (ADR 0055). */
 function PasskeyStep() {
   const params = useSearchParams();
-  const router = useRouter();
   const session = useSession();
   const [busy, setBusy] = useState<"sign-in" | "add" | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -52,9 +52,10 @@ function PasskeyStep() {
     setPermitFor(null);
     try {
       await session.refetch();
-      // Opened without a signed request (a bookmark): signing in is all there is to do.
+      // Not part of an MCP sign-in: back to the platform console page that asked. A full load, so nothing cached from
+      // before the sign-in is shown.
       if (!params.has("sig")) {
-        router.push("/");
+        window.location.assign(safeNext(params.get("next")));
         return;
       }
       const next = await api<{ url: string }>("POST", "/v1/platform-auth/oauth2/continue", {

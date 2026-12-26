@@ -9,6 +9,8 @@ export const ERROR_CODES = Object.freeze({
   VALIDATION_FAILED: { status: 422, title: "Validation failed", slug: "validation/failed" },
   NOT_FOUND: { status: 404, title: "Not found", slug: "not-found" },
   UNAUTHENTICATED: { status: 401, title: "Authentication required", slug: "unauthenticated" },
+  /** A platform admin's session has no recent passkey sign-in (ADR 0055). Anyone else on /v1/platform/* gets NOT_FOUND. */
+  PASSKEY_REQUIRED: { status: 401, title: "Passkey sign-in required", slug: "passkey-required" },
   /** The terminal was revoked or blacklisted: it must wipe local data and enroll again. */
   DEVICE_REVOKED: { status: 401, title: "Device revoked", slug: "device/revoked" },
   /** The terminal is enrolled but may not sell now (suspended or pending). */

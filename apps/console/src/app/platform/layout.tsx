@@ -1,8 +1,8 @@
-import { headers } from "next/headers";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
-import { PLATFORM_NAV, platformApiOrigin, platformGate } from "@/lib/platform.ts";
+import { platformSession } from "@/lib/platform-api.ts";
+import { PLATFORM_NAV, platformGate } from "@/lib/platform.ts";
 
 import type { ReactNode } from "react";
 
@@ -11,16 +11,9 @@ import type { ReactNode } from "react";
  * The API decides who is staff; this layout only asks it, forwarding the caller's cookie.
  */
 export default async function PlatformLayout({ children }: { readonly children: ReactNode }) {
-  const origin = platformApiOrigin(process.env);
-  if (origin === undefined) throw new Error("API_ORIGIN is not set for the console.");
-  const cookie = (await headers()).get("cookie") ?? "";
-  const res = await fetch(new URL("/v1/platform/session", origin), {
-    headers: { accept: "application/json", cookie },
-    cache: "no-store",
-  });
-  const gate = platformGate(res.status);
-  if (gate === "error")
-    throw new Error(`Platform session check failed: HTTP ${String(res.status)}`);
+  const { status } = await platformSession();
+  const gate = platformGate(status);
+  if (gate === "error") throw new Error(`Platform session check failed: HTTP ${String(status)}`);
   if (gate === "hide") notFound();
   return (
     <div>

@@ -33,6 +33,7 @@ import {
   createIdentity,
   AUTH_BASE_PATH,
   createOAuthGrants,
+  hasRecentPasskey,
 } from "@wise-biz/module-identity";
 import { createTenancyPorts } from "@wise-biz/module-tenancy";
 import { captureQuotaBlocked } from "@wise-biz/observability";
@@ -285,7 +286,11 @@ export async function startServer(
       auth: sessionResolver({
         sessions: identity,
         memberships: tenancy,
-        platformAdmins: tenancy,
+        platformAdmins: {
+          isPlatformAdmin: (userId, requestId) => tenancy.isPlatformAdmin(userId, requestId),
+          hasRecentPasskey: (sessionId, userId) =>
+            hasRecentPasskey(identityPool, sessionId, userId),
+        },
         cookieName: SESSION_COOKIE_NAME,
       }),
       policyRows: (tenantId, requestId) => tenancy.loadPolicyRows(tenantId, requestId),

@@ -22,6 +22,7 @@ export { PLATFORM_AUTH_BASE_PATH } from "./platform-auth.ts";
 export type { PlatformAuthOptions } from "./platform-auth.ts";
 export {
   createPlatformGrants,
+  hasRecentPasskey,
   PLATFORM_CONSENT_REFERENCE,
   PLATFORM_GRANT_SQL,
   revokePlatformGrants,
