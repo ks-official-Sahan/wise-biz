@@ -137,7 +137,19 @@ async function revokeAllPlatformGrants(
  */
 export async function revokeAllMcpGrants(pools: ResetPools, userId: string): Promise<void> {
   const requestId = uuidv7();
-  await revokeAllPlatformGrants(pools, userId, requestId);
+  try {
+    await revokeAllPlatformGrants(pools, userId, requestId);
+  } finally {
+    // Also when the platform step failed: the reset link is spent, so nothing runs this again.
+    await revokeBusinessGrants(pools, userId, requestId);
+  }
+}
+
+async function revokeBusinessGrants(
+  pools: ResetPools,
+  userId: string,
+  requestId: string,
+): Promise<void> {
   const grants = await listUserMcpGrants(pools.identityPool, userId);
   for (const tenantId of new Set(grants.map((g) => g.tenantId))) {
     await withTenantTx(pools.pool, { tenantId, userId, requestId }, async (tx) => {

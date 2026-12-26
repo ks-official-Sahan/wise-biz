@@ -277,6 +277,34 @@ describe("connected MCP clients API", () => {
     ).toBe(1);
   });
 
+  it("still disconnects the businesses' clients when the platform step fails", async () => {
+    const shop = uuidv7();
+    const g = await connected(shop);
+    const staff = await connected("platform");
+    await admin.query("update identity.oauth_consents set user_id = $2 where client_id = $1", [
+      staff.clientId,
+      g.userId,
+    ]);
+    const identityPool = createPool(db.url("identity"), { max: 1 });
+    // Refuses only the platform audit row.
+    await admin.query(
+      `create policy test_no_platform on audit.audit_log as restrictive for insert to wb_app
+         with check (tenant_id <> '${PLATFORM_AUDIT_SCOPE}')`,
+    );
+    try {
+      await expect(revokeAllMcpGrants({ pool, identityPool }, g.userId)).rejects.toThrow();
+    } finally {
+      await admin.query("drop policy test_no_platform on audit.audit_log");
+      await identityPool.end();
+    }
+    expect(await consents(shop)).toBe(0);
+    expect(
+      await count("select count(*) n from identity.oauth_consents where client_id = $1", [
+        staff.clientId,
+      ]),
+    ).toBe(1);
+  });
+
   it("answers 404 for another member, another business and no business, and changes nothing", async () => {
     const tenant = uuidv7();
     const g = await connected(tenant);
