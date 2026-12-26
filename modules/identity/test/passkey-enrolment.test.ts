@@ -63,6 +63,15 @@ const count = async (table: "passkeys" | "passkey_permits", userId: string): Pro
     ).rows[0]?.n,
   );
 
+const permitUses = async (userId: string) =>
+  (
+    await h.adminPool.query<Record<string, string>>(
+      `select tenant_id, actor_type, actor_id, action, entity from audit.audit_log
+       where entity_id = $1 and action = 'identity.passkey_permit.used'`,
+      [userId],
+    )
+  ).rows;
+
 const options = (jar: CookieJar) =>
   call(identity, "GET", "/passkey/generate-register-options", { jar });
 
@@ -155,6 +164,23 @@ describe("passkey enrolment for platform admins", () => {
     expect(await count("passkey_permits", user.userId)).toBe(0);
     expect((await options(user.jar)).status).toBe(403);
     expect(await count("passkeys", user.userId)).toBe(1);
+    expect(await permitUses(user.userId)).toEqual([
+      {
+        tenant_id: "00000000-0000-7000-8000-000000000000",
+        actor_type: "user",
+        actor_id: user.userId,
+        action: "identity.passkey_permit.used",
+        entity: "identity.passkey_permit",
+      },
+    ]);
+  });
+
+  it("does not record a permit as used when its user is deleted", async () => {
+    const user = await person();
+    await permit(user.userId);
+    await h.adminPool.query("delete from identity.users where id = $1", [user.userId]);
+    expect(await count("passkey_permits", user.userId)).toBe(0);
+    expect(await permitUses(user.userId)).toEqual([]);
   });
 
   it("refuses an expired permit, also one that expires after the options step", async () => {
@@ -205,6 +231,7 @@ describe("passkey enrolment for platform admins", () => {
     const failed = await (await prepare(user.jar, authenticator))({ name: "Taken" });
     expect(failed.status).toBeGreaterThanOrEqual(500);
     expect(await count("passkey_permits", user.userId)).toBe(1);
+    expect(await permitUses(user.userId)).toEqual([]);
     await h.adminPool.query("drop index identity.passkeys_name_once");
   });
 
@@ -252,6 +279,10 @@ describe("passkey enrolment for platform admins", () => {
     for (const privilege of ["INSERT", "UPDATE", "TRUNCATE"]) {
       expect(await can("wb_identity", privilege), privilege).toBe(false);
     }
+    const audit = await h.adminPool.query<{ ok: boolean }>(
+      "select has_any_column_privilege('wb_identity', 'audit.audit_log', 'SELECT, INSERT, UPDATE') ok",
+    );
+    expect(audit.rows).toEqual([{ ok: false }]);
     for (const role of ["wb_app", "wb_worker", "wb_chainer", "wb_platform", "wb_store_mcp"]) {
       for (const privilege of ["SELECT", "INSERT", "UPDATE", "DELETE"]) {
         expect(await can(role, privilege), `${role} ${privilege}`).toBe(false);

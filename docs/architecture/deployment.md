@@ -124,7 +124,7 @@ The old Store MCP server keeps working after step 2: nothing is taken from `wb_a
 ## Releases and flags
 
 - Platform MCP sign-in (identity 0007): run the migrations before the new API, which writes `identity.passkey_verifications` on every passkey sign-in. `PLATFORM_MCP_URL` on the API is optional: unset, `/v1/platform-auth` is 404 (`security.md`).
-- Platform admin passkeys (identity 0008): run the migrations before the new API, which reads `identity.passkey_permits` when a platform admin adds a passkey. From this release an admin needs a permit for their first passkey (below).
+- Platform admin passkeys (identity 0008): run the migrations before the new API, which reads `identity.passkey_permits` when a platform admin adds a passkey. From this release an admin needs a permit for their first passkey (below), and granting the role removes the user's passkeys and sessions (`security.md`).
 - Platform write switch (infra 0008): run the migrations before the new API and workers; both call `infra.platform_writes_enabled()`. It is seeded on. Flip it with `POST /v1/platform/flags/platform-writes` (`security.md`).
 - Feature flags per tenant/branch/plan (`@wise-biz/entitlements` reads flags + plan). Kill switches for integrations and MCP writes.
 - Mobile: store releases for native changes; OTA (EAS Update) for JS within the same runtime version; minimum version gate via `426`.

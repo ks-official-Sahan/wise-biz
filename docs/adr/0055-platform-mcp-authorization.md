@@ -22,9 +22,9 @@ Platform staff connect an AI client to the platform MCP server. Its tokens act a
 
 ## Consequences
 - An admin who loses their only passkey needs someone with server access (`deployment.md`, "Platform admin passkeys").
-- A passkey enrolled before its owner became a platform admin is trusted at once. Review the user's passkeys before granting the role.
+- Granting the role (`scripts/platform-admin.mts`) deletes the user's passkeys and sessions in the same transaction, so a passkey enrolled earlier is never trusted as an admin's. Someone who already was an admin keeps theirs: review those once. A registration or sign-in already in flight during the grant can still finish just after it.
 - The rule covers adding passkeys only. Any session of the user can still rename or delete them; a deletion can only force the permit path.
-- Creating a permit is audited under the platform audit scope. Using one is not: the passkey is stored as `wb_identity`, which cannot write the audit log, and no role can do both in one transaction.
+- Creating and using a permit are audited under the platform audit scope. The passkey is stored as `wb_identity`, which cannot write the audit log, so a `SECURITY DEFINER` trigger on the permit's deletion writes the row in that transaction. No role gains a privilege. Without the audit tables, using a permit fails.
 - A platform operator signs in with a passkey at least every 60 minutes of tool use, and approves the consent page each time a client authorizes.
 - The console passkey and consent pages must not send `oauth_query` to `/v1/auth`; the store issuer answers 404 to a platform request.
 - The console needs two pages, `/connect/platform/passkey` and `/connect/platform/consent`. After the passkey sign-in the page calls `/v1/platform-auth/oauth2/continue` with `{ postLogin: true, oauth_query }`. Until the pages exist the flow cannot be completed in a browser.

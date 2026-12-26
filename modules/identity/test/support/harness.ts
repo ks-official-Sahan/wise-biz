@@ -38,6 +38,7 @@ export async function startIdentity(): Promise<IdentityHarness> {
   const db: TestDatabase = await testDatabase();
   await migrate(db.url("migrator"), [
     { module: "infra", dir: join(moduleRoot, "../infra/migrations") },
+    { module: "audit", dir: join(moduleRoot, "../audit/migrations") },
     { module: "identity", dir: join(moduleRoot, "migrations") },
   ]);
   const identityPool = createPool(db.url("identity"), { max: 6 });
