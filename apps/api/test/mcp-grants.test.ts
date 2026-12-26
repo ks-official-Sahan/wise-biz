@@ -2,6 +2,7 @@ import { join } from "node:path";
 
 import { createPool, migrate } from "@wise-biz/db";
 import { uuidv7 } from "@wise-biz/ids";
+import { PLATFORM_AUDIT_SCOPE } from "@wise-biz/module-infra";
 import { testDatabase } from "@wise-biz/testing/containers";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -219,9 +220,26 @@ describe("connected MCP clients API", () => {
     const identityPool = createPool(db.url("identity"), { max: 1 });
     try {
       await revokeAllMcpGrants({ pool, identityPool }, g.userId);
+      // Nothing left the second time: no further rows.
+      await revokeAllMcpGrants({ pool, identityPool }, g.userId);
     } finally {
       await identityPool.end();
     }
+    const platformAudit = await admin.query(
+      `select actor_type, actor_id, action, entity, entity_id, before from audit.audit_log
+        where tenant_id = $1 and actor_id = $2`,
+      [PLATFORM_AUDIT_SCOPE, g.userId],
+    );
+    expect(platformAudit.rows).toEqual([
+      {
+        actor_type: "user",
+        actor_id: g.userId,
+        action: "identity.platform_grant.revoked",
+        entity: "identity.platform_grant",
+        entity_id: staff.grantId,
+        before: { clientId: staff.clientId, clientName: "Claude", userId: g.userId },
+      },
+    ]);
 
     for (const table of ["oauth_consents", "oauth_refresh_tokens"]) {
       expect(
@@ -240,6 +258,23 @@ describe("connected MCP clients API", () => {
         await count("select count(*) n from infra.outbox where tenant_id = $1", [tenant]),
       ).toBe(1);
     }
+  });
+
+  it("keeps a platform grant when its audit row cannot be written", async () => {
+    const staff = await connected("platform");
+    const identityPool = createPool(db.url("identity"), { max: 1 });
+    await admin.query("revoke insert (actor_id) on audit.audit_log from wb_app");
+    try {
+      await expect(revokeAllMcpGrants({ pool, identityPool }, staff.userId)).rejects.toThrow();
+    } finally {
+      await admin.query("grant insert (actor_id) on audit.audit_log to wb_app");
+      await identityPool.end();
+    }
+    expect(
+      await count("select count(*) n from identity.oauth_consents where user_id = $1", [
+        staff.userId,
+      ]),
+    ).toBe(1);
   });
 
   it("answers 404 for another member, another business and no business, and changes nothing", async () => {

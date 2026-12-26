@@ -8,6 +8,7 @@ import { mountPlatformFlagRoutes } from "./platform-flags.ts";
 
 import type { WbModule } from "@wise-biz/module-kit";
 
+export { PLATFORM_AUDIT_SCOPE } from "./platform-flags.ts";
 export { runDeadLetterReplays } from "./replay.ts";
 export type { ReplayDeps } from "./replay.ts";
 

@@ -61,7 +61,10 @@ export function createPlatformGrants(pool: pg.Pool): PlatformGrants {
   };
 }
 
-/** Password reset: drops the user's platform consents and tokens in one statement. */
+/**
+ * Password reset: drops the user's platform consents and tokens in one statement. Writes no audit row: the composition
+ * root revokes consents with their audit rows first, so only tokens left without a consent remain for this.
+ */
 export async function revokePlatformGrants(
   identity: Pick<pg.Pool, "query">,
   userId: string,
