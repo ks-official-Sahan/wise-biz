@@ -27,7 +27,7 @@ export interface PlatformMcpDeps {
   /** The platform authorization server's issuer. */
   issuer: string;
   jwksUrl: string;
-  /** Where the Cloudflare Access JWT check goes. Required, so no server is built without deciding. */
+  /** The Cloudflare Access check (access.ts). Required, so no server is built without deciding. */
   networkGate: NetworkGate;
   grants: PlatformGrants;
   admins: Pick<TenancyPorts, "isPlatformAdmin">;

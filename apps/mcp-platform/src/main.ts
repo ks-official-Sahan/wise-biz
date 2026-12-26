@@ -2,6 +2,8 @@ import { serve } from "@hono/node-server";
 import { checkPoolRole, createPool } from "@wise-biz/db";
 import {
   assertProductionEnv,
+  assertTogether,
+  cloudflareAccessEnv,
   defineEnv,
   mcpAuditEnv,
   observabilityEnv,
@@ -16,6 +18,7 @@ import { nodeRedisHit } from "@wise-biz/rate-limit";
 import { createClient } from "redis";
 import { z } from "zod";
 
+import { createAccessGate } from "./access.ts";
 import { authEndpoints, createPlatformMcp } from "./app.ts";
 import { createLogger } from "./logger.ts";
 
@@ -28,14 +31,17 @@ const ENV = {
   ...observabilityEnv,
   ...mcpAuditEnv,
   ...platformMcpEnv,
+  ...cloudflareAccessEnv,
   AUTH_URL: z.url(),
   AUTH_INTERNAL_URL: storeMcpEnv.AUTH_INTERNAL_URL,
   // Required here: this service is the resource the tokens are issued for.
   PLATFORM_MCP_URL: z.url(),
 };
 
-assertProductionEnv(process.env, []);
+const ACCESS_KEYS = ["CF_ACCESS_TEAM_DOMAIN", "CF_ACCESS_AUD"];
+assertProductionEnv(process.env, ACCESS_KEYS);
 const env = defineEnv(ENV);
+assertTogether(env, ACCESS_KEYS);
 const logger = createLogger(env.LOG_LEVEL);
 const pool = createPool(env.DATABASE_PLATFORM_MCP_URL, {
   // The role's connection limit is 10.
@@ -53,14 +59,14 @@ redis.on("error", (err: unknown) => {
 });
 void redis.connect().catch(() => undefined);
 
-/**
- * Not the network check. Until the Cloudflare Access JWT check replaces this, a production process answers every request
- * with 503, so it cannot be put into service.
- */
-const networkGate: NetworkGate = () =>
-  Promise.resolve(
-    process.env.NODE_ENV === "production" ? new Response(null, { status: 503 }) : null,
-  );
+// Both set, or neither and not in production (checked above): no setting turns the check off in production.
+const { CF_ACCESS_TEAM_DOMAIN: teamDomain, CF_ACCESS_AUD: audience } = env;
+let networkGate: NetworkGate = () => Promise.resolve(null);
+if (teamDomain !== undefined && audience !== undefined) {
+  networkGate = createAccessGate({ teamDomain, audience, logger });
+} else {
+  logger.warn({}, "no Cloudflare Access check: local development and tests only");
+}
 
 const server = serve(
   {

@@ -28,6 +28,7 @@
     "@wise-biz/module-tenancy": "workspace:*",
     "@wise-biz/observability": "workspace:*",
     "@wise-biz/rate-limit": "workspace:*",
+    "jose": "6.2.13",
     "pino": "10.4.0",
     "redis": "6.3.0",
     "zod": "4.6.7"

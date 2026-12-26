@@ -16,7 +16,11 @@ const ENV = {
   PLATFORM_MCP_URL: "https://platform.example.test/mcp",
   MCP_AUDIT_HASH_KEY: "boot-test-audit-hash-key-0123456789ab",
   REDIS_URL: "redis://127.0.0.1:1",
+  CF_ACCESS_TEAM_DOMAIN: "https://boot-test.cloudflareaccess.com",
+  CF_ACCESS_AUD: "boot-test-audience-tag",
 };
+
+const UNGATED = { CF_ACCESS_TEAM_DOMAIN: "", CF_ACCESS_AUD: "" };
 
 const freePort = () =>
   new Promise<number>((resolve) => {
@@ -45,25 +49,45 @@ function boot(env: Record<string, string>) {
 
 describe("main.ts", () => {
   it.each([
-    ["production", 503],
-    ["development", 200],
-  ])("boots in %s; its metadata answers %i until a network check exists", async (mode, status) => {
-    const port = await freePort();
-    const app = boot({ ...ENV, NODE_ENV: mode, PLATFORM_MCP_PORT: String(port) });
-    try {
-      await vi.waitFor(
-        async () => {
-          const res = await fetch(
-            `http://127.0.0.1:${String(port)}/.well-known/oauth-protected-resource/mcp`,
-          );
-          expect(res.status).toBe(status);
-        },
-        { timeout: 30_000, interval: 100 },
-      );
-    } finally {
-      app.child.kill("SIGKILL");
-      await app.exited;
-    }
+    ["production, both Access values set", "production", {}, 404],
+    ["development, both unset", "development", UNGATED, 200],
+    ["test, both unset", "test", UNGATED, 200],
+    ["development, both set", "development", {}, 404],
+  ])(
+    "boots in %s; metadata without the Access header answers",
+    async (_name, mode, access, status) => {
+      const port = await freePort();
+      const app = boot({ ...ENV, ...access, NODE_ENV: mode, PLATFORM_MCP_PORT: String(port) });
+      try {
+        await vi.waitFor(
+          async () => {
+            const res = await fetch(
+              `http://127.0.0.1:${String(port)}/.well-known/oauth-protected-resource/mcp`,
+            );
+            expect(res.status).toBe(status);
+          },
+          { timeout: 30_000, interval: 100 },
+        );
+      } finally {
+        app.child.kill("SIGKILL");
+        await app.exited;
+      }
+    },
+  );
+
+  it.each([
+    ["production", "CF_ACCESS_TEAM_DOMAIN", UNGATED],
+    ["production", "CF_ACCESS_AUD", UNGATED],
+    ["production", "CF_ACCESS_AUD", { CF_ACCESS_AUD: "" }],
+    ["development", "CF_ACCESS_TEAM_DOMAIN", { CF_ACCESS_TEAM_DOMAIN: "" }],
+    ["development", "CF_ACCESS_AUD", { CF_ACCESS_AUD: "" }],
+    ["test", "CF_ACCESS_AUD", { CF_ACCESS_AUD: "" }],
+  ])("refuses to boot in %s without %s", async (mode, key, access) => {
+    const app = boot({ ...ENV, ...access, NODE_ENV: mode });
+    expect(await app.exited).not.toBe(0);
+    expect(app.output()).toContain(key);
+    expect(app.output()).not.toContain("boot-test-audience-tag");
+    expect(app.output()).not.toContain("boot-test.cloudflareaccess.com");
   });
 
   it("refuses to start when the tool pool connects as another role", async () => {
@@ -93,6 +117,8 @@ describe("main.ts", () => {
     ["MCP_AUDIT_HASH_KEY", "dev-only-change-me-mcp-audit-hash-key-012345"],
     ["PLATFORM_MCP_URL", ""],
     ["DATABASE_PLATFORM_MCP_URL", ""],
+    ["CF_ACCESS_TEAM_DOMAIN", "http://boot-test.cloudflareaccess.com"],
+    ["CF_ACCESS_TEAM_DOMAIN", "https://boot-test.example.test"],
     [
       "DATABASE_PLATFORM_MCP_URL",
       "postgres://wb_platform_mcp:wb_platform_mcp@127.0.0.1:1/wise_biz",

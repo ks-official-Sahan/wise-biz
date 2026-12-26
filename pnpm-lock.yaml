@@ -593,6 +593,9 @@ importers:
       '@wise-biz/rate-limit':
         specifier: workspace:*
         version: link:../../packages/rate-limit
+      jose:
+        specifier: 6.2.13
+        version: 6.2.13
       pino:
         specifier: 10.4.0
         version: 10.4.0
