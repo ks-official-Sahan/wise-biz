@@ -124,11 +124,31 @@ The old Store MCP server keeps working after step 2: nothing is taken from `wb_a
 ## Releases and flags
 
 - Platform MCP sign-in (identity 0007): run the migrations before the new API, which writes `identity.passkey_verifications` on every passkey sign-in. `PLATFORM_MCP_URL` on the API is optional: unset, `/v1/platform-auth` is 404 (`security.md`).
+- Platform admin passkeys (identity 0008): run the migrations before the new API, which reads `identity.passkey_permits` when a platform admin adds a passkey. From this release an admin needs a permit for their first passkey (below).
 - Platform write switch (infra 0008): run the migrations before the new API and workers; both call `infra.platform_writes_enabled()`. It is seeded on. Flip it with `POST /v1/platform/flags/platform-writes` (`security.md`).
 - Feature flags per tenant/branch/plan (`@wise-biz/entitlements` reads flags + plan). Kill switches for integrations and MCP writes.
 - Mobile: store releases for native changes; OTA (EAS Update) for JS within the same runtime version; minimum version gate via `426`.
 - Desktop: staged rollout (10% → 50% → 100%) through update channels.
 - Trial extension: one retried across the deploy that moves it to the platform role can apply twice (the 30-day cap still holds). Do not extend trials during that rollout.
+
+## Platform admin passkeys
+
+A platform admin needs an operator's permit to enrol a first passkey, or to replace a lost one. The permit allows one passkey within 15 minutes. From a machine with the migrator URL:
+
+```bash
+DATABASE_MIGRATOR_URL=... node scripts/passkey-permit.mts <userId> <operator> <reason>
+```
+
+It refuses a user who is not a platform admin, prints no secret and writes an audit row. Run it when the admin is ready: during those 15 minutes any session of that account can use it.
+
+Lost passkey:
+
+1. Confirm the request with the admin through a channel you trust, not only the account's email.
+2. The admin signs in with their password, deletes the lost passkey and revokes their other sessions. If the password may be known to someone else, change it first.
+3. Run the command above.
+4. The admin adds the new passkey within 15 minutes, then signs in with it.
+
+Accepted cost: an admin who loses their only passkey cannot recover without someone who has server access.
 
 ## Observability
 
