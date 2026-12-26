@@ -9,18 +9,28 @@ import type { AuditEntry } from "@wise-biz/db";
 import type { Permission, PolicyMatrix, Resource } from "@wise-biz/policy";
 import type { HitStore } from "@wise-biz/rate-limit";
 
-/** Who is calling. Built by the server from the verified token and the membership, never from tool arguments. */
-export interface McpPrincipal {
-  tenantId: string;
+/** What every caller has. Built by the server from the verified token, never from tool arguments. */
+export interface McpCaller {
   userId: string;
   clientId: string;
   /** As registered at the authorization server. The client chose it: for the audit trail only, never for a decision. */
   clientName?: string | undefined;
   requestId: string;
+}
+
+/** Who is calling for one business: the token's tenant and the caller's membership in it. */
+export interface McpPrincipal extends McpCaller {
+  tenantId: string;
   /** The caller's access token, for a tool that calls the API on their behalf. Never logged or audited. */
   bearerToken?: string | undefined;
   roles: readonly string[];
   branchScope: "all" | readonly string[];
+}
+
+/** A platform operator: no business of their own. */
+export interface PlatformPrincipal extends McpCaller {
+  /** The passkey sign-in behind the token. The server is stateless, so confirm tokens are bound to it. */
+  sid: string;
 }
 
 /** A preview's token, consumed: what the write it authorises needs. */
@@ -32,14 +42,17 @@ export interface Confirmation {
   state: unknown;
 }
 
-export interface ToolContext<Tx> {
-  principal: McpPrincipal;
+export interface CoreContext<Tx, P> {
+  principal: P;
   tx: Tx;
   now: Date;
   /** What the tool's `prepare` returned. */
   prepared?: unknown;
   /** Set on the second call of a confirm tool, and only then. */
   confirmation?: Confirmation;
+}
+
+export interface ToolContext<Tx> extends CoreContext<Tx, McpPrincipal> {
   can: (permission: Permission, resource: { branchId?: string }) => boolean;
 }
 
@@ -54,7 +67,7 @@ export interface Preview {
  * `confirm`: the first call runs `preview` (it must not write) and returns a confirmation token; `run` happens only on a
  * second call carrying that token.
  */
-type ToolMode<Tx, A> =
+type ToolMode<A, P, C> =
   | {
       mode?: never;
       preview?: never;
@@ -62,33 +75,60 @@ type ToolMode<Tx, A> =
        * Slow work (an outside service) before the transaction, so no connection is held during it. `run` gets the
        * result as `ctx.prepared`; the caller sees it only after `run` and the audit row committed.
        */
-      prepare?(args: A, principal: McpPrincipal): Promise<unknown>;
+      prepare?(args: A, principal: P): Promise<unknown>;
     }
-  | { mode: "confirm"; preview(args: A, ctx: ToolContext<Tx>): Promise<Preview>; prepare?: never };
+  | { mode: "confirm"; preview(args: A, ctx: C): Promise<Preview>; prepare?: never };
 
-export type ToolDefinition<Tx, S extends z.ZodType, R = unknown> = ToolBase<Tx, S, R> &
-  ToolMode<Tx, z.output<S>>;
-
-interface ToolBase<Tx, S extends z.ZodType, R> {
+interface ToolBase<S extends z.ZodType, R, P, C> {
   name: string;
   description: string;
-  permission: Permission;
   /** Writes are refused for suspended tenants. */
   write?: boolean;
-  /** `preview`/`run` refuse a branch-limited member, so it is not listed for one. */
-  tenantWide?: boolean;
   input: S;
   /** Extra per-caller switch (a tenant setting): false hides the tool and answers not found. */
-  available?(principal: McpPrincipal): Promise<boolean>;
-  run(args: z.output<S>, ctx: ToolContext<Tx>): Promise<R>;
+  available?(principal: P): Promise<boolean>;
+  /** Added to the audit row of every call with valid arguments: ids of what it is about, never free text. */
+  auditFields?(args: z.output<S>): Record<string, string>;
+  run(args: z.output<S>, ctx: C): Promise<R>;
   /** Slow work on `run`'s result (an outside service), after the transaction committed: no connection is held. */
-  afterCommit?(result: R, principal: McpPrincipal): Promise<unknown>;
+  afterCommit?(result: R, principal: P): Promise<unknown>;
 }
+
+interface TenantToolBase {
+  permission: Permission;
+  /** `preview`/`run` refuse a branch-limited member, so it is not listed for one. */
+  tenantWide?: boolean;
+}
+
+export type ToolDefinition<Tx, S extends z.ZodType, R = unknown> = ToolBase<
+  S,
+  R,
+  McpPrincipal,
+  ToolContext<Tx>
+> &
+  TenantToolBase &
+  ToolMode<z.output<S>, McpPrincipal, ToolContext<Tx>>;
 
 export type Tool<Tx> = ToolDefinition<Tx, z.ZodType>;
 
 export function defineTool<Tx, S extends z.ZodType, R>(def: ToolDefinition<Tx, S, R>): Tool<Tx> {
   // `run` only ever receives the output of `input`, and `afterCommit` that of `run`, so widening is safe.
+  return def;
+}
+
+export type PlatformToolDefinition<Tx, S extends z.ZodType, R = unknown> = ToolBase<
+  S,
+  R,
+  PlatformPrincipal,
+  CoreContext<Tx, PlatformPrincipal>
+> &
+  ToolMode<z.output<S>, PlatformPrincipal, CoreContext<Tx, PlatformPrincipal>>;
+
+export type PlatformTool<Tx> = PlatformToolDefinition<Tx, z.ZodType>;
+
+export function definePlatformTool<Tx, S extends z.ZodType, R>(
+  def: PlatformToolDefinition<Tx, S, R>,
+): PlatformTool<Tx> {
   return def;
 }
 
@@ -100,22 +140,25 @@ export interface ConfirmationStore {
   take(key: string): Promise<string | null>;
 }
 
-export interface GuardPorts<Tx> {
+export interface GuardCorePorts<Tx, P> {
   now(): number;
-  suspended(tenantId: string): Promise<boolean>;
-  /** The `mcp.store` entitlement. */
-  entitled(tenantId: string): Promise<boolean>;
-  matrix(principal: McpPrincipal): Promise<PolicyMatrix>;
   /** Absent = unavailable: calls are refused (fail closed). */
   redis: HitStore | undefined;
   /** Absent = confirm tools are refused (fail closed). */
   confirmations?: ConfirmationStore | undefined;
-  /** One tenant-scoped database transaction: the tool's reads and its audit row commit together. */
-  transaction<T>(principal: McpPrincipal, fn: (tx: Tx) => Promise<T>): Promise<T>;
+  /** One scoped database transaction: the tool's reads and its audit row commit together. */
+  transaction<T>(principal: P, fn: (tx: Tx) => Promise<T>): Promise<T>;
   audit(tx: Tx, entry: AuditEntry): Promise<void>;
-  onError(err: unknown, principal: McpPrincipal, tool: string): void;
+  onError(err: unknown, principal: P, tool: string): void;
   /** Audit rows of refused calls dropped in this window so far; reported at 1, 2, 4, 8, ... */
-  onAuditDropped?(principal: McpPrincipal, dropped: number): void;
+  onAuditDropped?(principal: P, dropped: number): void;
+}
+
+export interface GuardPorts<Tx> extends GuardCorePorts<Tx, McpPrincipal> {
+  suspended(tenantId: string): Promise<boolean>;
+  /** The `mcp.store` entitlement. */
+  entitled(tenantId: string): Promise<boolean>;
+  matrix(principal: McpPrincipal): Promise<PolicyMatrix>;
 }
 
 export interface ToolListing {
@@ -221,14 +264,36 @@ export function holds(
   return p.branchScope.some((branchId) => allows(matrix, p, now, permission, { branchId }));
 }
 
-export function createToolRegistry<Tx>(opts: {
-  tools: readonly Tool<Tx>[];
+/** What differs between the servers: who may see and use which tool. */
+interface Access<P, T, X> {
+  /** The part of the rate-limit and confirm-token keys that names the scope. */
+  scope(principal: P): string;
+  /** What a confirm token is bound to beyond user, client, tool and arguments. */
+  binding(principal: P): string[];
+  /** Refusals that come before "no such tool". */
+  refuse?(principal: P, tool: T | undefined): Promise<{ reason: string; text: string } | undefined>;
+  /** What the tool context gets on top; undefined = the caller may not use the tool. */
+  authorize(principal: P, tool: T): Promise<X | undefined>;
+  /** The tools to list, before `available`. */
+  listed(principal: P, tools: readonly T[]): Promise<readonly T[]>;
+}
+
+interface RegistryOptions<T, Ports> {
+  tools: readonly T[];
   limit: { limit: number; windowMs: number };
   /** MCP_AUDIT_HASH_KEY. Arguments can be a phone or email, so an unkeyed hash could be guessed back. */
   argsHashKey: string;
-  ports: GuardPorts<Tx>;
-}) {
-  const { ports } = opts;
+  ports: Ports;
+}
+
+function createGuardedRegistry<
+  Tx,
+  P extends McpCaller,
+  X extends object,
+  T extends ToolBase<z.ZodType, unknown, P, CoreContext<Tx, P> & X> &
+    ToolMode<unknown, P, CoreContext<Tx, P> & X>,
+>(opts: RegistryOptions<T, GuardCorePorts<Tx, P>> & { access: Access<P, T, X> }) {
+  const { ports, access } = opts;
   const byName = new Map(opts.tools.map((t) => [t.name, t]));
   const listings = new Map<string, ToolListing>(
     opts.tools.map((t) => {
@@ -251,20 +316,26 @@ export function createToolRegistry<Tx>(opts: {
     }),
   );
 
-  const limitKey = (bucket: string, p: McpPrincipal) =>
-    `rl:${bucket}:${p.tenantId}:${p.userId}:${p.clientId}`;
+  const limitKey = (bucket: string, p: P) =>
+    `rl:${bucket}:${access.scope(p)}:${p.userId}:${p.clientId}`;
 
-  const clientOf = (p: McpPrincipal) => ({
+  const clientOf = (p: P) => ({
     client: p.clientId,
     ...(p.clientName !== undefined && { clientName: p.clientName.slice(0, 100) }),
   });
 
   /**
-   * The audit row of a refused or failed call, in its own transaction: the tool's has rolled back. No arguments and no
-   * error text, and an unknown tool name is not stored (both are the caller's text). The rows have a budget of their
+   * The audit row of a refused or failed call, in its own transaction: the tool's has rolled back. No arguments (only the
+   * tool's `auditFields`) and no error text, and an unknown tool name is not stored (both are the caller's text). The rows have a budget of their
    * own per window; the first one over it is written as `mcp.audit.dropped`, so a gap in the trail is visible.
    */
-  async function note(p: McpPrincipal, name: string, outcome: Outcome, reason: string) {
+  async function note(
+    p: P,
+    name: string,
+    outcome: Outcome,
+    reason: string,
+    fields: Record<string, string> = {},
+  ) {
     const tool = byName.has(name) ? name : "unknown_tool";
     try {
       // No limiter: no row (the error is reported), or an outage would let refused calls write without bound.
@@ -287,7 +358,7 @@ export function createToolRegistry<Tx>(opts: {
           after:
             dropped === 1
               ? { ...clientOf(p), reason: "audit_rate_limit", limit: opts.limit.limit }
-              : { ...clientOf(p), tool, reason },
+              : { ...fields, ...clientOf(p), tool, reason },
         }),
       );
     } catch (err) {
@@ -295,9 +366,15 @@ export function createToolRegistry<Tx>(opts: {
     }
   }
 
-  async function guarded(p: McpPrincipal, name: string, args: unknown): Promise<ToolResult> {
+  /** `seen.fields` carries the audit fields out to whoever records a failure. */
+  async function guarded(
+    p: P,
+    name: string,
+    args: unknown,
+    seen: { fields?: Record<string, string> },
+  ): Promise<ToolResult> {
     const refuse = async (outcome: Outcome, reason: string, text: string) => {
-      await note(p, name, outcome, reason);
+      await note(p, name, outcome, reason, seen.fields);
       return refusal(text);
     };
     // First, so a flooding token costs no lookups: every read below is behind this.
@@ -311,23 +388,11 @@ export function createToolRegistry<Tx>(opts: {
     if (retryAfterMs > 0) return refuse("denied", "rate_limited", tooMany(retryAfterMs));
 
     const tool = byName.get(name);
-    if (tool !== undefined && writes(tool) && (await ports.suspended(p.tenantId))) {
-      return refuse(
-        "denied",
-        "suspended",
-        "Your subscription is suspended. Pay the outstanding invoice in Billing to continue.",
-      );
-    }
-    if (!(await ports.entitled(p.tenantId))) {
-      return refuse(
-        "denied",
-        "not_entitled",
-        "Your plan does not include the Store MCP server. Upgrade your plan in Billing to use it.",
-      );
-    }
+    const early = await access.refuse?.(p, tool);
+    if (early !== undefined) return refuse("denied", early.reason, early.text);
     if (tool === undefined) throw new ToolNotFoundError(name);
-    const matrix = await ports.matrix(p);
-    if (!holds(matrix, p, ports.now(), tool.permission)) throw new ToolNotFoundError(name);
+    const extras = await access.authorize(p, tool);
+    if (extras === undefined) throw new ToolNotFoundError(name);
     if (tool.available !== undefined && !(await tool.available(p))) {
       throw new ToolNotFoundError(name);
     }
@@ -337,25 +402,26 @@ export function createToolRegistry<Tx>(opts: {
       const issues = parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`);
       return refuse("failed", "invalid_arguments", `Invalid arguments: ${issues.join("; ")}`);
     }
+    seen.fields = tool.auditFields?.(parsed.data) ?? {};
 
     const argsHmac = createHmac("sha256", opts.argsHashKey)
       .update(canonical(parsed.data))
       .digest("hex");
     /** The tool's work and the call's audit row, in one transaction. */
-    const audited = <T>(
-      work: (ctx: ToolContext<Tx>) => Promise<T>,
+    const audited = <R>(
+      work: (ctx: CoreContext<Tx, P> & X) => Promise<R>,
       step?: "preview" | "confirm",
       confirmation?: Confirmation,
       prepared?: unknown,
     ) =>
       ports.transaction(p, async (tx) => {
         const out = await work({
+          ...extras,
           principal: p,
           tx,
           now: new Date(ports.now()),
           ...(confirmation !== undefined && { confirmation }),
           ...(prepared !== undefined && { prepared }),
-          can: (permission, resource) => allows(matrix, p, ports.now(), permission, resource),
         });
         await ports.audit(tx, {
           actorType: "mcp",
@@ -364,6 +430,7 @@ export function createToolRegistry<Tx>(opts: {
           entity: "mcp_tool",
           requestId: p.requestId,
           after: {
+            ...seen.fields,
             ...clientOf(p),
             tool: tool.name,
             argsHmac,
@@ -389,7 +456,7 @@ export function createToolRegistry<Tx>(opts: {
     // The binding is part of the key: a token presented by anyone else, or with other arguments, finds nothing and
     // stays usable by its owner. Only a hash of the token is stored.
     const keyOf = (token: string) =>
-      `mcp:confirm:${p.tenantId}:${sha256(canonical([token, p.userId, p.clientId, tool.name, argsHmac]))}`;
+      `mcp:confirm:${access.scope(p)}:${sha256(canonical([token, p.userId, p.clientId, ...access.binding(p), tool.name, argsHmac]))}`;
     const token = (args as { confirmationToken?: unknown } | undefined)?.confirmationToken;
 
     if (token === undefined) {
@@ -425,7 +492,7 @@ export function createToolRegistry<Tx>(opts: {
   }
 
   return {
-    async list(p: McpPrincipal): Promise<ToolListing[]> {
+    async list(p: P): Promise<ToolListing[]> {
       const unavailable = (err: unknown): never => {
         ports.onError(err, p, "tools/list");
         throw new Error(UNAVAILABLE, { cause: err });
@@ -436,13 +503,7 @@ export function createToolRegistry<Tx>(opts: {
       ]).catch(unavailable);
       if (retryAfterMs > 0) throw new Error(tooMany(retryAfterMs));
       try {
-        if (!(await ports.entitled(p.tenantId))) return [];
-        const matrix = await ports.matrix(p);
-        const permitted = opts.tools.filter(
-          (t) =>
-            (t.tenantWide !== true || p.branchScope === "all") &&
-            holds(matrix, p, ports.now(), t.permission),
-        );
+        const permitted = await access.listed(p, opts.tools);
         const available = await Promise.all(
           permitted.map((t) => t.available?.(p) ?? Promise.resolve(true)),
         );
@@ -452,9 +513,10 @@ export function createToolRegistry<Tx>(opts: {
       }
     },
 
-    async call(p: McpPrincipal, name: string, args: unknown): Promise<ToolResult> {
+    async call(p: P, name: string, args: unknown): Promise<ToolResult> {
+      const seen: { fields?: Record<string, string> } = {};
       try {
-        return await guarded(p, name, args);
+        return await guarded(p, name, args, seen);
       } catch (err) {
         if (err instanceof ToolNotFoundError) {
           await note(p, name, "denied", "not_found");
@@ -462,13 +524,73 @@ export function createToolRegistry<Tx>(opts: {
         }
         if (err instanceof DomainError && err.code !== "INTERNAL") {
           const denied = err.code === "NOT_FOUND";
-          await note(p, name, denied ? "denied" : "failed", err.code);
+          await note(p, name, denied ? "denied" : "failed", err.code, seen.fields);
           return refusal(err.message);
         }
         ports.onError(err, p, name);
-        await note(p, name, "failed", "internal");
+        await note(p, name, "failed", "internal", seen.fields);
         return refusal("The request failed. Try again later.");
       }
     },
   };
+}
+
+type TenantExtras = Pick<ToolContext<unknown>, "can">;
+
+export function createToolRegistry<Tx>(opts: RegistryOptions<Tool<Tx>, GuardPorts<Tx>>) {
+  const { ports } = opts;
+  return createGuardedRegistry<Tx, McpPrincipal, TenantExtras, Tool<Tx>>({
+    ...opts,
+    access: {
+      scope: (p) => p.tenantId,
+      binding: () => [],
+      async refuse(p, tool) {
+        if (tool !== undefined && writes(tool) && (await ports.suspended(p.tenantId))) {
+          return {
+            reason: "suspended",
+            text: "Your subscription is suspended. Pay the outstanding invoice in Billing to continue.",
+          };
+        }
+        if (await ports.entitled(p.tenantId)) return undefined;
+        return {
+          reason: "not_entitled",
+          text: "Your plan does not include the Store MCP server. Upgrade your plan in Billing to use it.",
+        };
+      },
+      async authorize(p, tool) {
+        const matrix = await ports.matrix(p);
+        if (!holds(matrix, p, ports.now(), tool.permission)) return undefined;
+        return {
+          can: (permission, resource) => allows(matrix, p, ports.now(), permission, resource),
+        };
+      },
+      async listed(p, tools) {
+        if (!(await ports.entitled(p.tenantId))) return [];
+        const matrix = await ports.matrix(p);
+        return tools.filter(
+          (t) =>
+            (t.tenantWide !== true || p.branchScope === "all") &&
+            holds(matrix, p, ports.now(), t.permission),
+        );
+      },
+    },
+  });
+}
+
+/**
+ * For platform operators. Being one is the whole authorization, and the server checks it on every request before it gets
+ * here: no business, no suspension, no plan and no permission matrix.
+ */
+export function createPlatformToolRegistry<Tx>(
+  opts: RegistryOptions<PlatformTool<Tx>, GuardCorePorts<Tx, PlatformPrincipal>>,
+) {
+  return createGuardedRegistry<Tx, PlatformPrincipal, object, PlatformTool<Tx>>({
+    ...opts,
+    access: {
+      scope: () => "platform",
+      binding: (p) => [p.sid],
+      authorize: () => Promise.resolve({}),
+      listed: (_p, tools) => Promise.resolve(tools),
+    },
+  });
 }
