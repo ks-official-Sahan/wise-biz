@@ -1,4 +1,4 @@
-export { assertProductionEnv, defineEnv } from "./define.ts";
+export { assertProductionEnv, assertTogether, defineEnv } from "./define.ts";
 export type { EnvSource } from "./define.ts";
 export { EnvError } from "./error.ts";
 export { diffEnvExample } from "./example.ts";
@@ -6,6 +6,7 @@ export type { EnvExampleDiff } from "./example.ts";
 export {
   authEnv,
   chainerEnv,
+  cloudflareAccessEnv,
   consoleEnv,
   storeMcpEnv,
   platformMcpEnv,

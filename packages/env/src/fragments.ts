@@ -199,6 +199,18 @@ export const platformMcpEnv = {
   PLATFORM_MCP_PORT: z.coerce.number().int().min(1).max(65535).default(3004),
 };
 
+/**
+ * Cloudflare Access in front of apps/mcp-platform (ADR 0053). Both are required in production and set together
+ * elsewhere (main.ts checks that); unset = no check, which only development and tests allow.
+ */
+export const cloudflareAccessEnv = {
+  CF_ACCESS_TEAM_DOMAIN: z
+    .string()
+    .regex(/^https:\/\/[a-z0-9-]+\.cloudflareaccess\.com$/, "https://<team>.cloudflareaccess.com")
+    .optional(),
+  CF_ACCESS_AUD: z.string().min(1).optional(),
+};
+
 /** WebAuthn relying-party id: a bare hostname, no scheme or port. */
 export const webauthnEnv = {
   AUTH_RP_ID: z

@@ -61,6 +61,16 @@ export function defineEnv<S extends z.ZodRawShape>(
   throw new EnvError(problems);
 }
 
+/** Settings that only work as a set: all of them or none. Names the missing keys, never a value. */
+export function assertTogether(
+  env: Readonly<Record<string, unknown>>,
+  keys: readonly string[],
+): void {
+  const missing = keys.filter((key) => env[key] === undefined);
+  if (missing.length === 0 || missing.length === keys.length) return;
+  throw new EnvError(new Map(missing.map((key) => [key, "required when the other is set"])));
+}
+
 /** Values shipped in .env.example; production must never run with them. */
 const DEV_PLACEHOLDER = /change-me|^dev-only|^wb-dev-/i;
 

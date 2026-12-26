@@ -1,6 +1,7 @@
 import {
   authEnv,
   chainerEnv,
+  cloudflareAccessEnv,
   consoleEnv,
   storeMcpEnv,
   platformMcpEnv,
@@ -58,6 +59,7 @@ export const ALL_ENV_FRAGMENTS = {
   console: consoleEnv,
   storeMcp: storeMcpEnv,
   platformMcp: platformMcpEnv,
+  cloudflareAccess: cloudflareAccessEnv,
   customer: customerEnv,
   mcpAudit: mcpAuditEnv,
   entitlement: entitlementEnv,
