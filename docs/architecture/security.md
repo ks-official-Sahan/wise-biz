@@ -83,7 +83,7 @@ Overrides: when an operator lacks permission (edit qty after add, price override
 
 - Its own OAuth issuer at `/v1/platform-auth`, on only with `PLATFORM_MCP_URL`. One pre-registered public PKCE client; no dynamic registration; no sign-in routes.
 - Platform admins only (anyone else gets 404), and only with a passkey sign-in in that session in the last 60 minutes (database clock). A password session is sent to the passkey page.
-- A platform admin adds a passkey only with a passkey sign-in in that session in the last 60 minutes, or with a one-time 15 minute permit an operator creates on the server (`deployment.md`). This holds with or without `PLATFORM_MCP_URL`. Creating and using a permit are both audited (ADR 0055).
+- A platform admin adds a passkey only with a passkey sign-in in that session in the last 60 minutes, or with a one-time 15 minute permit an operator creates on the server for that session (`deployment.md`). This holds with or without `PLATFORM_MCP_URL`. Creating and using a permit, and adding a passkey without one, are audited (ADR 0055).
 - The store issuer at `/v1/auth` gives the platform client and resource nothing: its authorization routes answer 404, and neither exists in its view of the database.
 - Every authorization shows the consent page; a consent on file or a client `prompt` never skips it.
 - A password reset ends the user's sessions (and with them the passkey verifications) and disconnects platform clients, audited under the platform audit scope.

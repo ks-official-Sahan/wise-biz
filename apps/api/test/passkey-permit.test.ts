@@ -55,10 +55,19 @@ async function user(platformAdmin: boolean): Promise<string> {
   return id;
 }
 
+async function session(userId: string, expires = "1 day"): Promise<string> {
+  const id = uuidv7();
+  await admin.query(
+    "insert into identity.sessions (id, user_id, token, expires_at) values ($1, $2, $3, now() + $4::interval)",
+    [id, userId, `token-${id}`, expires],
+  );
+  return id;
+}
+
 const permits = async (id: string) =>
   (
-    await admin.query<{ minutes: number }>(
-      "select round(extract(epoch from expires_at - created_at) / 60)::int minutes from identity.passkey_permits where user_id = $1",
+    await admin.query<{ session_id: string; minutes: number }>(
+      "select session_id, round(extract(epoch from expires_at - created_at) / 60)::int minutes from identity.passkey_permits where user_id = $1",
       [id],
     )
   ).rows;
@@ -74,9 +83,10 @@ const audit = async (id: string) =>
 describe("passkey-permit command", () => {
   it("creates one 15 minute permit and its audit row, printing no secret", async () => {
     const id = await user(true);
-    const { stdout } = await command(id, "operator", "first passkey");
-    await command(id, "operator", "asked again");
-    expect(await permits(id)).toEqual([{ minutes: 15 }]);
+    const [first, second] = [await session(id), await session(id)];
+    const { stdout } = await command(id, first, "operator", "first passkey");
+    await command(id, second, "operator", "asked again");
+    expect(await permits(id)).toEqual([{ session_id: second, minutes: 15 }]);
     expect(await audit(id)).toEqual(
       ["first passkey", "asked again"].map((reason) => ({
         tenant_id: PLATFORM_AUDIT_SCOPE,
@@ -96,7 +106,21 @@ describe("passkey-permit command", () => {
       [former],
     );
     for (const id of [plain, former, uuidv7()]) {
-      await expect(command(id, "operator", "reason")).rejects.toThrow("not a platform admin");
+      const sessionId = id === plain || id === former ? await session(id) : uuidv7();
+      await expect(command(id, sessionId, "operator", "reason")).rejects.toThrow(
+        "not a platform admin",
+      );
+      expect(await permits(id)).toEqual([]);
+      expect(await audit(id)).toEqual([]);
+    }
+  });
+
+  it("refuses a session that is another user's, expired or unknown", async () => {
+    const [id, other] = [await user(true), await user(true)];
+    for (const sessionId of [await session(other), await session(id, "-1 minute"), uuidv7()]) {
+      await expect(command(id, sessionId, "operator", "reason")).rejects.toThrow(
+        "has no live session",
+      );
       expect(await permits(id)).toEqual([]);
       expect(await audit(id)).toEqual([]);
     }

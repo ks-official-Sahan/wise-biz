@@ -163,7 +163,10 @@ async function operator() {
   const user = await passwordUser();
   await grantAdmin(user.userId);
   // An operator's permit: an admin cannot enrol a first passkey without one.
-  await admin.query("insert into identity.passkey_permits (user_id) values ($1)", [user.userId]);
+  await admin.query(
+    "insert into identity.passkey_permits (user_id, session_id) select user_id, id from identity.sessions where user_id = $1",
+    [user.userId],
+  );
   const authenticator = new SoftAuthenticator("localhost", AUTH);
   const register = await user.browser.send("/v1/auth/passkey/generate-register-options");
   const { challenge } = (await register.json()) as { challenge: string };

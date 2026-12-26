@@ -223,11 +223,14 @@ async function person(admin = true) {
   const email = `staff-${randomBytes(6).toString("hex")}@example.test`;
   await signUpVerified(h, email);
   const password = await signedInJar(h, email);
-  const { userId } = await sessionOf(password);
+  const { userId, sessionId } = await sessionOf(password);
   if (admin) {
     admins.add(userId);
     // An operator's permit: an admin cannot enrol a first passkey without one.
-    await h.adminPool.query("insert into identity.passkey_permits (user_id) values ($1)", [userId]);
+    await h.adminPool.query(
+      "insert into identity.passkey_permits (user_id, session_id) values ($1, $2)",
+      [userId, sessionId],
+    );
   }
   const authenticator = new SoftAuthenticator(RP_ID, ORIGIN);
   const options = await call(identity, "GET", "/passkey/generate-register-options", {

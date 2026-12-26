@@ -46,11 +46,13 @@ async function person(admin = true) {
   return { email, jar, userId: session.userId, sessionId: session.sessionId };
 }
 
-const permit = (userId: string, minutes = 15) =>
+/** What scripts/passkey-permit.mts writes: one user, one of their sessions. */
+const permit = (user: { userId: string; sessionId: string }, minutes = 15) =>
   h.adminPool.query(
-    `insert into identity.passkey_permits (user_id, expires_at) values ($1, now() + make_interval(mins => $2))
-     on conflict (user_id) do update set expires_at = excluded.expires_at`,
-    [userId, minutes],
+    `insert into identity.passkey_permits (user_id, session_id, expires_at)
+     values ($1, $2, now() + make_interval(mins => $3))
+     on conflict (user_id) do update set session_id = excluded.session_id, expires_at = excluded.expires_at`,
+    [user.userId, user.sessionId, minutes],
   );
 
 const count = async (table: "passkeys" | "passkey_permits", userId: string): Promise<number> =>
@@ -63,14 +65,16 @@ const count = async (table: "passkeys" | "passkey_permits", userId: string): Pro
     ).rows[0]?.n,
   );
 
-const permitUses = async (userId: string) =>
+const audited = async (userId: string, action: string) =>
   (
-    await h.adminPool.query<Record<string, string>>(
-      `select tenant_id, actor_type, actor_id, action, entity from audit.audit_log
-       where entity_id = $1 and action = 'identity.passkey_permit.used'`,
-      [userId],
+    await h.adminPool.query<Record<string, unknown>>(
+      `select tenant_id, actor_type, actor_id, action, entity, entity_id, after from audit.audit_log
+       where actor_id = $1 and action = $2`,
+      [userId, action],
     )
   ).rows;
+const permitUses = (userId: string) => audited(userId, "identity.passkey_permit.used");
+const passkeysAdded = (userId: string) => audited(userId, "identity.admin_passkey.added");
 
 const options = (jar: CookieJar) =>
   call(identity, "GET", "/passkey/generate-register-options", { jar });
@@ -115,7 +119,7 @@ async function passkeySignIn(authenticator: SoftAuthenticator): Promise<CookieJa
 /** An admin with one passkey, signed in with it. */
 async function enrolled() {
   const user = await person();
-  await permit(user.userId);
+  await permit(user);
   const authenticator = new SoftAuthenticator(RP_ID, ORIGIN);
   expect((await (await prepare(user.jar, authenticator))()).status).toBe(200);
   const jar = await passkeySignIn(authenticator);
@@ -128,7 +132,7 @@ describe("passkey enrolment for platform admins", () => {
     expect((await options(user.jar)).status).toBe(403);
 
     // Options taken while a permit was live do not carry over once it is gone.
-    await permit(user.userId);
+    await permit(user);
     const send = await prepare(user.jar);
     await h.adminPool.query("delete from identity.passkey_permits where user_id = $1", [
       user.userId,
@@ -139,10 +143,61 @@ describe("passkey enrolment for platform admins", () => {
 
   it("allows another passkey after a recent passkey sign-in, without using a permit", async () => {
     const user = await enrolled();
-    await permit(user.userId);
+    await permit(user);
     expect((await register(user.passkeyJar)).status).toBe(200);
     expect(await count("passkeys", user.userId)).toBe(2);
     expect(await count("passkey_permits", user.userId)).toBe(1);
+    const session = await identity.getSession(user.passkeyJar.sessionHeaders());
+    const newest = await h.adminPool.query<{ id: string }>(
+      "select id from identity.passkeys where user_id = $1 order by created_at desc limit 1",
+      [user.userId],
+    );
+    expect(await passkeysAdded(user.userId)).toEqual([
+      {
+        tenant_id: "00000000-0000-7000-8000-000000000000",
+        actor_type: "user",
+        actor_id: user.userId,
+        action: "identity.admin_passkey.added",
+        entity: "identity.passkey",
+        entity_id: newest.rows[0]?.id,
+        after: { sessionId: session?.sessionId },
+      },
+    ]);
+  });
+
+  it("stores no admin passkey when its audit row cannot be written", async () => {
+    const user = await enrolled();
+    const send = await prepare(user.passkeyJar);
+    const fn = "function identity.record_admin_passkey(uuid, uuid)";
+    await h.adminPool.query(`revoke execute on ${fn} from wb_identity`);
+    try {
+      expect((await send()).status).toBeGreaterThanOrEqual(500);
+    } finally {
+      await h.adminPool.query(`grant execute on ${fn} to wb_identity`);
+    }
+    expect(await count("passkeys", user.userId)).toBe(1);
+  });
+
+  it("refuses a permit made for another session of the same user, at both steps", async () => {
+    const user = await person();
+    const other = await signedInJar(h, user.email);
+    const otherId = (await identity.getSession(other.sessionHeaders()))?.sessionId;
+    await permit(user);
+    const early = await options(other);
+    expect(early.status).toBe(403);
+    // What the person reads to the operator.
+    expect(await early.json()).toMatchObject({
+      code: "PASSKEY_PERMIT_REQUIRED",
+      sessionId: otherId,
+    });
+
+    // Options taken by the permitted session do not help the other one, nor does a permit that moved.
+    const send = await prepare(user.jar);
+    await permit({ userId: user.userId, sessionId: String(otherId) });
+    expect((await send()).status).toBe(403);
+    expect(await count("passkeys", user.userId)).toBe(0);
+    await permit(user);
+    expect((await register(user.jar)).status).toBe(200);
   });
 
   it("refuses once the passkey sign-in is over 60 minutes old", async () => {
@@ -159,7 +214,7 @@ describe("passkey enrolment for platform admins", () => {
 
   it("lets a permit enrol exactly one passkey", async () => {
     const user = await person();
-    await permit(user.userId);
+    await permit(user);
     expect((await register(user.jar)).status).toBe(200);
     expect(await count("passkey_permits", user.userId)).toBe(0);
     expect((await options(user.jar)).status).toBe(403);
@@ -171,13 +226,16 @@ describe("passkey enrolment for platform admins", () => {
         actor_id: user.userId,
         action: "identity.passkey_permit.used",
         entity: "identity.passkey_permit",
+        entity_id: user.userId,
+        after: { sessionId: user.sessionId },
       },
     ]);
+    expect(await passkeysAdded(user.userId)).toEqual([]);
   });
 
   it("does not record a permit as used when its user is deleted", async () => {
     const user = await person();
-    await permit(user.userId);
+    await permit(user);
     await h.adminPool.query("delete from identity.users where id = $1", [user.userId]);
     expect(await count("passkey_permits", user.userId)).toBe(0);
     expect(await permitUses(user.userId)).toEqual([]);
@@ -185,9 +243,9 @@ describe("passkey enrolment for platform admins", () => {
 
   it("refuses an expired permit, also one that expires after the options step", async () => {
     const user = await person();
-    await permit(user.userId);
+    await permit(user);
     const send = await prepare(user.jar);
-    await permit(user.userId, -1);
+    await permit(user, -1);
     expect((await send()).status).toBe(403);
     expect((await options(user.jar)).status).toBe(403);
     expect(await count("passkeys", user.userId)).toBe(0);
@@ -195,14 +253,14 @@ describe("passkey enrolment for platform admins", () => {
 
   it("refuses a permit made for another user", async () => {
     const [user, other] = [await person(), await person()];
-    await permit(other.userId);
+    await permit(other);
     expect((await options(user.jar)).status).toBe(403);
     expect(await count("passkey_permits", other.userId)).toBe(1);
   });
 
   it("stores one passkey when two registrations use the same permit at once", async () => {
     const user = await person();
-    await permit(user.userId);
+    await permit(user);
     const sends = [await prepare(user.jar), await prepare(user.jar)];
     const statuses = (await Promise.all(sends.map((send) => send()))).map((r) => r.status);
     expect(statuses.sort()).toEqual([200, 403]);
@@ -211,7 +269,7 @@ describe("passkey enrolment for platform admins", () => {
 
   it("keeps the permit when a registration fails", async () => {
     const user = await person();
-    await permit(user.userId);
+    await permit(user);
     const res = await options(user.jar);
     await res.json();
     const bad = await call(identity, "POST", "/passkey/verify-registration", {
@@ -237,7 +295,7 @@ describe("passkey enrolment for platform admins", () => {
 
   it("uses one permit once also when registration is asked to create a session", async () => {
     const user = await person();
-    await permit(user.userId);
+    await permit(user);
     const sends = [await prepare(user.jar), await prepare(user.jar)];
     const statuses = (await Promise.all(sends.map((send) => send({ createSession: true })))).map(
       (r) => r.status,
@@ -251,6 +309,7 @@ describe("passkey enrolment for platform admins", () => {
     expect((await register(user.jar)).status).toBe(200);
     expect((await register(user.jar)).status).toBe(200);
     expect(await count("passkeys", user.userId)).toBe(2);
+    expect(await passkeysAdded(user.userId)).toEqual([]);
   });
 
   it("enrols nothing when the role cannot be looked up", async () => {
