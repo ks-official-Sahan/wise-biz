@@ -484,6 +484,8 @@ describe("a granted token", () => {
   it("fails closed with a 5xx when the grant cannot be read", async () => {
     const { token } = await grantedUser();
     await admin.query("revoke select on identity.oauth_consents from wb_mcp");
+    // Shared by the file: an earlier listing refused by a slow Redis logs too, behind an HTTP 200.
+    logged.length = 0;
     try {
       expect((await mcpPost(token)).status).toBe(503);
       expect(logged).toHaveLength(1);
