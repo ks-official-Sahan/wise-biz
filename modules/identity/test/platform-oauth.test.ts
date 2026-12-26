@@ -392,6 +392,29 @@ describe("platform OAuth", () => {
     expect((await refresh("platform-auth", user.refreshToken)).body.error).toBe("invalid_grant");
   });
 
+  it("ends platform access at sign-out", async () => {
+    const user = await connected();
+    expect((await post("auth", "/sign-out", {}, user.jar)).status).toBe(200);
+    expect(await grants.find(user.userId, CLIENT, user.sid)).toBeNull();
+    expect(await records(user.userId)).toEqual([]);
+    expect((await refresh("platform-auth", user.refreshToken)).body.error).toBe("invalid_grant");
+  });
+
+  it("works without the store server", async () => {
+    const alone = h.build({
+      platform: {
+        resource: PLATFORM,
+        passkeyPage: "/platform/passkey",
+        consentPage: "/platform/consent",
+        clientId: CLIENT,
+        redirectUris: [REDIRECT],
+        isPlatformAdmin: () => Promise.resolve(true),
+      },
+    });
+    const res = await alone.platformHandler?.(new Request(`${ORIGIN}${BASE}/jwks`));
+    expect(res?.status).toBe(200);
+  });
+
   it("refuses a disabled client", async () => {
     const user = await connected();
     const set = (disabled: boolean) =>
@@ -451,7 +474,7 @@ describe("platform OAuth", () => {
     }
     expect((await exchange("platform-auth", "any", id)).status).toBe(404);
 
-    // A signed query from the store issuer is not a way in.
+    // Consent here takes this client only, whichever issuer signed the query.
     await identity.setActiveTenant((await sessionOf(jar)).sessionId, user.userId, uuidv7());
     const page = await authorize(jar, { client_id: id, resource: STORE, scope: "openid" }, "auth");
     expect(page.location.pathname).toBe("/consent");

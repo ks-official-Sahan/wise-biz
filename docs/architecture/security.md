@@ -73,7 +73,7 @@ DATABASE_MIGRATOR_URL=... node scripts/platform-admin.mts grant|revoke <userId> 
 
 Platform-mode database policies apply to the role `wb_platform` only, on its own API pool (ADR 0051).
 
-The row keeps who, why and when (`granted_by`, `reason`, `revoked_at`, `revoked_by`). The API looks the user up only on `/v1/platform/*` and adds the role for that request. Revoke takes effect on the next request.
+The row keeps who, why and when (`granted_by`, `reason`, `revoked_at`, `revoked_by`). The API looks the user up on `/v1/platform/*`, where it adds the role for that request, and in the platform MCP sign-in below. Revoke takes effect on the next request.
 
 Overrides: when an operator lacks permission (edit qty after add, price override, discount above limit, void, return without receipt, open drawer without sale), the UI asks for a supervisor PIN or step-up. The audit row records requester, approver, reason, before/after.
 

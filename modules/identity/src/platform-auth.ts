@@ -142,7 +142,7 @@ export function createPlatformAuth(
           throw notFound();
         }
         if (!(await o.isPlatformAdmin(session.user.id))) throw notFound();
-        // A signed query can mark the passkey step as already passed, so consent and continue check it themselves.
+        // Consent and continue require a recent passkey too; authorize redirects to the passkey page instead.
         if (ctx.path === "/oauth2/authorize") return;
         if (!(await hasRecentPasskey(pool, session.session.id, session.user.id))) throw notFound();
       }),

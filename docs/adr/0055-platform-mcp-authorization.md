@@ -15,7 +15,7 @@ Platform staff connect an AI client to the platform MCP server. Its tokens act a
 - **Passkey freshness.** A successful passkey sign-in with user verification writes `identity.passkey_verifications` for the session it creates, stamped by the database clock. No other sign-in writes it. Without a row younger than 60 minutes, authorize redirects to the console passkey page.
 - **Tokens.** Access tokens live 10 minutes, carry `sid` and no `tenant_id`. The only scope is `offline_access`. Every issue, at code exchange and at refresh, checks the passkey age, the role, the client, the resource and the platform consent reference. There is no renewal past 60 minutes.
 - **Consent reference.** The fixed value `platform`, which is not a UUID. Business lists and revocation never match it. A password reset deletes these consents and tokens. They belong to no business, so there is no tenant audit row or outbox event.
-- **Resource server contract.** For every request it must verify the signature, issuer (`{AUTH_URL}/v1/platform-auth`) and audience, call `createPlatformGrants(pool).find(sub, azp, sid)`, and check the platform-admin role. The audience alone is not enough. It gets read access to the new table with its own role.
+- **Resource server contract.** For every request it must verify the signature, issuer (`{AUTH_URL}/v1/platform-auth`) and audience, call `createPlatformGrants(pool).find(sub, azp, sid)`, and check the platform-admin role. It gets read access to the new table with its own role.
 
 ## Consequences
 - A platform operator signs in with a passkey at least every 60 minutes of tool use.
