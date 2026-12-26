@@ -116,12 +116,16 @@ async function authorize(
   return { status: res.status, location: new URL(res.headers.get("location") ?? "", ORIGIN) };
 }
 
-async function token(server: Server, form: Record<string, string>) {
+async function token(
+  server: Server,
+  form: Record<string, string> | [string, string][],
+  headers: Record<string, string> = {},
+) {
   const res = await send(
     server,
     new Request(`${ORIGIN}/v1/${server}/oauth2/token`, {
       method: "POST",
-      headers: { "content-type": "application/x-www-form-urlencoded" },
+      headers: { "content-type": "application/x-www-form-urlencoded", ...headers },
       body: new URLSearchParams(form),
     }),
   );
@@ -151,8 +155,21 @@ const exchange = (
     resource,
   });
 
-const refresh = (server: Server, refreshToken: string, clientId = CLIENT) =>
-  token(server, { grant_type: "refresh_token", refresh_token: refreshToken, client_id: clientId });
+const refresh = (server: Server, refreshToken: string, clientId = CLIENT, resource = PLATFORM) =>
+  token(server, {
+    grant_type: "refresh_token",
+    refresh_token: refreshToken,
+    client_id: clientId,
+    resource,
+  });
+
+const refreshRows = async (userId: string) =>
+  (
+    await h.adminPool.query<{ id: string; revoked: Date | null }>(
+      "select id, revoked from identity.oauth_refresh_tokens where user_id = $1 order by id",
+      [userId],
+    )
+  ).rows;
 
 const claimsOf = (jwt: string) =>
   JSON.parse(Buffer.from(jwt.split(".")[1] ?? "", "base64url").toString()) as {
@@ -321,9 +338,36 @@ describe("platform OAuth", () => {
     expect(await grants.find(user.userId, CLIENT, undefined)).toBeNull();
     expect(await grants.find(user.userId, CLIENT, "not-a-session")).toBeNull();
     expect(await grants.find(user.userId, CLIENT, uuidv7())).toBeNull();
-    // With the consent on file the next request needs no page.
-    const again = await authorize(user.jar);
-    expect(again.location.searchParams.get("code")).not.toBeNull();
+  });
+
+  it("shows the consent page on every authorization", async () => {
+    const user = await connected();
+    for (const prompt of [undefined, "none", "login", "none consent"]) {
+      const again = await authorize(user.jar, { prompt });
+      expect(again.location.pathname, String(prompt)).toBe("/platform/consent");
+      expect(again.location.searchParams.get("code")).toBeNull();
+    }
+    const page = await authorize(user.jar);
+    expect(await consent("platform-auth", user.jar, page.location)).not.toBe("");
+  });
+
+  it("shows the consent page after the passkey step, with a consent already on file", async () => {
+    const user = await connected();
+    await age(user.sid, 61);
+    const waiting = await authorize(user.jar, { prompt: "none" });
+    expect(waiting.location.searchParams.get("code")).toBeNull();
+    const stale = await authorize(user.jar);
+    expect(stale.location.pathname).toBe("/platform/passkey");
+    const jar = await passkeySignIn(user.authenticator);
+    const res = await post(
+      "platform-auth",
+      "/oauth2/continue",
+      { postLogin: true, oauth_query: stale.location.search.slice(1) },
+      jar,
+    );
+    const next = new URL(((await res.json()) as { url: string }).url, ORIGIN);
+    expect(next.pathname).toBe("/platform/consent");
+    expect(await consent("platform-auth", jar, next)).not.toBe("");
   });
 
   it("stops at 61 minutes, also for a refreshed token", async () => {
@@ -495,16 +539,6 @@ describe("platform OAuth", () => {
     const tenantId = uuidv7();
     await identity.setActiveTenant(user.sid, user.userId, tenantId);
 
-    // The platform client at the store issuer gets nothing the platform side accepts.
-    const storePage = await authorize(user.jar, {}, "auth");
-    const code = await consent("auth", user.jar, storePage.location);
-    const stolen = await exchange("platform-auth", code);
-    expect(stolen.body.error).toBe("invalid_grant");
-    const storePageAgain = await authorize(user.jar, {}, "auth");
-    const viaStore = await exchange("auth", storePageAgain.location.searchParams.get("code") ?? "");
-    const storeIssued = viaStore.body.access_token ?? "";
-    expect(claimsOf(storeIssued).aud).toBe(PLATFORM);
-
     const { client_id: id } = (await (await storeClient()).json()) as { client_id: string };
     const own = await authorize(
       user.jar,
@@ -521,7 +555,212 @@ describe("platform OAuth", () => {
     expect(await accepts(storeToken, storeIssuer, STORE)).toBe(true);
     expect(await accepts(user.access, storeIssuer, STORE)).toBe(false);
     expect(await accepts(storeToken, platformIssuer, PLATFORM)).toBe(false);
-    expect(await accepts(storeIssued, platformIssuer, PLATFORM)).toBe(false);
+  });
+
+  it("answers 404 at the store issuer for the platform client and resource", async () => {
+    const user = await connected();
+    await identity.setActiveTenant(user.sid, user.userId, uuidv7());
+    const { client_id: id } = (await (await storeClient()).json()) as { client_id: string };
+    for (const overrides of [
+      {},
+      { resource: undefined },
+      { resource: STORE },
+      { client_id: id, scope: "openid" },
+    ]) {
+      expect((await authorize(user.jar, overrides, "auth")).status).toBe(404);
+      expect((await authorize(undefined, overrides, "auth")).status).toBe(404);
+    }
+
+    // A query signed by the platform issuer is not usable on the store pages either.
+    const page = await authorize(user.jar);
+    const oauth_query = page.location.search.slice(1);
+    for (const [path, body] of [
+      ["/oauth2/consent", { accept: true, oauth_query }],
+      ["/oauth2/continue", { postLogin: true, oauth_query }],
+    ] as const) {
+      expect((await post("auth", path, body, user.jar)).status, path).toBe(404);
+    }
+
+    const form = await identity.handler(
+      new Request(`${ORIGIN}/v1/auth/oauth2/authorize`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/x-www-form-urlencoded",
+          origin: ORIGIN,
+          cookie: user.jar.header(),
+        },
+        body: new URLSearchParams([...page.location.searchParams].filter(([k]) => k !== "sig")),
+      }),
+    );
+    expect(form.status).toBe(404);
+  });
+
+  /** Every way of presenting a grant of the platform client to the store token endpoint. */
+  async function refusedByStore(grant: [string, string][], storeClientId: string) {
+    const platformResource: [string, string] = ["resource", PLATFORM];
+    const basic = (client: string) => ({
+      authorization: `Basic ${Buffer.from(`${client}:x`).toString("base64")}`,
+    });
+    const attempts: [[string, string][], Record<string, string>?][] = [];
+    for (const extra of [[], [platformResource]] as [string, string][][]) {
+      for (const ids of [
+        [CLIENT],
+        [storeClientId],
+        [CLIENT, storeClientId],
+        [storeClientId, CLIENT],
+      ]) {
+        attempts.push([
+          [...grant, ...extra, ...ids.map((v): [string, string] => ["client_id", v])],
+        ]);
+      }
+      attempts.push([[...grant, ...extra, ["client_id", storeClientId]], basic(CLIENT)]);
+      attempts.push([[...grant, ...extra, ["client_id", CLIENT]], basic(storeClientId)]);
+    }
+    for (const [form, headers] of attempts) {
+      const res = await token("auth", form, headers);
+      const label = JSON.stringify([
+        form.filter(([k]) => k === "client_id" || k === "resource"),
+        headers !== undefined,
+      ]);
+      expect(res.status, label).toBeGreaterThanOrEqual(400);
+      expect(res.body.access_token, label).toBeUndefined();
+      expect(res.body.refresh_token, label).toBeUndefined();
+    }
+  }
+
+  it("gives no token at the store issuer for a platform code", async () => {
+    const user = await person();
+    const jar = await passkeySignIn(user.authenticator);
+    const page = await authorize(jar);
+    const code = await consent("platform-auth", jar, page.location);
+    const { client_id: id } = (await (await storeClient()).json()) as { client_id: string };
+    await refusedByStore(
+      [
+        ["grant_type", "authorization_code"],
+        ["code", code],
+        ["code_verifier", VERIFIER],
+        ["redirect_uri", REDIRECT],
+      ],
+      id,
+    );
+    expect(await refreshRows(user.userId)).toEqual([]);
+  });
+
+  it("gives no token at the store issuer for a platform refresh token", async () => {
+    const user = await connected();
+    const before = await refreshRows(user.userId);
+    const { client_id: id } = (await (await storeClient()).json()) as { client_id: string };
+    await refusedByStore(
+      [
+        ["grant_type", "refresh_token"],
+        ["refresh_token", user.refreshToken],
+      ],
+      id,
+    );
+    expect(await refreshRows(user.userId)).toEqual(before);
+    expect((await refresh("platform-auth", user.refreshToken)).status).toBe(200);
+  });
+
+  it("gives a store client no token for the platform resource", async () => {
+    const user = await person();
+    await identity.setActiveTenant(
+      (await sessionOf(user.password)).sessionId,
+      user.userId,
+      uuidv7(),
+    );
+    const { client_id: id } = (await (await storeClient()).json()) as { client_id: string };
+    const page = await authorize(
+      user.password,
+      { client_id: id, resource: undefined, scope: "openid offline_access" },
+      "auth",
+    );
+    const res = await exchange(
+      "auth",
+      await consent("auth", user.password, page.location),
+      id,
+      PLATFORM,
+    );
+    expect(res.status).toBeGreaterThanOrEqual(400);
+    expect(res.body.access_token).toBeUndefined();
+    expect(await refreshRows(user.userId)).toEqual([]);
+  });
+
+  it("issues only platform-audience JWTs when the resource is left out or repeated", async () => {
+    const user = await person();
+    const jar = await passkeySignIn(user.authenticator);
+    const code = async () => consent("platform-auth", jar, (await authorize(jar)).location);
+    const base = (value: string): [string, string][] => [
+      ["grant_type", "authorization_code"],
+      ["code", value],
+      ["code_verifier", VERIFIER],
+      ["client_id", CLIENT],
+      ["redirect_uri", REDIRECT],
+    ];
+    const variants: [string, string][][] = [
+      [],
+      [["resource", ""]],
+      [
+        ["resource", PLATFORM],
+        ["resource", PLATFORM],
+      ],
+      [
+        ["resource", ""],
+        ["resource", PLATFORM],
+      ],
+    ];
+    let refreshToken = (await exchange("platform-auth", await code())).body.refresh_token ?? "";
+    for (const resource of variants) {
+      for (const form of [
+        base(await code()),
+        [
+          ["grant_type", "refresh_token"],
+          ["refresh_token", refreshToken],
+          ["client_id", CLIENT],
+        ] as [string, string][],
+      ]) {
+        const res = await token("platform-auth", [...form, ...resource]);
+        const label = JSON.stringify([form[0], resource, res.status]);
+        if (res.body.access_token !== undefined) {
+          expect(res.body.access_token.split("."), label).toHaveLength(3);
+          expect(claimsOf(res.body.access_token).aud, label).toBe(PLATFORM);
+          if (form[0]?.[1] === "refresh_token") refreshToken = res.body.refresh_token ?? "";
+        }
+      }
+    }
+  });
+
+  it("stops renewing once the client is disabled", async () => {
+    const user = await connected();
+    const set = (disabled: boolean) =>
+      h.adminPool.query("update identity.oauth_clients set disabled = $2 where client_id = $1", [
+        CLIENT,
+        disabled,
+      ]);
+    await set(true);
+    try {
+      const res = await refresh("platform-auth", user.refreshToken);
+      expect(res.status).toBeGreaterThanOrEqual(400);
+      expect(res.body.access_token).toBeUndefined();
+    } finally {
+      await set(false);
+    }
+  });
+
+  it("ends sessions and passkey verifications at a password reset", async () => {
+    const user = await connected();
+    const resetToken = randomBytes(12).toString("hex");
+    await h.adminPool.query(
+      "insert into identity.verifications (identifier, value, expires_at) values ($1, $2, now() + interval '5 minutes')",
+      [`reset-password:${resetToken}`, user.userId],
+    );
+    const res = await post("auth", "/reset-password", {
+      token: resetToken,
+      newPassword: "Another-Horse-Battery-10",
+    });
+    expect(res.status).toBe(200);
+    expect(await identity.getSession(user.jar.sessionHeaders())).toBeNull();
+    expect(await records(user.userId)).toEqual([]);
+    expect(await grants.find(user.userId, CLIENT, user.sid)).toBeNull();
   });
 
   it("serves only the OAuth and key routes", async () => {
