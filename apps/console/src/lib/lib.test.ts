@@ -137,6 +137,12 @@ describe("permissions", () => {
 });
 
 describe("safeNext", () => {
+  it("rejects a path that only becomes another site once its dot segments are resolved", () => {
+    for (const raw of ["/..//evil.com", "/.//evil.com", "/%2e%2e//evil.com", "/a/..//evil.com"])
+      expect(safeNext(raw)).toBe("/");
+    expect(safeNext("/a/../b//c")).toBe("/b//c");
+  });
+
   it("keeps same-origin paths", () => {
     expect(safeNext("/people?x=1#a")).toBe("/people?x=1#a");
     expect(safeNext(null)).toBe("/");
