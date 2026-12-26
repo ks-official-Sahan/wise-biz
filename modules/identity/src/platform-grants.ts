@@ -25,6 +25,10 @@ export async function hasRecentPasskey(
   return res.rows.length > 0;
 }
 
+/**
+ * The conditions of a live platform grant. `identity_api.find_platform_grant` (migration 0009) runs this same text, so a
+ * role without access to the identity schema can ask; a test keeps the two equal and checks its indexes.
+ */
 export const PLATFORM_GRANT_SQL = `select k.name as "clientName"
    from identity.oauth_consents c
    join identity.oauth_clients k on k.client_id = c.client_id
@@ -51,11 +55,10 @@ export function createPlatformGrants(pool: pg.Pool): PlatformGrants {
   return {
     async find(userId, clientId, sid) {
       if (!isUuidv7(userId) || !isUuidv7(sid)) return null;
-      const res = await pool.query<{ clientName: string | null }>(PLATFORM_GRANT_SQL, [
-        userId,
-        clientId,
-        sid,
-      ]);
+      const res = await pool.query<{ clientName: string | null }>(
+        'select client_name as "clientName" from identity_api.find_platform_grant($1, $2, $3)',
+        [userId, clientId, sid],
+      );
       return res.rows[0] ?? null;
     },
   };

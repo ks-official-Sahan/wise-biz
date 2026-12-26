@@ -283,7 +283,14 @@ describe("passkey enrolment for platform admins", () => {
       "select has_any_column_privilege('wb_identity', 'audit.audit_log', 'SELECT, INSERT, UPDATE') ok",
     );
     expect(audit.rows).toEqual([{ ok: false }]);
-    for (const role of ["wb_app", "wb_worker", "wb_chainer", "wb_platform", "wb_store_mcp"]) {
+    for (const role of [
+      "wb_app",
+      "wb_worker",
+      "wb_chainer",
+      "wb_platform",
+      "wb_store_mcp",
+      "wb_platform_mcp",
+    ]) {
       for (const privilege of ["SELECT", "INSERT", "UPDATE", "DELETE"]) {
         expect(await can(role, privilege), `${role} ${privilege}`).toBe(false);
       }

@@ -85,6 +85,36 @@ async function versionOf(tx: TxHandle, tenantId: string): Promise<number> {
   return r.rows[0]?.v ?? 1;
 }
 
+/** A tenant's grants, newest first, as the platform tenant page shows them. Run in that tenant's scope. */
+export async function listTenantGrants(tx: Pick<TxHandle, "query">, tenantId: string) {
+  const r = await tx.query<{
+    id: string;
+    key: string;
+    enabled: boolean;
+    limit_value: number | null;
+    unlimited: boolean;
+    source: string;
+    reason: string;
+    starts_at: Date;
+    ends_at: Date | null;
+  }>(
+    `select id, key, enabled, limit_value, unlimited, source, reason, starts_at, ends_at
+     from billing.entitlement_grants where tenant_id = $1 order by created_at desc, id desc limit 200`,
+    [tenantId],
+  );
+  return r.rows.map((g) => ({
+    id: g.id,
+    key: g.key,
+    enabled: g.enabled,
+    limit: g.limit_value,
+    unlimited: g.unlimited,
+    source: g.source,
+    reason: g.reason,
+    startsAt: g.starts_at.toISOString(),
+    endsAt: g.ends_at === null ? null : g.ends_at.toISOString(),
+  }));
+}
+
 export interface PlatformOptions {
   /** wb_platform pool: the only role the platform-mode policies apply to (ADR 0051). */
   readonly platformPool?: pg.Pool | undefined;
@@ -249,38 +279,13 @@ export function mountPlatformRoutes(
     const grants = await withTenantTx(
       deps.pool,
       { tenantId, userId: actor(c), requestId: c.get("requestId") },
-      (tx) =>
-        tx.query<{
-          id: string;
-          key: string;
-          enabled: boolean;
-          limit_value: number | null;
-          unlimited: boolean;
-          source: string;
-          reason: string;
-          starts_at: Date;
-          ends_at: Date | null;
-        }>(
-          `select id, key, enabled, limit_value, unlimited, source, reason, starts_at, ends_at
-           from billing.entitlement_grants where tenant_id = $1 order by created_at desc, id desc limit 200`,
-          [tenantId],
-        ),
+      (tx) => listTenantGrants(tx, tenantId),
     );
     return c.json({
       planCode: s.inputs.planCode,
       status: s.inputs.status,
       trialEndsAt: s.inputs.trialEndsAt,
-      grants: grants.rows.map((g) => ({
-        id: g.id,
-        key: g.key,
-        enabled: g.enabled,
-        limit: g.limit_value,
-        unlimited: g.unlimited,
-        source: g.source,
-        reason: g.reason,
-        startsAt: g.starts_at.toISOString(),
-        endsAt: g.ends_at === null ? null : g.ends_at.toISOString(),
-      })),
+      grants,
     });
   });
 

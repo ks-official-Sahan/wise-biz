@@ -20,6 +20,7 @@ export {
   platformDbEnv,
   mcpIdentityDbEnv,
   storeMcpDbEnv,
+  platformMcpDbEnv,
   inviteEnv,
   pinEnv,
   eventBusEnv,

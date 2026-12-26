@@ -161,7 +161,7 @@ const someoneWaits = async () =>
   ).rowCount !== 0;
 
 describe("the flag row", () => {
-  it.each(["app", "worker", "store_mcp"] as const)(
+  it.each(["app", "worker", "store_mcp", "platform_mcp"] as const)(
     "wb_%s cannot read or change it directly",
     async (role) => {
       const pool = createPool(db.url(role));
@@ -184,7 +184,7 @@ describe("the flag row", () => {
   it("only wb_platform and wb_worker may call the check", async () => {
     const r = await admin.query<{ role: string; ok: boolean }>(
       `select role, has_function_privilege(role, 'infra.platform_writes_enabled()', 'EXECUTE') as ok
-         from unnest(array['wb_app','wb_worker','wb_platform','wb_store_mcp','wb_chainer']) as role`,
+         from unnest(array['wb_app','wb_worker','wb_platform','wb_store_mcp','wb_platform_mcp','wb_chainer']) as role`,
     );
     expect(r.rows.filter((x) => x.ok).map((x) => x.role)).toEqual(["wb_worker", "wb_platform"]);
     expect(await platformWritesEnabled(worker)).toBe(true);

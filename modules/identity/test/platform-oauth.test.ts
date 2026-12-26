@@ -812,6 +812,17 @@ describe("platform OAuth", () => {
     expect((await refresh("platform-auth", user.refreshToken)).status).toBe(400);
   });
 
+  it("answers through a function with the same conditions as PLATFORM_GRANT_SQL", async () => {
+    const r = await h.adminPool.query<{ prosrc: string; prosecdef: boolean }>(
+      "select prosrc, prosecdef from pg_proc where oid = 'identity_api.find_platform_grant(uuid,text,uuid)'::regprocedure",
+    );
+    const sql = PLATFORM_GRANT_SQL.replace("$1", "p_user")
+      .replace("$2", "p_client")
+      .replace("$3", "p_sid");
+    expect(r.rows[0]?.prosrc.trim()).toBe(sql);
+    expect(r.rows[0]?.prosecdef).toBe(true);
+  });
+
   it("reads a grant through indexes only", async () => {
     const client = await h.adminPool.connect();
     try {

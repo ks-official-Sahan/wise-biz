@@ -5,6 +5,7 @@ import { DomainError } from "@wise-biz/errors";
 import { currentPeriod, readUsage, USAGE_KEYS } from "./usage.ts";
 
 import type { UsageSummary } from "@wise-biz/contracts";
+import type { TxHandle } from "@wise-biz/db";
 import type {
   Grant,
   PlanFeature,
@@ -115,6 +116,33 @@ export async function load(pool: pg.Pool, tenantId: string): Promise<Entitlement
       })),
     };
   });
+}
+
+/**
+ * Plan and status as `summary()` reports them, on the caller's transaction and without the plan's features: for platform
+ * staff, whose role cannot read those. Run in that tenant's scope. Index: subscriptions_tenant_uq.
+ */
+export async function readTenantPlan(
+  tx: Pick<TxHandle, "query">,
+  tenantId: string,
+): Promise<Pick<EntitlementInputs, "planCode" | "status" | "trialEndsAt">> {
+  const r = await tx.query<{
+    code: string;
+    status: SubscriptionStatus;
+    trial_ends_at: Date | null;
+  }>(
+    `select p.code, s.status, s.trial_ends_at
+       from billing.subscriptions s join billing.plans p on p.id = s.plan_id
+      where s.tenant_id = $1`,
+    [tenantId],
+  );
+  const row = r.rows[0];
+  // No row is an implicit trial, as in `load`.
+  return {
+    planCode: row?.code ?? TRIAL_CODE,
+    status: row?.status ?? "trialing",
+    trialEndsAt: row?.trial_ends_at?.toISOString() ?? null,
+  };
 }
 
 /**

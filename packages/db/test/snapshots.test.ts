@@ -23,7 +23,16 @@ import type { CapturedRow, RestorableKind } from "../src/index.ts";
 import type pg from "pg";
 
 const KIND = "billing.trial.extend";
-const roles = ["app", "worker", "chainer", "mcp", "store_mcp", "platform", "admin"] as const;
+const roles = [
+  "app",
+  "worker",
+  "chainer",
+  "mcp",
+  "store_mcp",
+  "platform_mcp",
+  "platform",
+  "admin",
+] as const;
 let pools: Record<(typeof roles)[number], pg.Pool>;
 let drop: () => Promise<void>;
 
@@ -235,10 +244,10 @@ describe("audit.snapshots privileges", () => {
     expect(await findTablesWithoutRls(pools.admin, ["audit"])).toEqual([]);
   });
 
-  it("gives app, chainer, mcp and store_mcp nothing", async () => {
+  it("gives app, chainer, mcp, store_mcp and platform_mcp nothing", async () => {
     const t = uuid7();
     await write(t);
-    for (const role of ["app", "chainer", "mcp", "store_mcp"] as const) {
+    for (const role of ["app", "chainer", "mcp", "store_mcp", "platform_mcp"] as const) {
       for (const sql of [
         "select 1 from audit.snapshots",
         "insert into audit.snapshots (tenant_id) values (gen_random_uuid())",
