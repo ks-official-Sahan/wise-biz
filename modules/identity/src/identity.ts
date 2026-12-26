@@ -324,7 +324,8 @@ export function createIdentity(opts: CreateIdentityOptions): IdentityPort {
         // Registration also runs Better Auth's fresh-session check (re-auth within freshAge).
         registration: { requireSession: true },
         // UV = PIN or biometrics. A passkey is a full sign-in on its own (no email OTP), so possession alone is not
-        // enough: the hook below rejects assertions whose UV flag is unset (the plugin verifies with UV optional).
+        // enough: "required" makes the plugin refuse an assertion without UV. The hook below refuses it first, with a
+        // code the console can show.
         authenticatorSelection: { residentKey: "preferred", userVerification: "required" },
         schema: { passkey: { modelName: "passkeys" } },
       }),
