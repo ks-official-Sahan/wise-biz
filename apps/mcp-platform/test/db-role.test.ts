@@ -66,7 +66,7 @@ let admin: pg.Pool;
 const tenantId = uuidv7();
 const otherId = uuidv7();
 
-const inTenant = (sql: string, params: unknown[] = [], id = tenantId) =>
+const inTenant = (sql: string, params: unknown[] = [], id: string = tenantId) =>
   withTenantTx(role, { tenantId: id, requestId: "role-test" }, (tx) => tx.query(sql, params));
 
 beforeAll(async () => {
