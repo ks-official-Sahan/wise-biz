@@ -206,6 +206,16 @@ describe("connected MCP clients API", () => {
       [`hash-${second}`, g.clientId, g.userId, other],
     );
     const bystander = await connected(shop);
+    // A platform grant (ADR 0055) has no business; it goes with the reset too.
+    const staff = await connected("platform");
+    await admin.query("update identity.oauth_consents set user_id = $2 where client_id = $1", [
+      staff.clientId,
+      g.userId,
+    ]);
+    await admin.query(
+      "update identity.oauth_refresh_tokens set user_id = $2 where client_id = $1",
+      [staff.clientId, g.userId],
+    );
     const identityPool = createPool(db.url("identity"), { max: 1 });
     try {
       await revokeAllMcpGrants({ pool, identityPool }, g.userId);

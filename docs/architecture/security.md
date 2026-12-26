@@ -77,6 +77,12 @@ The row keeps who, why and when (`granted_by`, `reason`, `revoked_at`, `revoked_
 
 Overrides: when an operator lacks permission (edit qty after add, price override, discount above limit, void, return without receipt, open drawer without sale), the UI asks for a supervisor PIN or step-up. The audit row records requester, approver, reason, before/after.
 
+### Platform MCP sign-in (ADR 0055)
+
+- Its own OAuth issuer at `/v1/platform-auth`, on only with `PLATFORM_MCP_URL`. One pre-registered public PKCE client; no dynamic registration; no sign-in routes.
+- Platform admins only (anyone else gets 404), and only with a passkey sign-in in that session in the last 60 minutes (database clock). A password session is sent to the passkey page.
+- Access tokens live 10 minutes and name no business. Refresh stops with the passkey age. The resource server checks issuer, audience, the grant (`createPlatformGrants`) and the role on every request.
+
 ## Devices
 
 1. **Enroll:** app generates an Ed25519 keypair in secure storage (Android Keystore / iOS Secure Enclave-backed Keychain / Electron `safeStorage`; web: non-extractable WebCrypto key in IndexedDB, flagged low-trust).
