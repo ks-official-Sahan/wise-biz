@@ -253,6 +253,8 @@ export function createIdentity(opts: CreateIdentityOptions): IdentityPort {
       // generic duplicate response), and never auto-signs-in: the user must follow the emailed link first.
       requireEmailVerification: true,
       autoSignIn: false,
+      // Deleting the sessions also deletes their passkey verifications (cascade).
+      revokeSessionsOnPasswordReset: true,
       onPasswordReset: async ({ user }) => {
         await opts.onPasswordReset?.(user.id);
       },
