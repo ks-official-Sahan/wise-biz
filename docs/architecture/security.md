@@ -89,6 +89,7 @@ Overrides: when an operator lacks permission (edit qty after add, price override
 - A password reset ends the user's sessions (and with them the passkey verifications) and disconnects platform clients, audited under the platform audit scope.
 - The authorize request is rate limited per address; keys and discovery are not.
 - Access tokens live 10 minutes and name no business. Refresh stops with the passkey age. The resource server checks issuer, audience, the grant (`createPlatformGrants`) and the role on every request.
+- Network check (ADR 0053): before any of that, discovery included, the resource server verifies the `Cf-Access-Jwt-Assertion` header against the Access team's keys, issuer and application audience. Missing or invalid: 404. Keys unavailable: 503. Production does not start without it configured. Cloudflare Access requires a client certificate (mutual TLS); setup and revocation in `docs/runbooks/platform-mcp-access.md`.
 
 ## Devices
 

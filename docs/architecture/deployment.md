@@ -105,7 +105,7 @@ Rollback: the old API image can run on the migrated database, with the same plat
 
 ### Release that adds `wb_platform_mcp` (ADR 0056)
 
-`apps/mcp-platform` is **not deployable yet**: it has no network check. It is in no production compose file, nginx configuration or public route, and in production it answers 503. Do not add it until the Cloudflare Access check exists.
+`apps/mcp-platform` checks a Cloudflare Access assertion on every request (ADR 0053) and in production does not start without `CF_ACCESS_TEAM_DOMAIN` and `CF_ACCESS_AUD`. It is still in no production compose file or nginx configuration: it is reached through a Cloudflare Tunnel only, set up per `docs/runbooks/platform-mcp-access.md`. **Do not launch it** until that runbook's staging smoke test passes.
 
 The role is still needed now, because the migrations grant to it.
 

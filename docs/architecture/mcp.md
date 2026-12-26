@@ -76,7 +76,7 @@ Compose profile `mcp`. `change_staff_role` cannot grant or remove the owner role
 
 For the platform owner only. All-access, with guard rails.
 
-**Exists now** (ADR 0056): the OAuth resource server and one read tool, `lookup_tenant` (`tenantId`: name, tenant status, plan, subscription status, trial end, entitlement grants). Every call is rate limited per user and client and audited under the platform audit scope, with the id asked for. On every request it checks the grant and the platform-admin role: a dead sign-in answers 401, a live one without the role 404. There is no network check yet, so the server must not be deployed; in production it answers 503.
+**Exists now** (ADR 0056): the OAuth resource server and one read tool, `lookup_tenant` (`tenantId`: name, tenant status, plan, subscription status, trial end, entitlement grants). Every call is rate limited per user and client and audited under the platform audit scope, with the id asked for. On every request it checks the grant and the platform-admin role: a dead sign-in answers 401, a live one without the role 404. Before all of that it verifies the Cloudflare Access assertion (ADR 0053; `docs/runbooks/platform-mcp-access.md`): none or invalid is 404. Not launched until the runbook's staging smoke test passes.
 
 The table below is the target.
 
