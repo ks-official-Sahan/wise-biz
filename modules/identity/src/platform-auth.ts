@@ -178,14 +178,18 @@ export function createPlatformAuth(
         if (params.client_id !== o.clientId || params.resource !== o.resource) throw notFound();
         const session = await getSessionFromCtx(ctx);
         // Signed out: only authorize goes on, to the passkey page.
-        if (session === null) {
-          if (ctx.path === "/oauth2/authorize") return;
+        if (session === null && ctx.path !== "/oauth2/authorize") throw notFound();
+        if (session !== null && !(await o.isPlatformAdmin(session.user.id))) throw notFound();
+        if (ctx.path === "/oauth2/authorize") {
+          // Every authorization asks again, whatever consent is on file and whatever `prompt` the client sent. Only the
+          // client's own GET: consent and continue re-enter here, and forcing it then would ask forever.
+          if (ctx.request?.method !== "GET") return;
+          return { context: { query: { ...ctx.query, prompt: "consent" } } };
+        }
+        // Consent and continue require a recent passkey too; authorize redirects to the passkey page instead.
+        if (session && !(await hasRecentPasskey(pool, session.session.id, session.user.id))) {
           throw notFound();
         }
-        if (!(await o.isPlatformAdmin(session.user.id))) throw notFound();
-        // Consent and continue require a recent passkey too; authorize redirects to the passkey page instead.
-        if (ctx.path === "/oauth2/authorize") return;
-        if (!(await hasRecentPasskey(pool, session.session.id, session.user.id))) throw notFound();
       }),
     },
   });
